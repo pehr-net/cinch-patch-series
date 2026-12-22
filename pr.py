@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""Make a pull-request branch of one of our upstream items, check it with upstream's own
+gates on the VM, and bring it to the push-only copy of the fork on the workstation.
+
+    python3 infra/pr.py check N [--lib]   # branch pr/N from upstream main, then its gates
+    python3 infra/pr.py take N            # the checked branch into conf.PR['fork'], unpushed
+    python3 infra/pr.py check dN          # documentation patch N (upstream/docs/N-*.patch)
+
+An item is everything numbered N: `upstream/stage3/N-*.patch` and `upstream/compiler/N-*.patch`
+(a pair, one change to each compiler), each committed with its own message, then
+`upstream/tests/N/`, laid out as upstream's tree (`seed/tests/cinch/<suite>/<case>.cinch`),
+committed with the message in its `MESSAGE` file. A documentation item, `dN`, is
+`upstream/docs/N-*.patch` alone, and its only gate is that it applies and passes
+`git diff --check`. Authorship and trailer: conf.PR.
+
+check runs in the build sandbox, with no network: it clones upstream main from the --watch
+clone into work/cinch-pr (working state, replaced by the next check), commits the item on
+branch pr/N, and runs the gates upstream's AGENTS.md asks of a lane: `tooling/bootstrap.sh
+check` (stages 0 to 3 and the Stage 2 to Stage 3 fixed point, smokes included), then every
+case the item adds, through `cargo test --test cinch_corpus` on the seed and again with
+CINCH_TEST_COMPILER set to the Stage 3 it built; an item that changes `tools/cinch-bootstrap`
+runs that crate's `cargo test --lib`; --lib adds the seed's `cargo test --lib`.
+Each gate prints its wall time. On success the branch is written as a git bundle to
+target/pr-bundles/N.bundle (the product, a few kilobytes), and the tree's build outputs are
+removed.
+
+take copies that bundle here and fetches it into conf.PR['fork'] as branch pr/N. Nothing
+is pushed: pushing makes it public, a decision taken item by item."""
+import argparse
+import io
+import os
+import shlex
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+
+import conf
+import sandbox
+import stage3
+
+REPO = Path(__file__).resolve().parent.parent
+TREE = f'{sandbox.WORK}/cinch-pr'
+INPUT = f'{sandbox.WORK}/pr-input'
+BUNDLES = f'{sandbox.TARGET}/pr-bundles'
+
+CHECK = """set -e
+G="git -c safe.directory=*"
+rm -rf {TREE}
+$G clone -q --shared --no-checkout {WATCH} {TREE}
+cd {TREE}
+$G checkout -q -b pr/$N origin/main
+echo "base $($G log -1 --format='%h %cs' origin/main)"
+export GIT_AUTHOR_NAME="$AUTHOR" GIT_AUTHOR_EMAIL="$EMAIL" GIT_COMMITTER_NAME="$AUTHOR" GIT_COMMITTER_EMAIL="$EMAIL"
+for p in {INPUT}/patches/*.patch; do
+  $G apply "$p"
+  $G add -A
+  $G commit -q -F {INPUT}/messages/$(basename $p .patch).txt
+  echo "commit $($G log -1 --format='%h %s')"
+done
+if [ -d {INPUT}/tests/tree ]; then
+  cp -r {INPUT}/tests/tree/. .
+  $G add -A
+  $G commit -q -F {INPUT}/tests/MESSAGE.txt
+  echo "commit $($G log -1 --format='%h %s')"
+fi
+CASES=$($G diff --name-only --diff-filter=A origin/main -- 'seed/tests/cinch/*.cinch')
+export CINCH_SHARED_CACHE={CACHE} CINCH_HEAP_LIMIT=2G CINCH_CARGO_JOBS=3 CARGO_NET_OFFLINE=true
+mkdir -p {LOGS}
+gate() {{
+  name=$1; shift
+  s=$(date +%s)
+  if "$@" > {LOGS}/$name.log 2>&1; then echo "PASS $name ($(( $(date +%s) - s )) s)"
+  else echo "FAIL $name ($(( $(date +%s) - s )) s); last lines of {LOGS}/$name.log:"; tail -n 25 {LOGS}/$name.log; exit 1; fi
+}}
+if [ "$DOCS" = 1 ]; then
+  gate diff-check $G diff --check origin/main
+else
+gate bootstrap-check tooling/bootstrap.sh check -j 3
+corpus() {{
+  for c in $CASES; do
+    CINCH_CORPUS_CASE={TREE}/$c cargo test --offline --manifest-path seed/Cargo.toml --test cinch_corpus \\
+      -- --exact one_corpus_case --ignored --nocapture --test-threads=1 || {{ echo "case $c failed"; return 1; }}
+    echo "case $c held"
+  done
+}}
+[ -z "$CASES" ] || gate corpus-seed corpus
+ST={TREE}/build/bootstrap/stage3
+[ -z "$CASES" ] || CINCH_TEST_COMPILER=$ST/cinch CINCH_TEST_INTERFACES=$ST/base.cpk gate corpus-stage3 corpus
+[ "$LIB" = 1 ] && gate seed-lib cargo test --offline --manifest-path seed/Cargo.toml --lib
+$G diff --quiet origin/main -- tools/cinch-bootstrap || gate crate-lib cargo test --offline --manifest-path tools/cinch-bootstrap/Cargo.toml --lib
+fi
+mkdir -p {BUNDLES}
+$G bundle create -q {BUNDLES}/$N.bundle origin/main..pr/$N
+echo "bundle {BUNDLES}/$N.bundle, $(stat -c %s {BUNDLES}/$N.bundle) bytes, $($G rev-list --count origin/main..pr/$N) commits"
+rm -rf build seed/target tools/*/target"""
+
+
+def message(patch):
+    """A patch file's commit message: its subject without `[PATCH]`, then its body, up to
+    the diff; the trailer from conf.PR at the end."""
+    lines, out = patch.read_text().splitlines(), []
+    for line in lines:
+        if line == '---' or line.startswith(('diff --git', '--- a/')):
+            break
+        if line.startswith('Subject:'):
+            subject = line.removeprefix('Subject:').strip()
+            out = [subject.split(']', 1)[1].strip() if subject.startswith('[PATCH') else subject]
+        elif out:
+            out.append(line)
+    text = '\n'.join(out).strip()
+    if 'DRAFT' in text:
+        sys.exit(f'{patch.name} is still a draft')
+    return f"{text}\n\n{conf.PR['trailer']}\n"
+
+
+def item(n):
+    if n.startswith('d'):
+        patches = sorted((REPO / 'upstream' / 'docs').glob(f'{n[1:]}-*.patch'))
+        if not patches:
+            sys.exit(f'no patch numbered {n[1:]} in upstream/docs')
+        return patches, REPO / 'upstream' / 'tests' / n
+    patches = sorted([*(REPO / 'upstream' / 'stage3').glob(f'{n}-*.patch'), *(REPO / 'upstream' / 'compiler').glob(f'{n}-*.patch')])
+    tests = REPO / 'upstream' / 'tests' / n
+    if not patches:
+        sys.exit(f'no patch numbered {n} in upstream/stage3 or upstream/compiler')
+    return patches, tests
+
+
+def pack(patches, tests):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode='w:gz') as tar:
+        for i, p in enumerate(patches):
+            stem = f'{i:02}-{p.parent.name}-{p.stem}'
+            tar.add(p, f'patches/{stem}.patch')
+            data = message(p).encode()
+            info = tarfile.TarInfo(f'messages/{stem}.txt')
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+        if tests.is_dir():
+            tar.add(tests, 'tests/tree', filter=lambda t: None if t.name.endswith('MESSAGE') else t)
+            data = ((tests / 'MESSAGE').read_text().strip() + f"\n\n{conf.PR['trailer']}\n").encode()
+            info = tarfile.TarInfo('tests/MESSAGE.txt')
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    ap.add_argument('step', choices=('check', 'take'), help='check writes work/cinch-pr and a bundle on the VM; take fetches it here')
+    ap.add_argument('n', help='the item number, as in the patch file names (0013)')
+    ap.add_argument('--lib', action='store_true', help="check: also run the seed's cargo test --lib")
+    args = ap.parse_args()
+    n = 'd' + args.n[1:].zfill(4) if args.n.startswith('d') else args.n.zfill(4)
+    host = f'{conf.HOST_GROUPS["alpha"][0]}.test'
+    if args.step == 'take':
+        fork = os.path.expanduser(conf.PR['fork'])
+        local = Path(fork) / f'pr-{n}.bundle'
+        with local.open('wb') as out:
+            if subprocess.run(['ssh', host, f'cd /tmp; sudo -u cinch cat {BUNDLES}/{n}.bundle'], stdout=out, check=False).returncode:
+                sys.exit(f'no bundle for {n} on {host}: run check first')
+        git = ['git', '-C', fork]
+        subprocess.run([*git, 'bundle', 'verify', '-q', str(local)], check=True)
+        subprocess.run([*git, 'fetch', '-q', str(local), f'+pr/{n}:refs/heads/pr/{n}'], check=True)
+        local.unlink()
+        subprocess.run([*git, 'log', '--format=%h %an <%ae> %s', f'main..pr/{n}'], check=True)
+        print(f'pr/{n} is in {fork}, not pushed')
+        return
+    patches, tests = item(n)
+    print('item:', ', '.join(f'{p.parent.name}/{p.name}' for p in patches), '+ tests' if tests.is_dir() else '(no tests)')
+    put = f'sudo rm -rf {INPUT} && sudo install -d -o cinch -g cinch {INPUT} && sudo -u cinch tar -xz --no-same-owner -C {INPUT}'
+    if subprocess.run(['ssh', host, put], input=pack(patches, tests), check=False).returncode:
+        sys.exit(f'could not send the item to {host}')
+    author, email = conf.PR['author']
+    script = CHECK.format(TREE=TREE, WATCH=stage3.WATCH, INPUT=INPUT, CACHE=stage3.CACHE, LOGS=f'{sandbox.TARGET}/pr-logs',
+                          BUNDLES=BUNDLES)
+    head = f'N={n}\nLIB={int(args.lib)}\nDOCS={int(n.startswith("d"))}\nAUTHOR={shlex.quote(author)}\nEMAIL={shlex.quote(email)}\n'
+    sys.exit(subprocess.run(['ssh', host, sandbox.unit(sandbox.BUILD, head + script)], check=False).returncode)
+
+
+if __name__ == '__main__':
+    main()
