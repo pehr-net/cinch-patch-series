@@ -16,14 +16,20 @@ committed with the message in its `MESSAGE` file. A documentation item, `dN`, is
 check runs in the build sandbox, with no network: it clones upstream main from the --watch
 clone into work/cinch-pr (working state, replaced by the next check), commits the item on
 branch pr/N, and runs the gates upstream's AGENTS.md asks of a lane: `tooling/bootstrap.sh
-check` (stages 0 to 3 and the Stage 2 to Stage 3 fixed point, smokes included), then every
+--seed-stage3 SEED check` (stages 2 and 3 from an earlier Stage 3, their fixed point, smokes
+and the interface self-check). SEED is plain main's Stage 3 from `infra/stage3.py build`, in
+work/cinch-stage3, standing in for upstream's cached N-1: a cold check never passes here to
+cache one, since on main `afc1a8f94` its stage 0 smoke fails on Linux. Then every
 case the item adds, through `cargo test --test cinch_corpus` on the seed and again with
 CINCH_TEST_COMPILER set to the Stage 3 it built, and the same for every `seed/tests/*.rs` it
 adds or changes; an item that changes `tools/cinch-bootstrap`
-runs that crate's `cargo test --lib`; --lib adds the seed's `cargo test --lib`.
+runs that crate's `cargo test --lib`; --lib adds the seed's `cargo test --lib`, and each
+--seed-test NAME one of the seed's existing test files, both in release, since a debug test
+binary carries the whole compiler unoptimised and runs for most of an hour.
 Each gate prints its wall time. On success the branch is written as a git bundle to
-target/pr-bundles/N.bundle (the product, a few kilobytes), and the tree's build outputs are
-removed.
+target/pr-bundles/N.bundle (the product, a few kilobytes). However the check ends, the tree's
+build outputs are removed (working state, several gigabytes); it refuses to start with less
+than 12 GB free.
 
 take copies that bundle here and fetches it into conf.PR['fork'] as branch pr/N. Nothing
 is pushed: pushing makes it public, a decision taken item by item."""
@@ -47,6 +53,9 @@ BUNDLES = f'{sandbox.TARGET}/pr-bundles'
 
 CHECK = """set -e
 G="git -c safe.directory=*"
+free=$(df --output=avail -BG {WORK} | tail -1 | tr -dc 0-9)
+[ "$free" -ge 12 ] || {{ echo "FAIL disk: {WORK} has ${{free}} GB free, a check needs 12"; exit 1; }}
+trap 'rm -rf {TREE}/build {TREE}/seed/target {TREE}/tools/*/target' EXIT
 BASE=$($G -C {WATCH} rev-parse --verify 'origin/main^{{commit}}')
 rm -rf {TREE}
 $G clone -q --shared --no-checkout {WATCH} {TREE}
@@ -69,6 +78,9 @@ fi
 CASES=$($G diff --name-only --diff-filter=A $BASE -- 'seed/tests/cinch/*.cinch' | xargs -r grep -l '^-- expect:' || true)
 SUITES=$($G diff --name-only $BASE -- 'seed/tests/*.rs' | xargs -r -n1 basename | sed 's/[.]rs$//')
 export CINCH_SHARED_CACHE={CACHE} CINCH_HEAP_LIMIT=2G CINCH_CARGO_JOBS=3 CARGO_NET_OFFLINE=true
+# The seed's test builds carry the whole compiler: without debug info and incremental state
+# they take a fraction of the disk.
+export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
 mkdir -p {LOGS}
 gate() {{
   name=$1; shift
@@ -79,7 +91,7 @@ gate() {{
 if [ "$DOCS" = 1 ]; then
   gate diff-check $G diff --check $BASE
 else
-gate bootstrap-check tooling/bootstrap.sh check -j 3
+gate bootstrap-check tooling/bootstrap.sh --seed-stage3 {SEED} check -j 3
 corpus() {{
   for c in $CASES; do
     CINCH_CORPUS_CASE={TREE}/$c cargo test --offline --manifest-path seed/Cargo.toml --test cinch_corpus \\
@@ -95,13 +107,13 @@ suites() {{
 ST={TREE}/build/bootstrap/stage3
 [ -z "$CASES" ] || CINCH_TEST_COMPILER=$ST/cinch CINCH_TEST_INTERFACES=$ST/base.cpk gate corpus-stage3 corpus
 [ -z "$SUITES" ] || CINCH_TEST_COMPILER=$ST/cinch CINCH_TEST_INTERFACES=$ST/base.cpk gate suites-stage3 suites
-[ "$LIB" = 1 ] && gate seed-lib cargo test --offline --manifest-path seed/Cargo.toml --lib
+[ "$LIB" = 1 ] && gate seed-lib cargo test --offline --release --manifest-path seed/Cargo.toml --lib
+for t in $SEEDTESTS; do gate seed-test-$t cargo test --offline --release --manifest-path seed/Cargo.toml --test $t --no-fail-fast; done
 $G diff --quiet $BASE -- tools/cinch-bootstrap || gate crate-lib cargo test --offline --manifest-path tools/cinch-bootstrap/Cargo.toml --lib
 fi
 mkdir -p {BUNDLES}
 $G bundle create -q {BUNDLES}/$N.bundle $BASE..pr/$N
-echo "bundle {BUNDLES}/$N.bundle, $(stat -c %s {BUNDLES}/$N.bundle) bytes, $($G rev-list --count $BASE..pr/$N) commits"
-rm -rf build seed/target tools/*/target"""
+echo "bundle {BUNDLES}/$N.bundle, $(stat -c %s {BUNDLES}/$N.bundle) bytes, $($G rev-list --count $BASE..pr/$N) commits"""
 
 
 def message(patch):
@@ -162,7 +174,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('step', choices=('check', 'take'), help='check writes work/cinch-pr and a bundle on the VM; take fetches it here')
     ap.add_argument('n', help='the item number, as in the patch file names (0013)')
-    ap.add_argument('--lib', action='store_true', help="check: also run the seed's cargo test --lib")
+    ap.add_argument('--lib', action='store_true', help="check: also run the seed's cargo test --lib, in release")
+    ap.add_argument('--seed-test', action='append', default=[], metavar='NAME',
+                    help="check: also run the seed's existing test file seed/tests/NAME.rs, in release (repeatable)")
     args = ap.parse_args()
     n = 'd' + args.n[1:].zfill(4) if args.n.startswith('d') else args.n.zfill(4)
     host = f'{conf.HOST_GROUPS["alpha"][0]}.test'
@@ -186,8 +200,8 @@ def main():
         sys.exit(f'could not send the item to {host}')
     author, email = conf.PR['author']
     script = CHECK.format(TREE=TREE, WATCH=stage3.WATCH, INPUT=INPUT, CACHE=stage3.CACHE, LOGS=f'{sandbox.TARGET}/pr-logs',
-                          BUNDLES=BUNDLES)
-    head = f'N={n}\nLIB={int(args.lib)}\nDOCS={int(n.startswith("d"))}\nAUTHOR={shlex.quote(author)}\nEMAIL={shlex.quote(email)}\n'
+                          BUNDLES=BUNDLES, WORK=sandbox.WORK, SEED=f'{stage3.TREE}/build/bootstrap/stage3/cinch')
+    head = f'N={n}\nSEEDTESTS={shlex.quote(" ".join(args.seed_test))}\nLIB={int(args.lib)}\nDOCS={int(n.startswith("d"))}\nAUTHOR={shlex.quote(author)}\nEMAIL={shlex.quote(email)}\n'
     sys.exit(subprocess.run(['ssh', host, sandbox.unit(sandbox.BUILD, head + script)], check=False).returncode)
 
 
