@@ -30,8 +30,8 @@ runs that crate's `cargo test --lib`; --lib adds the seed's `cargo test --lib`, 
 binary carries the whole compiler unoptimised and runs for most of an hour.
 Each gate prints its wall time. On success the branch is written as a git bundle to
 target/pr-bundles/N.bundle (the product, a few kilobytes). However the check ends, the tree's
-build outputs are removed (working state, several gigabytes); the shared build cache is cut
-to 6 GB, least recently read first; and it refuses to start with less than 12 GB free.
+build outputs are removed (working state, several gigabytes); upstream's `cache gc` keeps
+the shared build cache under 6 GiB; and it refuses to start with less than 12 GB free.
 
 take copies that bundle here and fetches it into conf.PR['fork'] as branch pr/N. Nothing
 is pushed: pushing makes it public, a decision taken item by item."""
@@ -55,13 +55,6 @@ BUNDLES = f'{sandbox.TARGET}/pr-bundles'
 
 CHECK = """set -e
 G="git -c safe.directory=*"
-# The shared build cache is a cache: rebuildable, kept under 6 GB by dropping the entries
-# least recently read.
-find {CACHE} -type f -printf '%A@ %s %p\n' 2>/dev/null | sort -n | awk -v cap=$((6 << 30)) \
-  '{{ size[NR] = $2; $1 = ""; $2 = ""; path[NR] = substr($0, 3); total += size[NR] }}
-   END {{ for (i = 1; i <= NR && total > cap; i++) {{ print path[i]; total -= size[i] }} }}' | xargs -r -d '\n' rm -f
-free=$(df --output=avail -BG {WORK} | tail -1 | tr -dc 0-9)
-[ "${{free:-0}}" -ge 12 ] || {{ echo "FAIL disk: {WORK} has ${{free:-no}} GB free, a check needs 12"; exit 1; }}
 trap 'rm -rf {TREE}/build {TREE}/seed/target {TREE}/tools/*/target' EXIT
 BASE=$($G -C {WATCH} rev-parse --verify 'origin/main^{{commit}}')
 rm -rf {TREE}
@@ -88,6 +81,11 @@ export CINCH_SHARED_CACHE={CACHE} CINCH_HEAP_LIMIT=2G CINCH_CARGO_JOBS=3 CARGO_N
 # The seed's test builds carry the whole compiler: without debug info and incremental state
 # they take a fraction of the disk.
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+# The shared build cache is a cache: upstream's own gc keeps it under 6 GiB, whole entries,
+# least recently used first, active pins kept.
+tooling/bootstrap.sh cache gc --max-gb 6 | tail -n 1
+free=$(df --output=avail -BG {WORK} | tail -1 | tr -dc 0-9)
+[ "${{free:-0}}" -ge 12 ] || {{ echo "FAIL disk: {WORK} has ${{free:-no}} GB free, a check needs 12"; exit 1; }}
 mkdir -p {LOGS}
 gate() {{
   name=$1; shift
