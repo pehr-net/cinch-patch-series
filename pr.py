@@ -5,6 +5,7 @@ gates on the VM, and bring it to the push-only copy of the fork on the workstati
     python3 infra/pr.py check N [--lib]   # branch pr/N from upstream main, then its gates
     python3 infra/pr.py take N            # the checked branch into conf.PR['fork'], unpushed
     python3 infra/pr.py check dN          # documentation patch N (upstream/docs/N-*.patch)
+    python3 infra/pr.py check N --branch fork/pr/N   # a branch as the fork holds it
 
 An item is everything numbered N: `upstream/stage3/N-*.patch` and `upstream/compiler/N-*.patch`
 (a pair, one change to each compiler), each committed with its own message, then
@@ -32,6 +33,11 @@ Each gate prints its wall time. On success the branch is written as a git bundle
 target/pr-bundles/N.bundle (the product, a few kilobytes). However the check ends, the tree's
 build outputs are removed (working state, several gigabytes); upstream's `cache gc` keeps
 the shared build cache under 6 GiB; and it refuses to start with less than 12 GB free.
+
+--branch REF checks a branch someone else wrote, as it stands: REF names a ref of the fork's
+push-only copy (`fork/pr/0014` after `git fetch fork`), its commits from main shipped as a
+bundle and checked on upstream main, authorship untouched. The gates and the bundle are the
+same; take then brings back those commits.
 
 take copies that bundle here and fetches it into conf.PR['fork'] as branch pr/N. Nothing
 is pushed: pushing makes it public, a decision taken item by item."""
@@ -63,7 +69,14 @@ cd {TREE}
 $G checkout -q -b pr/$N $BASE
 echo "base $($G log -1 --format='%h %cs' $BASE)"
 export GIT_AUTHOR_NAME="$AUTHOR" GIT_AUTHOR_EMAIL="$EMAIL" GIT_COMMITTER_NAME="$AUTHOR" GIT_COMMITTER_EMAIL="$EMAIL"
+if [ -f {INPUT}/branch.bundle ]; then
+  $G fetch -q {INPUT}/branch.bundle "+$BRANCH:refs/heads/given"
+  $G merge-base --is-ancestor $BASE given || {{ echo "FAIL base: the branch is not on upstream main $($G log -1 --format=%h $BASE)"; exit 1; }}
+  $G reset -q --hard given
+  $G log --reverse --format='commit %h %an: %s' $BASE..HEAD
+fi
 for p in {INPUT}/patches/*.patch; do
+  [ -f "$p" ] || continue
   $G apply "$p"
   $G add -A
   $G commit -q -F {INPUT}/messages/$(basename $p .patch).txt
@@ -193,6 +206,8 @@ def main():
     ap.add_argument('step', choices=('check', 'take'), help='check writes work/cinch-pr and a bundle on the VM; take fetches it here')
     ap.add_argument('n', help='the item number, as in the patch file names (0013)')
     ap.add_argument('--lib', action='store_true', help="check: also run the seed's cargo test --lib, in release")
+    ap.add_argument('--branch', metavar='REF',
+                    help="check: the fork copy's REF as it stands, in place of the item's patches")
     ap.add_argument('--seed-test', action='append', default=[], metavar='NAME',
                     help="check: also run the seed's existing test file seed/tests/NAME.rs, in release (repeatable)")
     args = ap.parse_args()
@@ -211,15 +226,30 @@ def main():
         subprocess.run([*git, 'log', '--format=%h %an <%ae> %s', f'main..pr/{n}'], check=True)
         print(f'pr/{n} is in {fork}, not pushed')
         return
-    patches, tests = item(n)
-    print('item:', ', '.join(f'{p.parent.name}/{p.name}' for p in patches), '+ tests' if tests.is_dir() else '(no tests)')
+    if args.branch:
+        fork = os.path.expanduser(conf.PR['fork'])
+        ref = subprocess.run(['git', '-C', fork, 'rev-parse', '--symbolic-full-name', args.branch],
+                             capture_output=True, text=True, check=True).stdout.strip()
+        bundle = subprocess.run(['git', '-C', fork, 'bundle', 'create', '-q', '-', ref, '^main'],
+                                capture_output=True, check=True).stdout
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode='w:gz') as tar:
+            info = tarfile.TarInfo('branch.bundle')
+            info.size = len(bundle)
+            tar.addfile(info, io.BytesIO(bundle))
+        payload, branch = buf.getvalue(), ref
+        print('branch:', args.branch, ref)
+    else:
+        patches, tests = item(n)
+        print('item:', ', '.join(f'{p.parent.name}/{p.name}' for p in patches), '+ tests' if tests.is_dir() else '(no tests)')
+        payload, branch = pack(patches, tests), ''
     put = f'sudo rm -rf {INPUT} && sudo install -d -o cinch -g cinch {INPUT} && sudo -u cinch tar -xz --no-same-owner -C {INPUT}'
-    if subprocess.run(['ssh', host, put], input=pack(patches, tests), check=False).returncode:
+    if subprocess.run(['ssh', host, put], input=payload, check=False).returncode:
         sys.exit(f'could not send the item to {host}')
     author, email = conf.PR['author']
     script = CHECK.format(TREE=TREE, WATCH=stage3.WATCH, INPUT=INPUT, CACHE=stage3.CACHE, LOGS=f'{sandbox.TARGET}/pr-logs',
                           BUNDLES=BUNDLES, WORK=sandbox.WORK, SEED=f'{stage3.TREE}/build/bootstrap/stage3/cinch')
-    head = f'N={n}\nSEEDTESTS={shlex.quote(" ".join(args.seed_test))}\nLIB={int(args.lib)}\nDOCS={int(n.startswith("d"))}\nAUTHOR={shlex.quote(author)}\nEMAIL={shlex.quote(email)}\n'
+    head = f'N={n}\nSEEDTESTS={shlex.quote(" ".join(args.seed_test))}\nLIB={int(args.lib)}\nDOCS={int(n.startswith("d"))}\nAUTHOR={shlex.quote(author)}\nEMAIL={shlex.quote(email)}\nBRANCH={shlex.quote(branch)}\n'
     sys.exit(subprocess.run(['ssh', host, sandbox.unit(sandbox.BUILD, head + script)], check=False).returncode)
 
 
