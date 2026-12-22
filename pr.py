@@ -20,11 +20,11 @@ branch pr/N, and runs the gates upstream's AGENTS.md asks of a lane: `tooling/bo
 and the interface self-check). SEED is plain main's Stage 3 from `infra/stage3.py build`, in
 work/cinch-stage3, standing in for upstream's cached N-1: a cold check never passes here to
 cache one, since on main `afc1a8f94` its stage 0 smoke fails on Linux. Then every
-case the item adds, through `cargo test --test cinch_corpus` on the seed and again with
-CINCH_TEST_COMPILER set to the Stage 3 it built (a `run` case only on the seed: on main
-`afc1a8f94` the harness's Stage 3 run path stops at any standard-library import, upstream's
-own `range_facts` run case included), and the same for every `seed/tests/*.rs` it
-adds or changes; an item that changes `tools/cinch-bootstrap`
+case the item adds, through `cargo test --test cinch_corpus` on the seed and again on the
+Stage 3 it built through `tooling/run-stage-targets.sh --stage 3`, the runner AGENTS.md names,
+which wraps the compiler with its library object and runtime and sends a fixture of several
+modules through `module_build` as a program's build does; the same for every
+`seed/tests/*.rs` it adds or changes; an item that changes `tools/cinch-bootstrap`
 runs that crate's `cargo test --lib`; --lib adds the seed's `cargo test --lib`, and each
 --seed-test NAME one of the seed's existing test files, both in release, since a debug test
 binary carries the whole compiler unoptimised and runs for most of an hour.
@@ -96,10 +96,6 @@ else
 gate bootstrap-check tooling/bootstrap.sh --seed-stage3 {SEED} check -j 3
 corpus() {{
   for c in $CASES; do
-    if [ -n "$CINCH_TEST_COMPILER" ] && grep -q '^-- expect: run' "$c"; then
-      echo "case $c skipped on Stage 3: the harness's run path stops at any standard-library import, upstream's own run cases included"
-      continue
-    fi
     CINCH_CORPUS_CASE={TREE}/$c cargo test --offline --manifest-path seed/Cargo.toml --test cinch_corpus \\
       -- --exact one_corpus_case --ignored --nocapture --test-threads=1 || {{ echo "case $c failed"; return 1; }}
     echo "case $c held"
@@ -110,9 +106,21 @@ suites() {{
 }}
 [ -z "$CASES" ] || gate corpus-seed corpus
 [ -z "$SUITES" ] || gate suites-seed suites
-ST={TREE}/build/bootstrap/stage3
-[ -z "$CASES" ] || CINCH_TEST_COMPILER=$ST/cinch CINCH_TEST_INTERFACES=$ST/base.cpk gate corpus-stage3 corpus
-[ -z "$SUITES" ] || CINCH_TEST_COMPILER=$ST/cinch CINCH_TEST_INTERFACES=$ST/base.cpk gate suites-stage3 suites
+STO={TREE}/build/stage-targets
+corpus3() {{
+  for c in $CASES; do
+    rm -rf $STO
+    CINCH_CORPUS_CASE={TREE}/$c tooling/run-stage-targets.sh --stage 3 --out $STO --jobs 3 --filter one_corpus_case cinch_corpus \
+      || {{ tail -n 40 $STO/cinch_corpus.log; echo "case $c failed"; return 1; }}
+    echo "case $c held"
+  done
+}}
+suites3() {{
+  rm -rf $STO
+  tooling/run-stage-targets.sh --stage 3 --out $STO --jobs 3 $SUITES || {{ tail -n 40 $STO/*.log; return 1; }}
+}}
+[ -z "$CASES" ] || gate corpus-stage3 corpus3
+[ -z "$SUITES" ] || gate suites-stage3 suites3
 [ "$LIB" = 1 ] && gate seed-lib cargo test --offline --release --manifest-path seed/Cargo.toml --lib
 for t in $SEEDTESTS; do gate seed-test-$t cargo test --offline --release --manifest-path seed/Cargo.toml --test $t --no-fail-fast; done
 $G diff --quiet $BASE -- tools/cinch-bootstrap || gate crate-lib cargo test --offline --manifest-path tools/cinch-bootstrap/Cargo.toml --lib
