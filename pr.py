@@ -18,7 +18,8 @@ clone into work/cinch-pr (working state, replaced by the next check), commits th
 branch pr/N, and runs the gates upstream's AGENTS.md asks of a lane: `tooling/bootstrap.sh
 check` (stages 0 to 3 and the Stage 2 to Stage 3 fixed point, smokes included), then every
 case the item adds, through `cargo test --test cinch_corpus` on the seed and again with
-CINCH_TEST_COMPILER set to the Stage 3 it built; an item that changes `tools/cinch-bootstrap`
+CINCH_TEST_COMPILER set to the Stage 3 it built, and the same for every `seed/tests/*.rs` it
+adds or changes; an item that changes `tools/cinch-bootstrap`
 runs that crate's `cargo test --lib`; --lib adds the seed's `cargo test --lib`.
 Each gate prints its wall time. On success the branch is written as a git bundle to
 target/pr-bundles/N.bundle (the product, a few kilobytes), and the tree's build outputs are
@@ -65,7 +66,8 @@ if [ -d {INPUT}/tests/tree ]; then
   $G commit -q -F {INPUT}/tests/MESSAGE.txt
   echo "commit $($G log -1 --format='%h %s')"
 fi
-CASES=$($G diff --name-only --diff-filter=A $BASE -- 'seed/tests/cinch/*.cinch')
+CASES=$($G diff --name-only --diff-filter=A $BASE -- 'seed/tests/cinch/*.cinch' | xargs -r grep -l '^-- expect:' || true)
+SUITES=$($G diff --name-only $BASE -- 'seed/tests/*.rs' | xargs -r -n1 basename | sed 's/[.]rs$//')
 export CINCH_SHARED_CACHE={CACHE} CINCH_HEAP_LIMIT=2G CINCH_CARGO_JOBS=3 CARGO_NET_OFFLINE=true
 mkdir -p {LOGS}
 gate() {{
@@ -85,9 +87,14 @@ corpus() {{
     echo "case $c held"
   done
 }}
+suites() {{
+  for t in $SUITES; do cargo test --offline --manifest-path seed/Cargo.toml --test $t || return 1; done
+}}
 [ -z "$CASES" ] || gate corpus-seed corpus
+[ -z "$SUITES" ] || gate suites-seed suites
 ST={TREE}/build/bootstrap/stage3
 [ -z "$CASES" ] || CINCH_TEST_COMPILER=$ST/cinch CINCH_TEST_INTERFACES=$ST/base.cpk gate corpus-stage3 corpus
+[ -z "$SUITES" ] || CINCH_TEST_COMPILER=$ST/cinch CINCH_TEST_INTERFACES=$ST/base.cpk gate suites-stage3 suites
 [ "$LIB" = 1 ] && gate seed-lib cargo test --offline --manifest-path seed/Cargo.toml --lib
 $G diff --quiet $BASE -- tools/cinch-bootstrap || gate crate-lib cargo test --offline --manifest-path tools/cinch-bootstrap/Cargo.toml --lib
 fi
