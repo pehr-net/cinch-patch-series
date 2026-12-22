@@ -113,7 +113,8 @@ $G diff --quiet $BASE -- tools/cinch-bootstrap || gate crate-lib cargo test --of
 fi
 mkdir -p {BUNDLES}
 $G bundle create -q {BUNDLES}/$N.bundle $BASE..pr/$N
-echo "bundle {BUNDLES}/$N.bundle, $(stat -c %s {BUNDLES}/$N.bundle) bytes, $($G rev-list --count $BASE..pr/$N) commits"""
+echo "bundle {BUNDLES}/$N.bundle, $(stat -c %s {BUNDLES}/$N.bundle) bytes, $($G rev-list --count $BASE..pr/$N) commits"
+"""
 
 
 def message(patch):
