@@ -43,6 +43,7 @@ take copies that bundle here and fetches it into conf.PR['fork'] as branch pr/N.
 is pushed: pushing makes it public, a decision taken item by item."""
 import argparse
 import io
+import re
 import os
 import shlex
 import subprocess
@@ -147,6 +148,15 @@ echo "bundle {BUNDLES}/$N.bundle, $(stat -c %s {BUNDLES}/$N.bundle) bytes, $($G 
 """
 
 
+def with_trailer(text):
+    """`text` with conf.PR's trailer added: joined to its trailer block when it ends in one
+    (git reads only the last paragraph as trailers), else as a paragraph of its own."""
+    text = text.strip()
+    last = text.rsplit('\n\n', 1)[-1].splitlines()
+    joined = all(re.match(r'[A-Za-z-]+: ', line) for line in last) and '\n\n' in text
+    return f"{text}{chr(10) if joined else chr(10) * 2}{conf.PR['trailer']}\n"
+
+
 def message(patch):
     """A patch file's commit message: its subject without `[PATCH]`, then its body, up to
     the diff; the trailer from conf.PR at the end."""
@@ -166,7 +176,7 @@ def message(patch):
     text = '\n'.join(out).strip()
     if 'DRAFT' in text:
         sys.exit(f'{patch.name} is still a draft')
-    return f"{text}\n\n{conf.PR['trailer']}\n"
+    return with_trailer(text)
 
 
 def item(n):
@@ -194,7 +204,7 @@ def pack(patches, tests):
             tar.addfile(info, io.BytesIO(data))
         if tests.is_dir():
             tar.add(tests, 'tests/tree', filter=lambda t: None if t.name.endswith('MESSAGE') else t)
-            data = ((tests / 'MESSAGE').read_text().strip() + f"\n\n{conf.PR['trailer']}\n").encode()
+            data = with_trailer((tests / 'MESSAGE').read_text()).encode()
             info = tarfile.TarInfo('tests/MESSAGE.txt')
             info.size = len(data)
             tar.addfile(info, io.BytesIO(data))
