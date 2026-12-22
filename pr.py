@@ -46,11 +46,12 @@ BUNDLES = f'{sandbox.TARGET}/pr-bundles'
 
 CHECK = """set -e
 G="git -c safe.directory=*"
+BASE=$($G -C {WATCH} rev-parse --verify 'origin/main^{{commit}}')
 rm -rf {TREE}
 $G clone -q --shared --no-checkout {WATCH} {TREE}
 cd {TREE}
-$G checkout -q -b pr/$N origin/main
-echo "base $($G log -1 --format='%h %cs' origin/main)"
+$G checkout -q -b pr/$N $BASE
+echo "base $($G log -1 --format='%h %cs' $BASE)"
 export GIT_AUTHOR_NAME="$AUTHOR" GIT_AUTHOR_EMAIL="$EMAIL" GIT_COMMITTER_NAME="$AUTHOR" GIT_COMMITTER_EMAIL="$EMAIL"
 for p in {INPUT}/patches/*.patch; do
   $G apply "$p"
@@ -64,7 +65,7 @@ if [ -d {INPUT}/tests/tree ]; then
   $G commit -q -F {INPUT}/tests/MESSAGE.txt
   echo "commit $($G log -1 --format='%h %s')"
 fi
-CASES=$($G diff --name-only --diff-filter=A origin/main -- 'seed/tests/cinch/*.cinch')
+CASES=$($G diff --name-only --diff-filter=A $BASE -- 'seed/tests/cinch/*.cinch')
 export CINCH_SHARED_CACHE={CACHE} CINCH_HEAP_LIMIT=2G CINCH_CARGO_JOBS=3 CARGO_NET_OFFLINE=true
 mkdir -p {LOGS}
 gate() {{
@@ -74,7 +75,7 @@ gate() {{
   else echo "FAIL $name ($(( $(date +%s) - s )) s); last lines of {LOGS}/$name.log:"; tail -n 25 {LOGS}/$name.log; exit 1; fi
 }}
 if [ "$DOCS" = 1 ]; then
-  gate diff-check $G diff --check origin/main
+  gate diff-check $G diff --check $BASE
 else
 gate bootstrap-check tooling/bootstrap.sh check -j 3
 corpus() {{
@@ -88,21 +89,25 @@ corpus() {{
 ST={TREE}/build/bootstrap/stage3
 [ -z "$CASES" ] || CINCH_TEST_COMPILER=$ST/cinch CINCH_TEST_INTERFACES=$ST/base.cpk gate corpus-stage3 corpus
 [ "$LIB" = 1 ] && gate seed-lib cargo test --offline --manifest-path seed/Cargo.toml --lib
-$G diff --quiet origin/main -- tools/cinch-bootstrap || gate crate-lib cargo test --offline --manifest-path tools/cinch-bootstrap/Cargo.toml --lib
+$G diff --quiet $BASE -- tools/cinch-bootstrap || gate crate-lib cargo test --offline --manifest-path tools/cinch-bootstrap/Cargo.toml --lib
 fi
 mkdir -p {BUNDLES}
-$G bundle create -q {BUNDLES}/$N.bundle origin/main..pr/$N
-echo "bundle {BUNDLES}/$N.bundle, $(stat -c %s {BUNDLES}/$N.bundle) bytes, $($G rev-list --count origin/main..pr/$N) commits"
+$G bundle create -q {BUNDLES}/$N.bundle $BASE..pr/$N
+echo "bundle {BUNDLES}/$N.bundle, $(stat -c %s {BUNDLES}/$N.bundle) bytes, $($G rev-list --count $BASE..pr/$N) commits"
 rm -rf build seed/target tools/*/target"""
 
 
 def message(patch):
     """A patch file's commit message: its subject without `[PATCH]`, then its body, up to
     the diff; the trailer from conf.PR at the end."""
-    lines, out = patch.read_text().splitlines(), []
+    lines, out, subject_done = patch.read_text().splitlines(), [], False
     for line in lines:
         if line == '---' or line.startswith(('diff --git', '--- a/')):
             break
+        if out and len(out) == 1 and line.startswith(' ') and not subject_done:
+            out[0] += line
+            continue
+        subject_done = bool(out)
         if line.startswith('Subject:'):
             subject = line.removeprefix('Subject:').strip()
             out = [subject.split(']', 1)[1].strip() if subject.startswith('[PATCH') else subject]
