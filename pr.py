@@ -21,7 +21,9 @@ and the interface self-check). SEED is plain main's Stage 3 from `infra/stage3.p
 work/cinch-stage3, standing in for upstream's cached N-1: a cold check never passes here to
 cache one, since on main `afc1a8f94` its stage 0 smoke fails on Linux. Then every
 case the item adds, through `cargo test --test cinch_corpus` on the seed and again with
-CINCH_TEST_COMPILER set to the Stage 3 it built, and the same for every `seed/tests/*.rs` it
+CINCH_TEST_COMPILER set to the Stage 3 it built (a `run` case only on the seed: on main
+`afc1a8f94` the harness's Stage 3 run path stops at any standard-library import, upstream's
+own `range_facts` run case included), and the same for every `seed/tests/*.rs` it
 adds or changes; an item that changes `tools/cinch-bootstrap`
 runs that crate's `cargo test --lib`; --lib adds the seed's `cargo test --lib`, and each
 --seed-test NAME one of the seed's existing test files, both in release, since a debug test
@@ -94,6 +96,10 @@ else
 gate bootstrap-check tooling/bootstrap.sh --seed-stage3 {SEED} check -j 3
 corpus() {{
   for c in $CASES; do
+    if [ -n "$CINCH_TEST_COMPILER" ] && grep -q '^-- expect: run' "$c"; then
+      echo "case $c skipped on Stage 3: the harness's run path stops at any standard-library import, upstream's own run cases included"
+      continue
+    fi
     CINCH_CORPUS_CASE={TREE}/$c cargo test --offline --manifest-path seed/Cargo.toml --test cinch_corpus \\
       -- --exact one_corpus_case --ignored --nocapture --test-threads=1 || {{ echo "case $c failed"; return 1; }}
     echo "case $c held"
