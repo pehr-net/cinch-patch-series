@@ -1,0 +1,10 @@
+tests: ML-DSA's internal, external-mu and HashML-DSA interfaces agree
+
+From a key made from the zero seed, for each parameter set: Sign_internal
+over 0x00 || len(ctx) || ctx || M gives the pure interface's deterministic
+signature, signing from mu = H(tr || M') gives Sign_internal's, and that
+signature verifies through the pure, internal and external-mu doors. A
+HashML-DSA signature over a SHA3-512 digest verifies under SHA3-512 and its
+own context only, and is not a pure signature. A 63-byte mu or digest is
+refused, by verification and by signing with the error naming its length.
+Exit 0 on the seed and on Stage 3.
