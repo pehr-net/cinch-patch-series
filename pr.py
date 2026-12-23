@@ -65,7 +65,7 @@ def _series_conf():
     return module
 
 
-sys.path.insert(0, str((REPO.parent / _series_conf().INFRA).resolve() / 'infra'))
+sys.path.insert(0, str((REPO / _series_conf().INFRA).resolve() / "infra"))
 import conf  # noqa: E402 - the private runner's, found through conf.INFRA
 import hosts  # noqa: E402
 import sandbox  # noqa: E402

@@ -3,6 +3,6 @@ the private runner's scripts (hosts, sandbox, stage3) and takes their settings f
 conf.py, which also holds the commits' authorship and trailer (its PR) and the fork's
 push-only copy; this file names only that checkout."""
 
-# The the private runner checkout, relative to the directory holding this one, so the main checkouts
+# The the private runner checkout, relative to this one, so the main checkouts
 # under a maintainer's checkout and a workspace's under a workspace resolve alike.
 INFRA = '../the private runner'
