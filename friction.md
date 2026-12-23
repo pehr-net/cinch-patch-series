@@ -172,6 +172,7 @@ this one only once they reproduce on Stage 3.
     is accepted, as are contextual keywords (`table`) as method names, so the rule is not
     uniform either. The table itself is easy to find; the error does not point to it.
     Our own patch 0003 hit it: a binder named `own` stopped stage 1 at 1632:6.
+    cinch-protobuf hit it too: a binding named `own` cost a build.
     *Alternatives:* a parser diagnostic "`own` is a reserved keyword and cannot name a
     binding (reference/02, Identifiers and keywords)" at the token's line and column, in
     both the seed's and Stage 3's parsers; until then, the reference's keyword section
@@ -392,6 +393,34 @@ this one only once they reproduce on Stage 3.
     compiles (routes/exports/route-exports.cinch). The same shape with a `BytesBuilder` in
     place of `acc` (cinch-arrow.cinch's `push-lent`) compiles. *Change:* store a pointer
     argument as a pointer, or widen it with `ptrtoint`, wherever a closure captures it.
+37. **A name with a digit after a hyphen is refused as an undeclarable declaration.**
+    `t-300: I64` and `t-300 = 300` give "the parser cannot model this declaration: t-300:
+    I64", and the next symptom is a use of it: "unknown name t". The identifier rule in
+    reference/02 forbids a hyphen followed by a digit, since `t-300` reads as `t - 300`, but
+    neither message says so (seed log 33 found the same on the seed). Met in
+    cinch-protobuf. *Change:* name the rule in the message: "an identifier cannot have a
+    digit after a hyphen (reference/02); `t-300` reads as `t - 300`".
+38. **A `case` inside a `let` gets one of two layout messages, neither naming the binding.**
+    With a `case` as a `let` binding's value and its alternatives at the binding's column,
+    Stage 3 says "layout block must indent farther than its enclosing block at column 7",
+    and the column is the binding's pattern, which the message does not say (seed log 24
+    found the same on the seed). When the same `case` is an `if`'s `else` branch, the
+    message is "`in` has no matching implicit `let` block", and it stays with the `case`
+    in parentheses or the `in` on its own line. Indenting the alternatives past the binding,
+    or moving the `case` into a helper, builds. Met in cinch-protobuf's message.cinch.
+    *Change:* name the token the enclosing block starts at, and in the second form say that
+    the `case` alternatives closed the `let` block.
+39. **The installed compiler resolves the standard library from a pinned, older library,
+    not from the tree's `packages/stdlib`.** At upstream `e5cec2255`, `import data/string`
+    and a call to `string-from-bytes-range` give "unknown name string-from-bytes-range (name
+    is not in scope ...)", though `packages/stdlib/data/string.cinch` in the same tree
+    exports it. Stage 3 resolves against the library `compiler/pins/library-provider.lock.json`
+    names, `00f57ec7a` (2026-12-18), and the function arrived four days later in
+    `327c1f4ba`. So the source a reader sees, and the library pages built from it, list
+    functions the compiler built from that tree cannot find. Met in cinch-protobuf, which
+    copies the bytes and calls `string-from-bytes`. *Change:* say in the not-in-scope
+    message that the name exists in the tree's source but not in the pinned library, and
+    give the pin; or move the library pin with each stdlib addition.
 
 ## To recheck on Stage 3
 
@@ -405,14 +434,12 @@ own. Each joins the log above when it reproduces there, and is dropped when it d
 - Seed log 14: `main` with two effects needs the form one tutorial page shows.
 - Seed log 19: A second definition of a name is reported as an arity error.
 - Seed log 22: A keyword used as a parameter name is reported as a missing `=`.
-- Seed log 24: A `case` as a `let` binding's value must indent its alternatives past the binding.
 - Seed log 25: A type of your own named `Task` is linear.
 - Seed log 26: `%` is refused inside a proof over naturals.
 - Seed log 27: `bv_decide` refuses an equation whose sides come from different widths.
 - Seed log 28: Whether an imported module's `bv_decide` proof checks depends on the rest of the program.
 - Seed log 31: No law over an index times a stride can be proved on `I64`.
 - Seed log 32: `&&` is refused in a proof's statement, with a carrier message.
-- Seed log 33: A proof named like `x-in-range-1` is a parse error far from its cause.
 - Seed log 34: A proof cannot see through an instance operator, so proved code is written with prims.
 - Seed log 41: Two parse errors that name the wrong thing.
 
