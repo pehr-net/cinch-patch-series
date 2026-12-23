@@ -464,6 +464,14 @@ this one only once they reproduce on Stage 3.
     (`rle.unpack-bits` makes about 6.9 M with no imported call in its loop). *Change:* give a
     function that only writes through its `Bytes` argument, and does not keep it, a borrowing
     entry, as loads already have.
+    The module IR shows the same within one module: a call to any function that stores into a
+    `Bytes` argument dups the buffer before the call and the callee drops it; a same-module
+    helper escapes only when Stage 3 inlines it before inserting reference counting. In
+    cinch-parquet's `rle` eights-u8 that was eight pairs per group of eight values; writing
+    every hot store as the primitive with its own bound took one read from 3.454 G to 2.502 G
+    instructions (a502218). The inline form is refused for a constant index (`set-le64 st 0
+    ...`) and for a field projection used twice as the destination (`acc.aoffs`), which keep
+    the helpers. The hand-inlined form stays only until this is patched.
 
 44. **`cinch pkg` ignores the documented `[[dependencies]]` array form without a word.**
     Upstream's reference 29 documents `[[dependencies]]`, but Stage 3's manifest parser (pinned
