@@ -465,6 +465,22 @@ this one only once they reproduce on Stage 3.
     function that only writes through its `Bytes` argument, and does not keep it, a borrowing
     entry, as loads already have.
 
+44. **`cinch pkg` ignores the documented `[[dependencies]]` array form without a word.**
+    Upstream's reference 29 documents `[[dependencies]]`, but Stage 3's manifest parser (pinned
+    e5cec22) reads only the table form `[dependencies]` with inline entries. A manifest in the
+    documented form makes `pkg install` print "installed 0 package(s)" and exit 0. Met by
+    cinch-arrow depending on cinch-flatbuffers. *Change:* read both forms, or refuse the one it
+    does not read.
+45. **A git dependency cannot be installed offline.** `cinch pkg` clones every git source
+    into a fresh `mktemp /tmp/cinch-pkg-git-*`; there is no cache in the package store to
+    seed, so a build with no network (our sandboxes) cannot resolve a git dependency at all.
+    *Change:* consult a store cache of git sources before cloning, so a vendored or seeded
+    copy at the pinned revision is used.
+46. **`pkg install --locked` checks nothing but the lock's syntax.** It parses `.cinchlock`
+    and prints "locked lockfile OK (N package(s))", without comparing the lock with
+    `package.toml` or with the installed content, so it refuses no drift. *Change:* compare
+    the lock's package ids with the manifest and the store, and refuse a mismatch.
+
 ## To recheck on Stage 3
 
 What the seed's parser and checker accepted or reported, which Stage 3 decides with its
