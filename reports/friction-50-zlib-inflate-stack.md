@@ -36,8 +36,7 @@ input's size.
 ## Observations
 
 `text/zlib` decodes with its own inflater rather than `text/flate`'s; besides the stack
-ceiling it is about 35 times slower than `text/flate` on the same data. Routing zlib and gzip
-framing through `text/flate`'s decoder would remove both.
+ceiling it is about 35 times slower than `text/flate` on the same data.
 
 ## Environment
 
@@ -49,5 +48,3 @@ Cinch at `e5cec2255` (self-hosted compiler, `--opt 2`), x86_64 Linux.
   so the report needs no corpus: asked of the compression port.
 - The reproduction program written out in full.
 - Re-run on upstream main of the sending day, with the stock compiler, and say so above.
-- Whether to keep the "Routing ... through text/flate" sentence: it suggests a fix, which a
-  maintainer may welcome or not.

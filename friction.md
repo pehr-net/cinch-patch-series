@@ -451,7 +451,8 @@ this one only once they reproduce on Stage 3.
     (`bench/results/2026-12-23T1404-chatg.json`, case `pages:CODEC`, preliminary). `Text.Zstd`
     also has no compressor. A port that reads compressed data inherits these ratios whatever
     its own code does. *Change:* the inflate loop first, since gzip is the outlier and Parquet's
-    common default; this is a standard-library patch, a Patch Series candidate.
+    common default. Addressed by the cinch-compression port, not by a patch to the stdlib
+    (Pehr, 2026-12-23: compression friction is answered by a mature port).
 43. **A function that stores into a `Bytes` argument is passed it owned across a module
     boundary.** A `Bytes -> I64 -> I64 -> Unit` store helper imported from another module costs
     one reference-count increment and one decrement per call: copying 1,048,576 words through
@@ -521,6 +522,10 @@ this one only once they reproduce on Stage 3.
     So the list-walking inflater, already about 35 times slower than `text/flate`'s, has a
     size ceiling between 5 and 10 MB, which a large gzip Parquet page reaches. Stage 3 at
     e5cec2255 with the series, `--opt 2`. Met by cinch-compression's triage.
+    Addressed by the cinch-compression port, not by a patch to the stdlib; reported
+    upstream as a problem only if Pehr sends it (`reports/`).
+    Addressed by the cinch-compression port, not by a patch to the stdlib; reported
+    upstream as a problem only if Pehr sends it (`reports/`).
 
 ## To recheck on Stage 3
 
