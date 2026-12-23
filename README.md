@@ -55,6 +55,18 @@ work, we expect that branch to land, and offer nothing that would compete with i
   with the same proofs, that change is a patch here. A workaround a library documents is
   paid again by every developer who writes the next loop; a patch is paid once. The hand
   form stays only until the patch lands, and the patch is measured against it.
+- **A design change stays out of the series** (Pehr, 2026-12-23). The series is small,
+  diagnosable fixes, each for a problem a maintainer can reproduce in a few lines. A change
+  to how Cinch compiles or runs everything (self tail calls made jumps, faults in a call
+  made errors rather than aborts) is a design question upstream will have views on, and
+  beside the small fixes it would have the series judged by its riskiest member. Such a
+  change, if written, takes its own `00xx` number under `held/`, is marked there as not for
+  the series, and is built only in a lane of its own (`infra/stage3.py --only ... --subset
+  NAME` in the private runner), so the main lane, and everything measured or tested on it, keeps
+  the series alone. It reaches no `pr/` branch of the fork. What goes upstream first is the
+  problem, as a few-line reproduction, not the patch, and only when Pehr sends it. A small,
+  local fix met on the same road (friction 36's lent pointer) joins the series on its own
+  merits. The first case is PL/Cinch: cinch-postgres' "What PL/Cinch proper still needs".
 - **Fetch upstream every few hours while working on a patch** (`python3 infra/upstream.py
   --watch`). Main merges dozens of compiler changes a day; a patch is checked against
   today's main, and against any branch doing the same work, before it is called ours to
