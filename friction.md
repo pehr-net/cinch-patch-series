@@ -452,6 +452,18 @@ this one only once they reproduce on Stage 3.
     also has no compressor. A port that reads compressed data inherits these ratios whatever
     its own code does. *Change:* the inflate loop first, since gzip is the outlier and Parquet's
     common default; this is a standard-library patch, a Patch Series candidate.
+43. **A function that stores into a `Bytes` argument is passed it owned across a module
+    boundary.** A `Bytes -> I64 -> I64 -> Unit` store helper imported from another module costs
+    one reference-count increment and one decrement per call: copying 1,048,576 words through
+    it takes 71.6 M instructions, against 37.0 M, with no reference-count calls, when the same
+    helper is defined in the calling module (callgrind, `--opt 2`, ThinLTO). Load helpers get a
+    borrowing entry (`u8-at.lent` in the profile) and store helpers do not. So a library cannot
+    offer small write helpers without charging every caller in another module. Probe:
+    cinch-parquet `scratch/friction/`, "Item 41's shape found" in its evidence note. In
+    cinch-parquet's reader, other reference-count pairs remain whose shape is not yet found
+    (`rle.unpack-bits` makes about 6.9 M with no imported call in its loop). *Change:* give a
+    function that only writes through its `Bytes` argument, and does not keep it, a borrowing
+    entry, as loads already have.
 
 ## To recheck on Stage 3
 
