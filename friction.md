@@ -481,6 +481,21 @@ this one only once they reproduce on Stage 3.
     `package.toml` or with the installed content, so it refuses no drift. *Change:* compare
     the lock's package ids with the manifest and the store, and refuse a mismatch.
 
+47. **A continuation a program writes cannot take a `Held`.** cinch-bindings' route/held
+    offers `with-bytes x (\\v -> ...)`, and it compiles; a program's own `upb-with: Bytes ->
+    (Held -> [IO] Int) -> [IO] Int`, called with a lambda, is refused on Stage 3 with "lambda
+    parameters need known runtime representations", and with a named partial application in
+    its place, "function parameters need known closure representations". So a user cannot
+    write the acquire, use and release helper the library itself uses, and a benchmark
+    rebuilds upb's message class inside every timed call. Met by cinch-protobuf's compare
+    through the pypi route. *Change:* give `Held`, an opaque word, the known representation as
+    a lambda or closure parameter that it has inside route/held.
+48. **"polymorphic or aggregate let needs runtime lowering" on a `Held` bound from a program's
+    own function.** `cls <- class-from set`, with `class-from: Bytes -> [IO] Held`, refused at
+    the `CLet` fall-through in `compiler/cinch/runtime-ir/expr.cinch`, in the entry file and in
+    a module. Ten reduced probes of the same shape compile; not yet reduced. Met by
+    cinch-protobuf's compare.
+
 ## To recheck on Stage 3
 
 What the seed's parser and checker accepted or reported, which Stage 3 decides with its
