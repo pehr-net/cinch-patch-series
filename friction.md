@@ -503,7 +503,9 @@ this one only once they reproduce on Stage 3.
     own function.** `cls <- class-from set`, with `class-from: Bytes -> [IO] Held`, refused at
     the `CLet` fall-through in `compiler/cinch/runtime-ir/expr.cinch`, in the entry file and in
     a module. Ten reduced probes of the same shape compile; not yet reduced. Met by
-    cinch-protobuf's compare.
+    cinch-protobuf's compare. Met again by cinch-slh-dsa's compare: a do-bind of a `Held`
+    (`rk <- with-bytes ... rs-call ...`) fails the same way unless the entry module also calls
+    route/py's `py-item`, a lead toward the shape that decides it.
 
 49. **The standard library's zstd compressor writes frames other decoders reject.** At
     `zstd-compress-level 3`, the first 290,792 bytes of Silesia's xml compress to a
