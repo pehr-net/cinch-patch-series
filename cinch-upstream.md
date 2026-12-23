@@ -1,7 +1,7 @@
 # Where Cinch is going
 
 What Cinch's repository has done since our pin, and what it means for this repository's
-patches and code. Read 2026-12-20 with `python3 infra/upstream.py --watch`, which fetches
+patches and code. Read 2026-12-20 with the private runner's `python3 infra/upstream.py --watch`, which fetches
 every branch into `src/cinch-upstream` on the VM (beside the pinned checkout, which it does
 not move) and prints the report this page summarises. Run it again before relying on
 anything below: upstream moves by hundreds of commits a day.
@@ -54,7 +54,7 @@ Read from main's commit subjects and the branches active in the last week:
 | Patch | On main |
 | --- | --- |
 | compiler 0001, 0002, 0003 | Apply cleanly |
-| compiler 0004 | Context moved (`f.id.0` is now `f.id.symbol()`, `gid.0` is `gid`); rebased as `upstream/main/0004-*` |
+| compiler 0004 | Context moved (`f.id.0` is now `f.id.symbol()`, `gid.0` is `gid`); rebased as `parked-seed/main/0004-*` |
 | docs 0001 | Reference 23's table changed (`#[diverges]` now reads "Function or `foreign` declaration"); needs a fresh look |
 | docs 0002 to 0009 | Apply cleanly |
 
@@ -76,7 +76,7 @@ in the 0004 area. Main keeps the stored standard library in an instantiation cac
 `cinch-store/.../interfaces.cpk`; the bench took the largest `package.cpk` there.
 
 Patches meant for upstream are better offered against main than against a pin a day old:
-`upstream/main/` holds the ones whose context moved, checked by the builds above.
+`parked-seed/main/` holds the ones whose context moved, checked by the builds above.
 
 ## Branches that touch our items
 

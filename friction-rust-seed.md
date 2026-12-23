@@ -5,7 +5,7 @@ Stage 0) at the pin `19f6497a8f86`, the compiler the VM built until then. Users 
 self-hosted Stage 3 compiler instead, so the project's live log, in the README, carries
 over only what applies to Stage 3: the documentation, website and standard-library items
 now, and each compiler item once it reproduces on Stage 3. Item numbers here are the ones
-`upstream/README.md`, `docs/cinch-upstream.md` and the parked patches cite.
+`README.md`, `cinch-upstream.md` and the parked patches cite.
 
 
 Every place where Cinch's materials led us wrong, or left us to find out by compiling,
@@ -33,7 +33,7 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
    that directory writable.
 3. **No version to report.** `cinch --version` prints the usage and exits 2, so a
    build log cannot record which compiler ran. *Change:* `--version` printing the
-   commit the binary was built from. *Here:* the commit is pinned in `infra/conf.py`.
+   commit the binary was built from. *Here:* the commit is pinned in the private runner's `infra/conf.py`.
 4. **`cinch check` prints nothing on success.** Silence is also what a hung or skipped
    check looks like. *Change:* one line on success, or `--verbose`.
 
@@ -186,7 +186,7 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
     only on asking for speed. *Cause:* inferring `j`'s LLVM attributes, `classify_units`
     skips a callee the module does not define (`string-concat`, in the base artifact),
     so `j` is marked `memory(none) speculatable` and LLVM merges the two calls and frees
-    the one result twice. *Change:* `upstream/compiler/0003-*`, which takes such a callee
+    the one result twice. *Change:* `parked-seed/compiler/0003-*`, which takes such a callee
     as the worst case; the program then exits 0 at every level. *Here:* every heap value
     is a function of `Unit`, and `infra/check.py --opt-level 2` runs the suite optimised.
 19. **A second definition of a name is reported as an arity error.** Adding a helper
@@ -204,10 +204,10 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
     as `declare`s; an object build copies them, an executable did not. Instance
     methods such as `Ord_I64.<` are carried as unfoldings, read only under
     `--interface-optimisations`. Functions that wrap one prim, and functions returning a
-    boxed value, stay calls even then. *Change:* `upstream/compiler/0006-*`: an optimised
+    boxed value, stay calls even then. *Change:* `parked-seed/compiler/0006-*`: an optimised
     build lowers the standard-library units it reaches instead of linking the prebuilt
     object, as `CINCH_BASE_ARTIFACT=0` already does, and every one of those calls inlines.
-    Say in reference 01 what is inlined across modules. *Here:* [docs/performance-path.md](docs/performance-path.md)
+    Say in reference 01 what is inlined across modules. *Here:* cinch-arrow's docs/performance-path.md
     has the measurements and the path.
 21. **`--interface-optimisations` breaks a program that passes a function as a value.**
     Built with the stored standard library's `interfaces.cpk`, the bench's `sum` mode
@@ -218,7 +218,7 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
     unfolding keeps its origin's module name, so it is counted external; the rewrite still
     visits it, and lowered a closure it passed to itself into an integer tag while its call
     of that closure was left alone. Found by tracing the clone after each simplifier pass,
-    then each phase of `devirtualize`. *Change:* `upstream/compiler/0004-*`, which keeps
+    then each phase of `devirtualize`. *Change:* `parked-seed/compiler/0004-*`, which keeps
     every closure such a body creates out of lowering; all modes then agree and the gold
     suite passes. *Here:* the flag stays off in `infra/check.py`; the patched compiler is
     opt-in through `--patched`.
@@ -280,7 +280,7 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
     plain return values took 1.27 s for a workload the `I64` reader runs in 0.93 s (0.53 s
     with the patched compiler). A `Result` from every read costs more again: its heap
     allocation and release were 36% of a 1.57 s run. The calls go once the standard library is lowered with the
-    program (`upstream/compiler/0006-*`): with 0003, 0004 and 0006, cinch-flatbuffers'
+    program (`parked-seed/compiler/0006-*`): with 0003, 0004 and 0006, cinch-flatbuffers'
     bench runs the `Nat` reader in 0.16 s and the `I64` one in 0.07 s (its bounds
     written as `if`, item 35). Neither allocates or calls the runtime. What remains is
     `Nat`'s tagged representation: every value is tagged (`lea 1(,x,2)`), tag-tested

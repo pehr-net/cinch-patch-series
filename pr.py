@@ -2,23 +2,25 @@
 """Make a pull-request branch of one of our upstream items, check it with upstream's own
 gates on the VM, and bring it to the push-only copy of the fork on the workstation.
 
-    python3 infra/pr.py check N [--lib]   # branch pr/N from upstream main, then its gates
-    python3 infra/pr.py take N            # the checked branch into conf.PR['fork'], unpushed
-    python3 infra/pr.py check dN          # documentation patch N (upstream/docs/N-*.patch)
-    python3 infra/pr.py check N --branch fork/pr/N   # a branch as the fork holds it
+    python3 pr.py check N [--lib]   # branch pr/N from upstream main, then its gates
+    python3 pr.py take N            # the checked branch into conf.PR['fork'], unpushed
+    python3 pr.py check dN          # documentation patch N (docs/N-*.patch)
+    python3 pr.py check N --branch fork/pr/N   # a branch as the fork holds it
 
-An item is everything numbered N: `upstream/stage3/N-*.patch` and `upstream/compiler/N-*.patch`
+An item is everything numbered N: `stage3/N-*.patch` and `compiler/N-*.patch`
 (a pair, one change to each compiler), each committed with its own message, then
-`upstream/tests/N/`, laid out as upstream's tree (`seed/tests/cinch/<suite>/<case>.cinch`),
+`tests/N/`, laid out as upstream's tree (`seed/tests/cinch/<suite>/<case>.cinch`),
 committed with the message in its `MESSAGE` file. A documentation item, `dN`, is
-`upstream/docs/N-*.patch` alone, and its only gate is that it applies and passes
-`git diff --check`. Authorship and trailer: conf.PR.
+`docs/N-*.patch` alone, and its only gate is that it applies and passes
+`git diff --check`. Authorship and trailer: the private runner's conf.PR.
+
+Runs from this checkout, with the private runner's scripts and conf (this repository's conf.INFRA).
 
 check runs in the build sandbox, with no network: it clones upstream main from the --watch
 clone into work/cinch-pr (working state, replaced by the next check), commits the item on
 branch pr/N, and runs the gates upstream's AGENTS.md asks of a lane: `tooling/bootstrap.sh
 --seed-stage3 SEED check` (stages 2 and 3 from an earlier Stage 3, their fixed point, smokes
-and the interface self-check). SEED is plain main's Stage 3 from `infra/stage3.py build`, in
+and the interface self-check). SEED is plain main's Stage 3 from the private runner's `infra/stage3.py build`, in
 work/cinch-stage3, standing in for upstream's cached N-1: a cold check never passes here to
 cache one, since on main `afc1a8f94` its stage 0 smoke fails on Linux. Then every
 case the item adds, through `cargo test --test cinch_corpus` on the seed and again on the
@@ -49,14 +51,26 @@ import shlex
 import subprocess
 import sys
 import tarfile
+import importlib.util
 from pathlib import Path
 
-import conf
-import hosts
-import sandbox
-import stage3
+REPO = Path(__file__).resolve().parent
 
-REPO = Path(__file__).resolve().parent.parent
+
+def _series_conf():
+    'This repository\'s conf.py, under a name of its own: `conf` is the private runner\'s.'
+    spec = importlib.util.spec_from_file_location('series_conf', REPO / 'conf.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+sys.path.insert(0, str((REPO.parent / _series_conf().INFRA).resolve() / 'infra'))
+import conf  # noqa: E402 - the private runner's, found through conf.INFRA
+import hosts  # noqa: E402
+import sandbox  # noqa: E402
+import stage3  # noqa: E402
+
 TREE = f'{sandbox.WORK}/cinch-pr'
 INPUT = f'{sandbox.WORK}/pr-input'
 BUNDLES = f'{sandbox.TARGET}/pr-bundles'
@@ -182,14 +196,14 @@ def message(patch):
 
 def item(n):
     if n.startswith('d'):
-        patches = sorted((REPO / 'upstream' / 'docs').glob(f'{n[1:]}-*.patch'))
+        patches = sorted((REPO / 'docs').glob(f'{n[1:]}-*.patch'))
         if not patches:
-            sys.exit(f'no patch numbered {n[1:]} in upstream/docs')
-        return patches, REPO / 'upstream' / 'tests' / n
-    patches = sorted([*(REPO / 'upstream' / 'stage3').glob(f'{n}-*.patch'), *(REPO / 'upstream' / 'compiler').glob(f'{n}-*.patch')])
-    tests = REPO / 'upstream' / 'tests' / n
+            sys.exit(f'no patch numbered {n[1:]} in docs')
+        return patches, REPO / 'tests' / n
+    patches = sorted([*(REPO / 'stage3').glob(f'{n}-*.patch'), *(REPO / 'compiler').glob(f'{n}-*.patch')])
+    tests = REPO / 'tests' / n
     if not patches:
-        sys.exit(f'no patch numbered {n} in upstream/stage3 or upstream/compiler')
+        sys.exit(f'no patch numbered {n} in stage3 or compiler')
     return patches, tests
 
 

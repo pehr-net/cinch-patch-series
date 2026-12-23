@@ -1,20 +1,24 @@
 # Changes offered to Cinch: the Cinch Patch Series
 
-The Cinch Patch Series, one of our three Cinch projects (README.md, "Three projects"):
-patches against Cinch at commit `e5cec2255531`, the pin in `infra/conf.py`, from what the
+The Cinch Patch Series, one of our three Cinch projects (the fork's `pehr/projects` branch has the table):
+patches against Cinch at commit `e5cec2255531`, the pin in the private runner's `infra/conf.py`, from what the
 ports and the bindings taught us. Each item goes upstream only when Pehr decides to send it,
 and the reason it would be valued upstream is written beside it, because a finished patch is
 not by itself a reason. One has been sent: 0014, as iand675/cinch#351.
+
+The commands named `infra/...` below are the private runner's and run in the private runner's checkout,
+which reads the patches from this checkout (its conf.PATCH_SERIES); `pr.py` runs here.
+The [friction log](friction.md), what using Cinch taught us item by item, is the series' input.
 
 **The compiler patches are parked** (Pehr, 2026-12-20) in `parked-seed/`. Each changes the
 Rust seed (`seed/`, Stage 0), which bootstraps Cinch; the compiler users install is Stage
 3, written in Cinch (`compiler/`), with an optimiser of its own. Every speed figure below
 was measured on the seed. Performance work starts again from an evaluation on Stage 3
-([docs/stage3-evaluation.md](../docs/stage3-evaluation.md)); a parked patch returns only
+(cinch-arrow's docs/stage3-evaluation.md); a parked patch returns only
 where Stage 3 shows the same gap, then changed where Stage 3 has it.
 `parked-seed/compiler/0008-*` and `0009-*` (a literal reaching a callback through a join
 point; no literal clone of a parameter the recursion changes) were built and measured on
-main only and never entered the table below. `infra/upstream.py` applies `upstream/compiler/`,
+main only and never entered the table below. `infra/upstream.py` applies `compiler/`,
 which holds only the seed half of a checker change our code needs ("Seed halves" below), and
 the documentation patches.
 
@@ -107,16 +111,16 @@ files, 91 of 91 (`infra/stage3.py gold --patched`, chatg, 2026-12-23).
 
 **A number names one change, across every directory.** `compiler/0004` and `stage3/0004` are
 one fix made in each compiler, `tests/0014` is `compiler/0014`'s test, and so on, so a new
-change takes the next number unused in all of upstream/, whichever compiler it is for.
+change takes the next number unused in all of this repository, whichever compiler it is for.
 0015 is the first Stage 3 change with no seed half. The rule covers the fork's branches too,
 whoever writes them: a revision of a patch is a different patch and takes its own number
 (0017 to 0035 revise earlier ones, below), and a documentation branch keeps its `d` with a
 number from the same sequence.
 
-The `crates` and `pypi` routes (project/README.md, "Calling Rust and Python") need no patch
+The `crates` and `pypi` routes (cinch-bindings' project/README.md, "Calling Rust and Python") need no patch
 and have none: a foreign import's symbol is any string and Stage 3 emits it as written, so
 the driver builds the bridge the symbols name. What a route-gated Stage 3 option could add,
-if one is wanted, is in docs/cross-language.md, "The crates and pypi routes".
+if one is wanted, is in cinch-bindings' docs/cross-language.md, "The crates and pypi routes".
 
 | Patch | Friction | What it changes | Evidence | Why upstream would want it |
 | --- | --- | --- | --- | --- |
@@ -130,7 +134,7 @@ if one is wanted, is in docs/cross-language.md, "The crates and pypi routes".
 | `stage3/0011-*` | 21 | `Base::import_scalars` gives a program built through `run_pass` from a stage directory the provider's scalar implementations at each call site, as `with_scalar_imports` (since 1f5110689, `CINCH_SCALAR_IMPORTS=1`) gives upstream's own optimised build; the `library.ll` beside the base object is refused unless its hash is the one the interface package records | Arrow's bench at -O2 on Stage 3: the proved column sum over 32M int64 slots 0.31 s to 0.02 s (16.0 ms, 0.5 ns a slot; pyarrow 0.4), the view kernel 9.3 to 0.8 ns a slot; `prim/machine` calls left in the executable 344 to 3; every sum unchanged, gold 91/91. A crate unit test (`a_base_imports_scalars_only_from_the_ir_its_interfaces_record`): another library's IR refused before clang runs, the recorded IR without a scalar implementation a no-op, with one the bitcode; `cargo test --lib` 49/49 on `e5cec2255`. One public method and a split of `Imports::build`; nothing changes for a caller that does not opt in | A program built the way upstream's own tests build one pays an external call for every `wrapping-add-i64` into the prebuilt library: on Stage 3 that, not the proof, was most of a proved loop's cost |
 | `stage3/0012-*` | none | The runtime word `cinch.runtime.natFromI64` lowers through `nat-from-i64-fast`, the inline tagging the bytes and array workers use for a count, instead of always calling `cinch_nat_from_i64`; a value past 2^62 - 1 or below 0 still calls it | cinch-flatbuffers' reader bench, ThinLTO, -O2: 96M of 3.73G instructions (2.6%) were that call, one per bounded `u32` load; now none, output unchanged; gold 91/91, FlatBuffers 51/51. Three lines in `runtime-ir` | The standard library's bound for an `I64` load position (`nat-from-i64 i <= n - 4`, as `crypto/ml-dsa` writes it) reaches this word, so every bounds-checked word load paid a runtime call that the same operation, named directly, does not |
 | `stage3/0013-*` | 23 | `wrapping-add-i64` and `wrapping-sub-i64` of the base library by an integer literal read as the exact sum and difference where the facts in force prove that value lies in `I64`'s range, through the checker's own prover; elsewhere they are not read, as before | Accepted, each refused before: `0 <= i && i <= wrapping-sub-i64 n 4` before `bytes-load-le32-at b i` (with or without `4 <= n`), and `wrapping-add-i64 i 4 <= n` under `i < 2^31`. Refused: the open sum that can wrap, an off-by-one, a subtraction that wraps, the bound without `0 <= i`. cinch-flatbuffers' reader bench with its `u32` load on the `I64` bound: 2.21G to 1.68G instructions (24%), 0.06 s to 0.05 s; gold 91/91, FlatBuffers 51/51 | The guard a reader of `bytes-load-le32-at`'s signature writes first is refused, and the form that passes routes an `I64` through `Nat` on every load |
-| `stage3/0015-*` | 32 | A value of a linear (`%1`) type is updated in place and freed without a count test only where the compiler proved it unique (a fresh allocation, a consumed parameter); the type alone no longer counts as proof, so elsewhere the reuse path tests the count at run time, as it does for every other type. Two clauses removed, in `ownership.cinch` (`term-is-unique-alloc`) and `runtime-ir/match.cinch` (`case-value-mode-u`) | The 30-line reproducer in the patch (a `%1` record threaded through `#[noinline]` helpers) prints 112 on the seed; on Stage 3 it prints 112 by luck and under `CINCH_RC_DEBUG=1` stops with "reference count operation on a freed or corrupt block" (exit 71); cinch-flatbuffers' linear builder segfaulted in `alloc.ctor` the same way. With 0014: 112 under both, no unconditional `cinch_free` of a parameter in the IR; Stage 3 builds itself through stage 3; Arrow's `main.cinch` exits 0 at `--opt 0` and `--opt 2`, RC debug included; FlatBuffers 51/51; its build and read benches unchanged (0.74 to 0.77 s, 0.025 s). The case in `tests/0015` (`perceus_reuse_elision/linear_argument_held_by_its_caller_is_not_freed`, `run 0`) needs no debug mode: the freed cell goes to the records built next, so the value still held reads their fields, and plain Stage 3 exits 1 (`corpus-stage3` fails on main without 0015, through `tooling/run-stage-targets.sh --stage 3`); with 0015 and on the seed it exits 0 (`infra/pr.py check 0015`: bootstrap check 466 s, corpus on the seed 185 s, on Stage 3 127 s, girdwood, 2026-12-23) | Safe code frees memory its caller still holds: a use after free behind a type the language presents as its strongest ownership guarantee |
+| `stage3/0015-*` | 32 | A value of a linear (`%1`) type is updated in place and freed without a count test only where the compiler proved it unique (a fresh allocation, a consumed parameter); the type alone no longer counts as proof, so elsewhere the reuse path tests the count at run time, as it does for every other type. Two clauses removed, in `ownership.cinch` (`term-is-unique-alloc`) and `runtime-ir/match.cinch` (`case-value-mode-u`) | The 30-line reproducer in the patch (a `%1` record threaded through `#[noinline]` helpers) prints 112 on the seed; on Stage 3 it prints 112 by luck and under `CINCH_RC_DEBUG=1` stops with "reference count operation on a freed or corrupt block" (exit 71); cinch-flatbuffers' linear builder segfaulted in `alloc.ctor` the same way. With 0014: 112 under both, no unconditional `cinch_free` of a parameter in the IR; Stage 3 builds itself through stage 3; Arrow's `main.cinch` exits 0 at `--opt 0` and `--opt 2`, RC debug included; FlatBuffers 51/51; its build and read benches unchanged (0.74 to 0.77 s, 0.025 s). The case in `tests/0015` (`perceus_reuse_elision/linear_argument_held_by_its_caller_is_not_freed`, `run 0`) needs no debug mode: the freed cell goes to the records built next, so the value still held reads their fields, and plain Stage 3 exits 1 (`corpus-stage3` fails on main without 0015, through `tooling/run-stage-targets.sh --stage 3`); with 0015 and on the seed it exits 0 (`pr.py check 0015`: bootstrap check 466 s, corpus on the seed 185 s, on Stage 3 127 s, girdwood, 2026-12-23) | Safe code frees memory its caller still holds: a use after free behind a type the language presents as its strongest ownership guarantee |
 | `stage3/0036-*` | none | A program with foreign exports and no `main`, a library its caller loads, carries the module constructor the seed emits for every program (`reclaim_init`): `__cinch_reclaim_init`, in `llvm.global_ctors`, calling `cinch_reclaim_enable`. Before, only a program's generated `main` called it, so a library never told the runtime it counts references. One function in `runtime-ir/plan.cinch` (`library-entry`), called in the export-only branch of `runtime-ir.cinch` | With the series and 0036, Stage 3 builds itself through stage 3 (stage 3 in 185 s), and `infra/stage3.py routes` and `package --patched` pass (chatg, 2026-12-23); `libroute_exports.so`'s `.init_array` holds `__cinch_reclaim_init`, and the driver, finding it in the entry's `main.ll`, links no constructor of its own. Without 0036 that library's `.init_array` has no Cinch entry at all, so the runtime never reclaims task bodies or results. Upstream's corpus cannot hold the test: every `run` case has a `main`, and the seed's own library tests assert on objects, not programs; a test in `tools/cinch-bootstrap/tests` building an export-only program is the open question before posting | The runtime's documentation already says "the code generator's global constructor calls it"; Stage 3 is the code generator that did not, so every Stage 3 library leaks what the seed's reclaims |
 | `stage3/0009-*` | 9 | A branch on a call's word result is evidence for a precondition: the guard reads `len b` as the same `fn:` application the precondition holds, through the same reader, for a pure call to a defined value | Plain and region `Box`: `if 2 < len b` and `if 0 <= i && i < len b` before `get b i` accepted; unguarded, `get b 3` under `2 < len b`, a guard on another box, another function, the wrong direction or the else branch refused. Before, every guard over an `I64`-returning call was refused, which the seed accepts | Without it a precondition over a call can be stated and never met, except by `decide` |
 
@@ -138,7 +142,7 @@ if one is wanted, is in docs/cross-language.md, "The crates and pypi routes".
 
 Checked against main `f73e3d019` and every upstream branch with commits not on main
 (`python3 infra/upstream.py --watch`; the branch scan and builds in
-[docs/cinch-upstream.md](../docs/cinch-upstream.md)). No upstream issue or pull request
+[cinch-upstream.md](cinch-upstream.md)). No upstream issue or pull request
 mentions any item.
 
 | Item | On main | Branch doing the same work | Ours to offer? |
@@ -203,7 +207,7 @@ cinch-flatbuffers' `infra/run.py --patched` build with that seed.
 | Patch | Pair | What it changes | Evidence | Why upstream would want it |
 | --- | --- | --- | --- | --- |
 | `compiler/0013-*` | `stage3/0013` | A comparison's operand that is the base `wrapping-add-i64` or `wrapping-sub-i64` by an integer literal reads as the exact sum or difference where `facts_prove` shows the operand keeps it in range (the condition stated on the operand, since the seed's difference reader gives a machine-sorted sum its carrier's range); a comparison against such a difference is stated with the literal added on the other side, the form a precondition states | The same eight cases give the same answers as on Stage 3: the `I64` load guard with or without `4 <= n` and the bounded sum accepted, each refused before; the open sum, the off-by-one, the wrapping subtraction and the missing lower bound refused; a bound held in a `let` refused on both. cinch-flatbuffers 51/51 at -O0 and -O2; every Arrow check step passes, gold 91/91 | As for its pair: the guard a reader of `bytes-load-le32-at`'s signature writes first is refused today |
-| `compiler/0004-*` | `stage3/0004` | A keyword token where the parser expects a name, or a keyword followed by `:` as a signature member, is refused at its line and column as a reserved keyword, in the words Stage 3's 0004 uses and with the reference anchor; before, "expected a name, found Own", and for `proof` as a method a complaint about modifiers | Compiles (`cargo check`); the shared cases in `tests/0004` (a function and a signature method named `own`, a method named `proof`, a record field named `own` still accepted) expect one message from both compilers, run by `infra/pr.py check 0004` | Upstream's definition of done counts diagnostics among what both compilers must share; with it, one test covers both |
+| `compiler/0004-*` | `stage3/0004` | A keyword token where the parser expects a name, or a keyword followed by `:` as a signature member, is refused at its line and column as a reserved keyword, in the words Stage 3's 0004 uses and with the reference anchor; before, "expected a name, found Own", and for `proof` as a method a complaint about modifiers | Compiles (`cargo check`); the shared cases in `tests/0004` (a function and a signature method named `own`, a method named `proof`, a record field named `own` still accepted) expect one message from both compilers, run by `pr.py check 0004` | Upstream's definition of done counts diagnostics among what both compilers must share; with it, one test covers both |
 
 ## The seed proves a false bound (`compiler/0014`)
 
@@ -240,7 +244,7 @@ proved from its operand: for a literal step k >= 0 and a bound b in the carrier,
 alike, since the step fits wherever it applies (and symmetrically for `x - k`). It covers
 one bounded variable, a literal step and a constant bound. The operand rule is Codex's,
 written for this branch after our first version was held; the commits carry both agents'
-trailers. Checked through `infra/pr.py check 0014` on `e5cec2255`, 2026-12-22: the bootstrap
+trailers. Checked through `pr.py check 0014` on `e5cec2255`, 2026-12-22: the bootstrap
 check, all ten `machine_arithmetic_range` cases with the same answers on the seed and Stage
 3, `machine_arithmetic_range.rs`, and the seed's `termination_regressions`, `linear_facts`,
 `range_facts`, `grind_omega`, `tactic_omega` and `machine_clauses`, each giving the same
@@ -259,7 +263,7 @@ decides to send one.
 ## The fork's branches and this directory
 
 Each fix exists twice today: as a branch of the fork, `pr/NNNN` (made from the files here by
-`infra/pr.py check N`, then `take`), and as the patch files here it was made from,
+`pr.py check N`, then `take`), and as the patch files here it was made from,
 `stage3/NNNN-*` and `compiler/NNNN-*`. They hold the same change, and the branch is the one
 that counts once it exists: it carries the tests, the commit messages and any rebase.
 
@@ -365,3 +369,33 @@ marker (21 after these patches). Some depend on definitions from an earlier bloc
 harness that runs blocks one at a time is not the docs' own; the rest may be real
 divergences between the docs and the seed compiler. Worth asking upstream how the examples
 are tested before treating any of them as an error.
+
+## Part of the Cinch projects
+
+This is one of our three Cinch projects: the Cinch Ports, the Cinch Bindings and the Cinch Patch
+Series. Each has a page on the fork's
+[`pehr/projects` branch](https://github.com/pehr-net/cinch/tree/pehr/projects), their public
+face; the private runner's README
+holds the table of all three.
+
+| Path | What it holds |
+| --- | --- |
+| `stage3/`, `compiler/`, `docs/` | The patches: Stage 3's, the seed halves, the documentation's |
+| `tests/N/` | Each item's test cases, laid out as upstream's tree |
+| `held/`, `superseded/`, `parked-seed/` | Items held back, replaced, or parked with the seed work |
+| `friction.md` | The friction log: what using Cinch taught us, item by item, numbered |
+| `friction-rust-seed.md` | The friction log's parked seed items |
+| `cinch-upstream.md` | What Cinch's repository has done since our pin |
+| `pr.py`, `conf.py` | An item made into a pull-request branch and checked on the VM, through the private runner |
+
+## Licence
+
+Copyright 2026 Pehr Anderson. Apache-2.0 ([LICENSE](LICENSE)) for what is ours here: the
+documents and `pr.py`. The patches change Cinch's files and would go to it under Cinch's own
+licence, Apache-2.0 WITH LLVM-exception since main `65ea4eeaa` (2026-12-21).
+
+## Where it lives
+
+`origin` is `https://github.com/pehr-net/cinch-patch-series.git`, a private copy on our
+own Forgejo that is the backup. Nothing is public; an item reaches the fork only by `pr.py take`
+and upstream only when Pehr sends it.

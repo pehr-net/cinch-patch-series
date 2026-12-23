@@ -1,0 +1,420 @@
+# Friction log
+
+What made getting started with Cinch less predictable than its materials promised, each
+with a specific change. It is about Cinch, not any one port: every port and the bindings add
+to it, and items are cited by number, so a number is never reused or moved. This log is about the compiler users install, the self-hosted
+Stage 3 (`compiler/`, built by upstream's bootstrap ladder; the private runner's `infra/stage3.py`). The items
+found with the Rust seed are parked in [friction-rust-seed.md](friction-rust-seed.md);
+the documentation, website and standard-library ones are carried here, since they hold
+whichever compiler runs, each with its seed-log number. The seed log's compiler items join
+this one only once they reproduce on Stage 3.
+
+1. **`process-args` documents a call shape its type refuses.** Its doc comment in
+    `packages/stdlib/effect/process.cinch` and the generated library page say "call it
+    as `process-args ()`", but its type is `[IO] Result ProcessError (List String)`, a
+    value. `process-args ()` fails with ``cannot apply a value of type [IO] Result
+    ProcessError (List String)``. *Change:* a one-line fix to the doc comment.
+    (Seed log item 15.)
+2. **`string-substring-index` does not say which argument is the needle.** Its type
+    is `String -> String -> Option Nat`, with no doc comment. We passed the haystack first,
+    and every gold case failed because the driver could not parse its own command line.
+    *Change:* name the parameters in the signature, `(needle: String) -> (text: String)
+    -> ...`, which Cinch's syntax allows, or add a doc comment; a check over the
+    standard library could require one for every function whose parameters share a type.
+
+**Linking Rust**
+    (Seed log item 16.)
+3. **How to bound an `I64` position for a multi-byte load is not written down, and the
+    obvious forms fail.** `bytes-load-le32-at` demands `0 <= i, i + 4 <= bytes-len-i64 b`.
+    Branch facts in `I64` (`i <= wrapping-sub-i64 (bytes-len-i64 b) 4`, three spellings
+    tried) do not discharge it, and `case decide (i + 4 <= bytes-len-i64 b)` is refused:
+    "runtime arithmetic needs an actual checked mathematical implementation before it can
+    appear in a dependent type or refinement fact". The form that works is the standard
+    library's own, found only by reading `data/bytes`: `if 0 <= i && 4 <= n then (if
+    nat-from-i64 i <= n - 4 then ... bytes-load-le32-at b i ...)` with `n = bytes-len b`.
+    The refusal and the forms that fail were seen on the seed and are to be rechecked on
+    Stage 3; the missing page holds whichever compiler runs. *Change:* show that form in
+    reference 06 beside the branch-fact rules, and have the refusal suggest it.
+    (Seed log item 30.)
+4. **The website's install gives a different compiler from the one the docs describe.**
+    https://cinch.systems/downloads/ installs "the latest checked Stage 3 nightly" (the
+    self-hosted compiler) with `curl ... install.sh | sh`. The documentation says its
+    chapters track the Rust compiler in `seed/`, and reference 16
+    (https://cinch.systems/reference/16-support-and-roadmap/) lists features that exist only
+    there (`cinch cxx`, `build --shared`, the REPL, `cinch watch`, `cinch pkg`, the JIT), some
+    of which the homepage advertises. Building from source is given two ways that differ:
+    `tooling/bootstrap.sh check` on the downloads page, `cargo build --manifest-path
+    seed/Cargo.toml` in tutorial 01, which also assumes a checkout that install.sh does not
+    make. The install's SHA-256 is served from the same host as the binary, so it catches a
+    bad download, not a bad host. The cost is real: following tutorial 01, this project
+    built and measured the seed for its first weeks, and patched it, before finding that
+    users get Stage 3 with an optimiser of its own. *Here:* we build Stage 3 from source
+    with upstream's ladder on the VM (the private runner's `infra/stage3.py`). *Change:* say on the downloads
+    page and in tutorial 01 which compiler users get and which chapters do not apply to
+    it; one build-from-source route; a signature from a key published elsewhere.
+    (Seed log item 36.)
+5. **Counts, versions and syntax disagree between pages.** The homepage says 22 tutorial
+    and 29 reference chapters; the documentation index says 24 and 31, and its navigation
+    lists 25 and 33. Clang is required at 20 (downloads), 19 or later (reference 19, for
+    WebAssembly) and at no stated version (tutorial 01). The homepage writes a refinement as
+    `refine (pct :: Int) with ...`, reference 06 as `{ x: T | P }`. The homepage says "no
+    libc needed" on Linux and macOS; the downloads page says the macOS binaries use system
+    libraries. *Change:* generate the counts and the clang version from one source; one
+    refinement syntax on the homepage, the reference's.
+    (Seed log item 37.)
+6. **What the proof system can do is stated three ways.** Reference 06 lists "broader proof
+    automation ... a tactic surface" as Coming soon; reference 16 and tutorial 25 document a
+    tactic surface as current. Tutorial 25 shows `&&` in proof statements, which our pin
+    refuses over machine-integer prims (item 32). `bv_decide`'s 64-bit multiplication limit
+    (item 31) is stated nowhere. *Change:* one status per feature, and the limits of each
+    tactic beside its description.
+    (Seed log item 38.)
+7. **No page says what type a position should have.** Reference 05
+    (https://cinch.systems/reference/05-numbers-and-primitives/) lists `Usize` for "sizes,
+    indices, pointer offsets", while `bytes-get` takes `Nat` and tutorial 13 uses `Fin n` or a
+    refined `Nat`. Reference 05 says `Nat` is a tagged immediate, but no page prices it
+    against `I64` (item 29: 0.16 against 0.07 s on our reader) or shows how to bound an
+    `I64` position for a multi-byte load (item 30). *Change:* a short section in reference
+    05 on choosing a position type, with the cost and the bound idiom for each.
+    (Seed log item 39.)
+8. **No page says what a machine needs to build Stage 3.** `tooling/README.md` gives
+    `CINCH_HEAP_LIMIT=2G tooling/bootstrap.sh check -j 2` as an example and nothing else:
+    no minimum memory, cores or time. On our VM (4 cores, 7.9 GB, `-j 3`) a cold build of
+    main `d7a1b47e4` took 36 minutes, and its peak was 6.9 GB, in stage 0, the cargo
+    build of the Rust seed, within 1 GB of the machine; the self-hosted stages peaked at
+    3.2, 2.0 and 1.9 GB. *Change:* state a minimum (8 GB is the floor these figures
+    suggest, 12 GB comfortable) and the time to expect, beside the build command.
+9. **A precondition that calls a region-polymorphic function is refused as ill-sorted.**
+    Five lines reproduce it:
+
+    ```
+    data Box (s: Region) = { count: I64 }
+    len: forall {s: Region}. Box s -> I64
+    len b = b.count
+    get: forall {s: Region}. (0 <= i, i < len b) => (b: Box s) -> (i: I64) -> I64
+    get b i = i
+    ```
+
+    Stage 3 reports "type mismatch: expected Int, found I64" at `len b`, then "ill-sorted
+    proof predicate"; the seed accepts it. With `Box` not indexed by a region, or with the
+    bound a plain `I64` argument, Stage 3 accepts it too, so the region instantiation
+    inside a proof predicate is what goes wrong: the call's result seems to be read at the
+    default `Int` sort. Every proved view in `arrow/buf.cinch` has this shape (the bound is
+    `int-slots-len rd` on an `IntSlots s`), so none of them checks on Stage 3.
+    It is six gaps in a row, found one at a time on main `f62aebdfa`:
+    a. A call's `I64` result is converted at the predicate's `Int` sort and refused (this
+       message), because the signature reader declines an arrow under `forall`.
+    b. Converted some other way, the call meets solver arithmetic with no reading for an
+       applied function, and
+    c. the scheme closure check, which admits a global inside an index only for `Bisim`.
+       The plain arrow avoids both by becoming an opaque application, `fn:len b`.
+       *Patch:* `stage3/0003` gives the quantified signature the same form, which
+       settles a to c: the declaration checks.
+    d. Independent of regions: `if 2 < len b then get b 2` is refused whenever `len`
+       returns `I64`, though the seed accepts it. The guard's reader admits a call only
+       through a strictness check that needs the function's retained source, which type
+       inference does not have, and whose scheme must equal the use's, which a region
+       instantiation never does. *Patch:* `stage3/0009` reads a pure call to a
+       defined value as the precondition's `fn:` application (a branch runs only after
+       the call returned, and the reading is identity, never the body).
+    e. A module exporting such a function is refused at export ("missing defining
+       nominal contract: fn:lib/box.len"), on stock Stage 3 too, region or not: the
+       exporter takes the `fn:` head for a type. `held/0010` skips it.
+    f. With e passed, every module that imports the signature is refused: "resolved
+       predicate needs checked mathematical operands", at a column of the imported
+       signature, pinned to line 1 of the importer's file. A predicate may call only a
+       *measure*, which an interface exports with its body for the client to unfold;
+       an opaque `I64` call has no such body. Accepting it needs an interface entry for
+       a function referenced by identity alone, through export, the loader's validation
+       and the predicate qualifier: a format decision for upstream, not a small patch.
+       Not done. Arrow no longer meets it: its proved reads stay in `arrow/buf`, and
+       other modules read through checked readers (friction 15).
+    The unproven-precondition message names the obligation and the call's position, but
+    not whose precondition it is or where it is declared.
+    *Change:* instantiate the region before sorting the predicate; until then the
+    reduction above is the report.
+10. **The documented project layout cannot be built by the compiler users install.**
+    Reference 01 and learn 08 say an import resolves to a file beside the entry, then
+    `vendor/`, then the standard library, and upstream's own packages are laid out that
+    way under a `package.toml`. Stage 3, which install.sh gives, resolves an import only
+    from the one `--interfaces` package on its command line: a sibling module is "missing
+    source module or checked interface", with or without `package.toml`, which it reads
+    only for compile-time rules. A module's interfaces can be emitted on their own, but
+    not joined with the standard library's into one package; upstream does that join in
+    its Rust bootstrap tool, for the compiler's modules only, and `cinch pkg` is
+    seed-only. So a user of the nightly can build single-file programs only. Stage 3's
+    `test` and `bench` runners, which the site never shows, have the same limit.
+    Upstream's own tests do run multi-module programs on Stage 3, through the Rust
+    `cinch-bootstrap` crate (`module_build` with `pack_interfaces`), which ships no
+    command for it. *Change:* say so on the downloads page; give Stage 3 the lookup the
+    docs describe, or expose that crate's project build as a command.
+11. **A module's object refusal names no symbol.** Stage 3 refused a FlatBuffers module
+    with "bootstrap.object: source and provider symbols collide", for any of three
+    different causes, with no symbol, definition or line. *Patch:* `stage3/0001`,
+    which names the cause, the symbol and the definition it came from.
+12. **A library module whose proof mentions an imported function cannot be built.**
+    The proof brings the imported body into the module so it can be unfolded, and Stage 3
+    then publishes that function as the module's own, which the object pass refuses
+    ("unit lib/a.sub-of is already provided by the library object", with 0001). The seed
+    builds the same program. This stopped every cinch-flatbuffers program, whose reader
+    proves facts about the builder's `abs-of`. *Patch:* `stage3/0002`, with an
+    eight-line reproducer.
+13. **A reserved word used as a name is never called reserved.** `own`, `proof` and the
+    rest of the reference's keyword table (`reference/02-lexical-structure.md`, "Identifiers
+    and keywords") cannot name a binding or a signature method, which is a reasonable rule;
+    the trouble is that no message says so. As a top-level name, Stage 3 gives the line and
+    the declaration ("the parser cannot model this declaration: own: Int -> Int"); as a
+    method, only the line, with a message about elaboration ("source signature member needs
+    checked default or declaration elaboration"). The seed gives line, column and token
+    ("expected a name, found Own"), and for `proof` blames a modifier ("modifiers on
+    signature methods are not supported"). Neither names the word as reserved, so the
+    reader goes looking for a syntax error that is not there. A record field named `own`
+    is accepted, as are contextual keywords (`table`) as method names, so the rule is not
+    uniform either. The table itself is easy to find; the error does not point to it.
+    Our own patch 0003 hit it: a binder named `own` stopped stage 1 at 1632:6.
+    *Alternatives:* a parser diagnostic "`own` is a reserved keyword and cannot name a
+    binding (reference/02, Identifiers and keywords)" at the token's line and column, in
+    both the seed's and Stage 3's parsers; until then, the reference's keyword section
+    could quote the messages each compiler gives, so a search for the message finds it.
+    The table also disagrees with the lexer both compilers share: the lexer reserves `try`
+    and `catch`, which the table omits, and reads `to` and `target` as names, which it
+    lists. And the retired forms make more words unusable at a declaration's start
+    (`record`, `when`, `using`, `contract` and others), with `target` alone refused as
+    the retired `target rewrite`. *Patch:* `stage3/0004` names the word at its
+    line and column, with the reference's anchor; `0006` makes `target` alone a name;
+    docs `0003` sets the table to what the lexer reads and lists the retired words, and
+    docs `0010` explains early, in learn 03, why keywords are reserved.
+14. **A Stage 3 diagnostic gives the phase where the file name goes.** The seed writes
+    `cinch: main.cinch: 3:3: ...`; Stage 3 writes `bootstrap.check:6:14: type mismatch ...`.
+    In a multi-module build, upstream's build crate prefixes a library module's errors
+    with the module (`lib/bump:`) and an entry's with "the entry did not compile", so
+    the position can always be found, but no line reads `lib/bump.cinch:6:14`, the form
+    editors and terminals make into a link. Two later phases lose the position: the
+    object pass's refusal (friction 11) has none, and the closure refusal is pinned at
+    `1:1`. An exact `path:line:col` matters most to an AI agent working the code: with it,
+    the agent opens one line; without it, it searches a large tree for a short string,
+    which costs time and can land on the wrong match (a module name such as `lib/bump`
+    can be a file or a directory, and `bootstrap.check` is not a place at all). The same
+    holds for a message that refers to documentation: patch 0004 names the reference
+    file and its anchor, not a section to look for. *Alternative:* put the source path
+    in the diagnostic's first field, as the seed does, and carry the declaration's span
+    into the closure and object refusals. *Patch:* `stage3/0007` (a single file)
+    and `0008` (modules, through the crate): every positioned line ends with
+    `(in file:line:col)`, and our driver names the real entry file.
+
+15. **A precondition crosses a module boundary only over a built-in measure.** Upstream's
+    packages state 878 preconditions and none calls a function of their own: the bounds are
+    `bytes-len`, `bytes-len-i64`, `string-length` and arguments. On Stage 3 at `f62aebdfa`
+    every other form we tried stops somewhere: an `I64` length is opaque, refused at export
+    and then at import (friction 9, e and f); a `Nat` measure that projects a field, or
+    matches on one, is refused at export ("source nominal projection requires a local
+    proof context"); a region-quantified measure is refused at its own declaration
+    ("function precondition has no checked argument scope"). The `I64` twin upstream pairs
+    with a measure (`bytes-len-i64: (b: Bytes) -> { r: I64 | 0 <= r && r == bytes-len b }`)
+    is a trusted foreign import; written in Cinch, neither compiler proves the equality,
+    as neither unfolds a measure's body, and the seed does not carry a field's refinement
+    through a projection. The seed accepts the measure forms across modules. Nothing in
+    the docs says any of this. *Here:* `arrow/buf` keeps its proved reads (`int-slot-at`
+    and the rest) to itself and exports checked readers (`int-slot-of` and the rest, `None`
+    out of range or null) and the kernel (`sum-int-view`), which proves its reads where
+    they are defined. *Alternatives:* a reference paragraph on what an exported contract
+    may mention; an interface entry for a function by identity (friction 9, f).
+16. **A `let`-bound lambda that converts its result does not compile on Stage 3.**
+    `let g = \k -> u8-to-i64 (h8 k) in g at` is refused with "typed core contains an
+    unresolved scheme or error term: ... a clause body is not scoped", at `1:1`; the same
+    lambda returning the `U8`, converted at its use, compiles, as do lambdas passed as
+    arguments. The seed accepts it; `--check` accepts it too, and only a full build
+    refuses it. *Here:* `be32` in `arrow/endian` converts at each use.
+17. **The `Foreign` effect has three forms, and none works across modules on Stage 3.**
+    Learn chapter 20 names a boundary, `[Foreign Clock, IO]`, and says a foreign import
+    needs one of `IO`, `Global`, `Blocking`, `Fail`, `Reentrant` or `ThreadAffine`;
+    upstream's packages write a bare `[Foreign, IO]` (119 of 800 imports) and never a
+    name. On Stage 3 the bare form is refused in a single file, upstream's own OpenGL line
+    included ("global declaration environment is not closed: a global scheme is
+    ill-formed", at `1:1`); a named boundary compiles but cannot be imported ("resolved
+    effect label has an unknown identity or region"); and a boundary named like a type,
+    as ours was (`Foreign Codec`), is read as that type and refused as "a region identity
+    cannot be used as a value type". The seed accepted our named form. *Here:*
+    `arrow/compress` declares `[IO]`, the standard library's form for a foreign import that
+    names no boundary (`effect/clock`). `[IO r]`, which both compilers also accept, upstream
+    calls legacy, and it left upstream's compiler on 2026-12-21 (`df9366bb9`); Arrow and
+    FlatBuffers write `[IO]` throughout.
+18. **A comparison passed as a value once failed in lowering.** `opt-eq eq-i64 ...` in
+    `arrow/integration` was refused by Stage 3's runtime lowering ("foreign call must
+    supply every checked ABI argument: ... eq-i64"); wrapped as `(\x y -> eq-i64 x y)` it
+    compiles. The same call in a small library module compiles either way, so this is
+    recorded, not reduced.
+19. **A branch fact on a field is not evidence** (seed log 11), on Stage 3 too: under
+    `if b.count < 0 then ... else`, the obligation `0 <= b.count` stays open. Binding the
+    field to a local first works.
+20. **`+` on `I64` reports a missing instance** (seed log 23), on Stage 3 too: "dictionary
+    instance resolution failed: no instance for Add I64". `wrapping-add-i64` is the form
+    that compiles.
+
+21. **A program built of modules calls the standard library's primitives out of line.**
+    Stage 3 compiles one module at a time, and each call into the prebuilt library object,
+    `wrapping-add-i64` included, stays an external call: Arrow's proved column sum ran at
+    9.3 ns a slot against pyarrow's 0.4, with 344 calls into `prim/machine` in the
+    executable. Upstream gives its own optimised build the library's scalar implementations
+    as bitcode at each call site (`CINCH_SCALAR_IMPORTS=1`, since `1f5110689`), but only
+    through a constructor a program's build cannot reach. *Patch:* `stage3/0011`,
+    `Base::import_scalars`; `cinch-project` uses it at `--opt` 1 or more. With it the same
+    sum runs at 0.5 ns a slot. Calls between a program's own modules are friction 22.
+22. **Calls between a program's own modules stay out of line, and plain ThinLTO keeps most
+    of them.** Upstream builds nothing with link-time optimisation, and its program build
+    (the `cinch-bootstrap` crate) takes clang and link flags but chooses none, so a reader
+    split across modules pays a call for every accessor: cinch-flatbuffers' reader bench,
+    whose loads are in `flatbuffers/build` and whose accessors are in `flatbuffers/read`,
+    ran in 0.17 s against the Rust `flatbuffers` crate's 0.03. ThinLTO at LLVM's default
+    limits took it to 0.13 s: a module exports a small wrapper (`load-scalar.lent`) that
+    forwards to a private body with its cold paths, and the body is over the default
+    import limit (100 instructions), so each load stayed a call with seven saved
+    registers. With the import limit and inline threshold at 2000 it runs in 0.06 s, the
+    same build time (3.5 s) and a binary 0.5% larger; the import limit alone gives 0.08.
+    *Here:* `cinch-project` links with ThinLTO at `--opt` 2 or more, those limits, lld and
+    `-no-pie` (the library object is not position-independent); `--no-lto` measures
+    without. Every result is the same: Arrow's gold files 91/91, FlatBuffers 51/51.
+    *Change:* the crate could offer the same as its program build's default at `-O2`.
+23. **An `I64` bound written with a wrapping step is not read as arithmetic.** A word load
+    states its precondition in `I64` (`i + 4 <= bytes-len-i64 b`), but `+` and `-` on
+    `I64` have no instance (friction 20) and the checker does not read the
+    `wrapping-add-i64` and `wrapping-sub-i64` that compile, so the plain guard
+    `if 0 <= i && i <= wrapping-sub-i64 n 4` is refused. The standard library's own form
+    goes through `Nat` (`nat-from-i64 i <= n - 4`), and pays a tag, a conversion and a
+    `Nat` compare on every load. *Patch:* `stage3/0013` reads a wrapping step as
+    exact where the facts prove its value stays in range, and nowhere else.
+    `compiler/0013` is its seed half, with the same answers, so the bound
+    compiles on both compilers. cinch-flatbuffers' `u32` load takes the `I64` bound with
+    them: 24% fewer instructions in its Stage 3 reader bench, 0.06 s to 0.05 s (Rust 0.03).
+
+24. **A foreign import is not a value.** Passing one to a function
+    (`foreign-sum raw-arrow-rs-sum path`, with `foreign-sum` applying it) stops Stage 3 with
+    "foreign call must supply every checked ABI argument ... actual []": a foreign import is
+    called only where it is named, with every argument. The message names the import and
+    the arguments it expected, but not the rule, and the language guide does not say a
+    foreign import is not first-class. *Workaround:* one wrapper per import
+    (`compare.cinch`). *Alternative:* the guide's foreign-import section states it, and the
+    message says "a foreign import cannot be passed as a value; wrap it in a function".
+
+25. **`cinch_` is reserved for foreign export symbols, and nothing says so.** Exporting
+    `cinch_arrow_sum` stops Stage 3 with "reserved foreign export symbol", naming no rule;
+    `compiler/cinch/foreign.cinch` reserves `llvm.`, `cinch.` and `cinch_`, all but
+    `cinch_export_`. Neither reference/15's foreign-export section nor learn/20 mentions
+    it. *Workaround:* `cmp_cinch_arrow_sum`. *Alternative:* the reference lists the
+    reserved prefixes, and the message names them and the `cinch_export_` escape.
+26. **CONFORMANCE.md D65 says an export program "may be linked as a library", and nothing
+    links one.** Stage 3's CLI and the bootstrap crate's pass link executables only, no
+    document says what a C caller must set up, and the runtime's `cinch_reclaim_enable`
+    says "the code generator's global constructor calls it" while Stage 3 calls it from
+    the generated `main`, which a library lacks. Nor can the output be a shared library
+    by ordinary means: symbol names carry `@`, which ELF linkers read as versions, and
+    the standard library object's apply stubs hold absolute pointers in `.text` (item 28).
+    *Workaround:* `cinch-project --lib` (cinch-bindings' project/README.md).
+    *Alternative:* a library output in the build, its caller's rule in reference/15, and
+    the four changes cinch-bindings' docs/cross-language.md ("Library mode on Stage 3") proposes.
+27. **`cinch build --shared` is documented as the way to build a library, and the compiler
+    users install has no such option.** reference/01's command table and reference/15
+    ("produces a shared library without requiring `main`") state it without a qualifier,
+    as does examples/cxx/exports/README.md; only reference/16's support table says "Rust
+    seed only ... the self-hosted driver does not implement these yet". *Workaround:*
+    `cinch-project --lib` and `--route`. *Alternative:* the same qualifier beside the
+    option in reference/01 and reference/15, until Stage 3 has it.
+28. **The standard library object makes every library carry text relocations, and no
+    option builds it without them.** The object Stage 3 links is the pinned
+    library-provider seed's (`compiler/pins/library-provider.lock.json`); each of its
+    10,415 apply stubs has prefix data in code holding the absolute address of its
+    tail-call twin, an `R_X86_64_64` in `.text`. A shared library then needs `-z notext`,
+    loads only where text relocations are allowed, and a static one cannot link into a
+    position-independent executable (Rust's default) without the same flag. The seed's
+    codegen drops the prefix for `--shared` (`tail_apply`), but `emit-object`, which
+    builds the provider's object, refuses `--shared`. *Workaround:* cinch-project links a
+    copy compiled from the object's own `library.ll` with the prefix words zero, which
+    every reader treats as "no twin" (cinch-bindings' project/README.md, "Library mode"). *Alternative:*
+    the provider also emits a position-independent object without the prefix (or with a
+    stub-relative offset), for a library build to link.
+29. **reference/15 admits `Bytes` and `#[repr(transparent)]` records at the foreign boundary,
+    and Stage 3 refuses both.** Its table of admitted types lists `Bytes` and the three
+    layout attributes; `foreign import ccall "f" f: Bytes -> [IO] I64` stops with "Bytes has
+    no C representation at the foreign boundary", a `String` the same, and a
+    `#[repr(transparent)]` record of one `I64` "has no C representation" too.
+    `compiler/cinch/foreign.cinch` (`parameter-for`) admits machine scalars, `Unit`,
+    recorded aggregates, `opaque type`s and the pointer types, and refuses `Bytes`, `String`
+    and `Int` by name. *Here:* the routes pass text as an `opaque type` view made from
+    `bytes-data` and `bytes-len-i64` (cinch-bindings' project/README.md, "Calling Rust and Python"). *Alternative:* the table
+    says what Stage 3 admits, or Stage 3 admits `Bytes` as a pointer and a length, kept alive
+    for the call (cinch-bindings' docs/cross-language.md).
+30. **An `opaque type` handle must not be null, and that is found only at run time.** A
+    foreign import returning an `opaque type` that returns NULL stops the process with
+    "cinchruntime: a foreign boundary contract was violated: null pointer where the binding
+    requires non-null", naming neither the import nor the type. reference/04 and 15 describe
+    opaque types as values from across the boundary and do not say they are non-null.
+    *Here:* a failed route call returns an empty handle, never null. *Alternative:* the
+    reference states it, the message names the import, and a nullable opaque handle has a
+    form (`MaybeNull`, as `RawPtr` has).
+31. **`with-alive` and `keep-alive` cannot be imported on Stage 3.** `foreign/managed` exports
+    both, and its comment gives `with-alive buf (c-call (bytes-data buf))` as the way to keep
+    bytes alive across a foreign call; a Stage 3 program importing them gets "`foreign/managed`
+    has no member `keep-alive`" and "unknown name with-alive". Not reduced further. *Here:*
+    the bytes are used again after the call (`release-alive` in `route/held` takes their
+    length), as compare.cinch already did.
+
+32. **A linear (`%1`) value is freed while its caller still holds it.** Stage 3 takes a
+    `%1` type as proof that a value's count is one, updates it in place and frees it with no
+    count test; but a caller retains what it passes and releases it when its let chain ends,
+    so the count is two. reference/10 presents `%1` as the strongest ownership guarantee and
+    the in-place update as safe. Found building cinch-flatbuffers' builder as a `%1` record,
+    which segfaulted in `alloc.ctor`; `CINCH_RC_DEBUG=1` names it ("reference count
+    operation on a freed or corrupt block"). *Change:* stage3/0015, which keeps the
+    run-time count test unless uniqueness was proved; its message carries a 30-line
+    reproducer. *Here:* the builder is a record of mutable buffers rather than a `%1` value.
+33. **A dead binding is released at the end of its let chain, not where reference/10 says.**
+    reference/10 (Automatic reference-counted reclamation) says "a dead binding releases at
+    the start of its path"; on Stage 3 a caller retains an argument before each call and
+    releases its own reference after the last `let`, so a value threaded through a chain of
+    calls (`let b1 = f b0 in let b2 = g b1 in ...`) is retained and released once per call and
+    is never unique inside the callee. In cinch-flatbuffers' builder those calls, which are
+    out of line, are 41% of the instructions. *Change:* move a binding's last use into the
+    call that consumes it, as the reference describes, or say in the reference what is done.
+34. **`copyOut` cannot read a `Bytes` field through a borrow.** reference/10 gives `copyOut`
+    as the way to read out of a `Ref`, for a `Copy` value; a `Bytes` field of a borrowed record
+    is refused ("requires structural Copy evidence for Bytes"), and the reference names no
+    other way to pass that field on borrowed. *Change:* a borrowed read of a field that is
+    itself a heap value, or a line in the reference saying to match the record instead.
+35. **A record nested in a `%1` record is re-allocated when it is bound.** Stage 3 stores a
+    nested record's fields flat inside its owner, so `case b of B { cold = c, .. }` builds a
+    new record for `c`, an allocation the source does not show. *Change:* say so in the
+    reference, beside the in-place update it promises, or bind the nested record by reference.
+36. **A `RawPtr` parameter of a recursive function can reach LLVM as an `i64`.** In
+    `sum-from p k i acc = ... sum-from p (k - 1) (wrapping-add-i64 i 1) (wrapping-add-i64 acc
+    (u8-to-i64 (lent-u8 p i)))`, Stage 3 at `--opt 2` builds a closure for the call's
+    arguments and stores `p`, a `ptr`, with `store i64`, which clang refuses ("'%arg0' defined
+    with type 'ptr' but expected 'i64'"); binding the accumulated argument with `let` first
+    compiles (routes/exports/route-exports.cinch). The same shape with a `BytesBuilder` in
+    place of `acc` (cinch-arrow.cinch's `push-lent`) compiles. *Change:* store a pointer
+    argument as a pointer, or widen it with `ptrtoint`, wherever a closure captures it.
+
+## To recheck on Stage 3
+
+What the seed's parser and checker accepted or reported, which Stage 3 decides with its
+own. Each joins the log above when it reproduces there, and is dropped when it does not:
+
+- Seed log 9: A user type named `Array` gives an error about exports.
+- Seed log 10: An `else` at its `if`'s column inside a `do` or `case` block starts a new statement.
+- Seed log 12: The termination rules are learnt by compiling.
+- Seed log 13: `#[diverges]` is refused on a foreign import, though the docs use it there.
+- Seed log 14: `main` with two effects needs the form one tutorial page shows.
+- Seed log 19: A second definition of a name is reported as an arity error.
+- Seed log 22: A keyword used as a parameter name is reported as a missing `=`.
+- Seed log 24: A `case` as a `let` binding's value must indent its alternatives past the binding.
+- Seed log 25: A type of your own named `Task` is linear.
+- Seed log 26: `%` is refused inside a proof over naturals.
+- Seed log 27: `bv_decide` refuses an equation whose sides come from different widths.
+- Seed log 28: Whether an imported module's `bv_decide` proof checks depends on the rest of the program.
+- Seed log 31: No law over an index times a stride can be proved on `I64`.
+- Seed log 32: `&&` is refused in a proof's statement, with a carrier message.
+- Seed log 33: A proof named like `x-in-range-1` is a parse error far from its cause.
+- Seed log 34: A proof cannot see through an instance operator, so proved code is written with prims.
+- Seed log 41: Two parse errors that name the wrong thing.
+
+Not carried, as they concern the seed's own build, command line, code generation or
+speed: seed log items 1, 2, 3, 4, 5, 17, 18, 20, 21, 29, 35 and 40.
