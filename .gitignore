@@ -2,9 +2,10 @@
 .*.sw?
 *~
 
-# A run's leavings: check logs, bundles brought back (scratch/README.md says what goes here).
-/scratch/*
-!/scratch/README.md
+# This checkout's run leavings; only the README and the cache tag are tracked (pul scratch).
+scratch/*
+!scratch/README.md
+!scratch/CACHEDIR.TAG
 
 # Python caches of pr.py.
 __pycache__/
