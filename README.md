@@ -396,6 +396,7 @@ licence, Apache-2.0 WITH LLVM-exception since main `65ea4eeaa` (2026-12-21).
 
 ## Where it lives
 
-`origin` is `https://github.com/pehr-net/cinch-patch-series.git`, a private copy on our
-own Forgejo that is the backup. Nothing is public; an item reaches the fork only by `pr.py take`
-and upstream only when Pehr sends it.
+`origin` is `https://github.com/pehr-net/cinch-patch-series.git`, on our own Forgejo: the
+authoritative archive. The repository goes public on github.com/pehr-net only when Pehr says it
+is ready for feedback (2026-12-23). An item reaches the fork only by `pr.py take`, and upstream
+only when Pehr sends it.
