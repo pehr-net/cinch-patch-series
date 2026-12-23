@@ -428,15 +428,22 @@ this one only once they reproduce on Stage 3.
     `wrapping-i64-to-u32`. Met in cinch-parquet's RLE bit-unpacking. *Change:* when a `U32` is
     expected and an `I64` found, name the conversion, as the `nat-to-i64` message already
     does for its case.
-41. **Every call that takes `Bytes` costs a reference-count increment and decrement, even
-    when inlined.** cinch-parquet's reader wrapped the stdlib's word loads in helpers
-    (`le32-at: Bytes -> I64 -> I64` over `bytes-load-le32-at`). One read of its bench file
-    (1,000,000 rows by 6 columns, `--opt 2`, ThinLTO) made 12.7 million calls each to
-    `rc.dup.obj` and its drop, 12.7 G instructions in all (callgrind). With the loops calling
-    the stdlib loads directly it took 3.45 G. So a reader cannot factor its byte access into
-    small functions without paying for it per value. Not reduced below the reader yet.
-    *Change:* pass a `Bytes` argument the callee only reads as a borrow, without a dup and
-    drop, at least where the call is inlined.
+41. **A bounds-checked load written inside a tail call's argument applies the primitive as a
+    closure, allocating on every pass.** A loop over a 4 MB buffer, `direct b (wrapping-add-i64
+    j 4) (wrapping-add-i64 acc (u32-to-i64 (bytes-load-le32-at b j))) (fuel - 1)` under an
+    `if` that proves the bounds, takes 878 M instructions at `--opt 2` with ThinLTO. The same
+    loop with the load bound first, `let w = u32-to-i64 (bytes-load-le32-at b j) in ...`, takes
+    21 M, 41 times fewer (callgrind, one run each). The slow form's profile is the runtime's
+    allocator and release (`rc::release_graph`, `rc::release`, `block::allocate_block`,
+    `cinch_drop_slow`) around `prim/machine.wrapping-add-i64.app`: the primitive is applied as
+    a closure value, with its argument built on the heap, rather than called. A one-line
+    `Bytes -> I64 -> I64` helper doing the same load makes no reference-count calls, whether
+    local or imported. In cinch-parquet's reader about 860 M of 3.45 G instructions per read
+    are still reference-count pairs, from call shapes not yet reduced. Probe: cinch-parquet
+    `scratch/friction/rc.cinch`, 30 lines. The same shape as item 36, which fails to compile
+    where this one runs slowly: a recursive call whose argument nests a load. *Change:* lower
+    a saturated primitive in a tail call's arguments to a direct call, as the let-bound form
+    already is.
 42. **The standard library's decompressors are many times slower than the Rust crates'.**
     Decompressing every page of cinch-parquet's bench file (about 40 MB out) with Cinch's
     `Text.*` codecs, against the `parquet` crate 60.2.0 in the same process, median time
