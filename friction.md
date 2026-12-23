@@ -398,7 +398,7 @@ this one only once they reproduce on Stage 3.
     I64", and the next symptom is a use of it: "unknown name t". The identifier rule in
     reference/02 forbids a hyphen followed by a digit, since `t-300` reads as `t - 300`, but
     neither message says so (seed log 33 found the same on the seed). Met in
-    cinch-protobuf. *Change:* name the rule in the message: "an identifier cannot have a
+    cinch-protobuf, and in cinch-parquet as `gather-32`. *Change:* name the rule in the message: "an identifier cannot have a
     digit after a hyphen (reference/02); `t-300` reads as `t - 300`".
 38. **A `case` inside a `let` gets one of two layout messages, neither naming the binding.**
     With a `case` as a `let` binding's value and its alternatives at the binding's column,
@@ -421,6 +421,30 @@ this one only once they reproduce on Stage 3.
     copies the bytes and calls `string-from-bytes`. *Change:* say in the not-in-scope
     message that the name exists in the tree's source but not in the pinned library, and
     give the pin; or move the library pin with each stdlib addition.
+40. **A computed shift amount must be a `U32`, and the mismatch does not say how to get
+    one.** `f x s = wrapping-shr-i64 x s`, with `s: I64`, gives "type mismatch: expected U32,
+    found I64". A literal amount builds, because it takes the type `U32`. With the amount in a
+    variable the fix is `wrapping-shr-i64 x (wrapping-i64-to-u32 s)`, and nothing points to
+    `wrapping-i64-to-u32`. Met in cinch-parquet's RLE bit-unpacking. *Change:* when a `U32` is
+    expected and an `I64` found, name the conversion, as the `nat-to-i64` message already
+    does for its case.
+41. **Every call that takes `Bytes` costs a reference-count increment and decrement, even
+    when inlined.** cinch-parquet's reader wrapped the stdlib's word loads in helpers
+    (`le32-at: Bytes -> I64 -> I64` over `bytes-load-le32-at`). One read of its bench file
+    (1,000,000 rows by 6 columns, `--opt 2`, ThinLTO) made 12.7 million calls each to
+    `rc.dup.obj` and its drop, 12.7 G instructions in all (callgrind). With the loops calling
+    the stdlib loads directly it took 3.45 G. So a reader cannot factor its byte access into
+    small functions without paying for it per value. Not reduced below the reader yet.
+    *Change:* pass a `Bytes` argument the callee only reads as a borrow, without a dup and
+    drop, at least where the call is inlined.
+42. **The standard library's decompressors are many times slower than the Rust crates'.**
+    Decompressing every page of cinch-parquet's bench file (about 40 MB out) with Cinch's
+    `Text.*` codecs, against the `parquet` crate 60.2.0 in the same process, median time
+    ratios on chatg: gzip 374, LZ4 (raw) 11.6, Snappy 8.4, Zstandard 6.5
+    (`bench/results/2026-12-23T1404-chatg.json`, case `pages:CODEC`, preliminary). `Text.Zstd`
+    also has no compressor. A port that reads compressed data inherits these ratios whatever
+    its own code does. *Change:* the inflate loop first, since gzip is the outlier and Parquet's
+    common default; this is a standard-library patch, a Patch Series candidate.
 
 ## To recheck on Stage 3
 
