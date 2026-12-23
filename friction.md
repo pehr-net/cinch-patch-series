@@ -504,6 +504,24 @@ this one only once they reproduce on Stage 3.
     a module. Ten reduced probes of the same shape compile; not yet reduced. Met by
     cinch-protobuf's compare.
 
+49. **The standard library's zstd compressor writes frames other decoders reject.** At
+    `zstd-compress-level 3`, the first 290,792 bytes of Silesia's xml compress to a
+    single-segment frame (window equal to content size, XXH64 checksum, 39,484 bytes) that
+    libzstd 1.5.7 refuses ("Decoding error (36): Data corruption detected", `zstd -t` and
+    Python's `compression.zstd` alike), while `text/zstd`'s own decoder gives the input back.
+    Half that input passes, and level 1 passes on the whole file, which points at the 128 KiB
+    block boundary or state carried across blocks (repeat offsets, or a block over
+    Block_Maximum_Size). A correctness fault: data written by Cinch cannot be read by anyone
+    else. Reproduction: cinch-compression `python3 infra/run.py --zstd-reduce xml 3`
+    (`triage/zstd-frame.cinch`, `triage/zstd_reduce.py`).
+50. **The standard library's zlib inflater exhausts the stack on large input.** `text/zlib`'s
+    inflate, which `text/gzip`'s gzip-decode also uses, exits "cinch: exhausted: stack" on
+    Silesia's dickens (10,192,446 bytes, a zlib level-6 stream from Python); `text/flate`'s
+    flate-decompress decodes the same data as raw DEFLATE correctly, and xml (5.3 MB) decodes.
+    So the list-walking inflater, already about 35 times slower than `text/flate`'s, has a
+    size ceiling between 5 and 10 MB, which a large gzip Parquet page reaches. Stage 3 at
+    e5cec2255 with the series, `--opt 2`. Met by cinch-compression's triage.
+
 ## To recheck on Stage 3
 
 What the seed's parser and checker accepted or reported, which Stage 3 decides with its
