@@ -150,6 +150,58 @@ if one is wanted, is in cinch-bindings' docs/cross-language.md, "The crates and 
 | `stage3/0036-*` | none | A program with foreign exports and no `main`, a library its caller loads, carries the module constructor the seed emits for every program (`reclaim_init`): `__cinch_reclaim_init`, in `llvm.global_ctors`, calling `cinch_reclaim_enable`. Before, only a program's generated `main` called it, so a library never told the runtime it counts references. One function in `runtime-ir/plan.cinch` (`library-entry`), called in the export-only branch of `runtime-ir.cinch` | With the series and 0036, Stage 3 builds itself through stage 3 (stage 3 in 185 s), and `infra/stage3.py routes` and `package --patched` pass (chatg, 2026-12-23); `libroute_exports.so`'s `.init_array` holds `__cinch_reclaim_init`, and the driver, finding it in the entry's `main.ll`, links no constructor of its own. Without 0036 that library's `.init_array` has no Cinch entry at all, so the runtime never reclaims task bodies or results. Upstream's corpus cannot hold the test: every `run` case has a `main`, and the seed's own library tests assert on objects, not programs; a test in `tools/cinch-bootstrap/tests` building an export-only program is the open question before posting | The runtime's documentation already says "the code generator's global constructor calls it"; Stage 3 is the code generator that did not, so every Stage 3 library leaks what the seed's reclaims |
 | `stage3/0009-*` | 9 | A branch on a call's word result is evidence for a precondition: the guard reads `len b` as the same `fn:` application the precondition holds, through the same reader, for a pure call to a defined value | Plain and region `Box`: `if 2 < len b` and `if 0 <= i && i < len b` before `get b i` accepted; unguarded, `get b 3` under `2 < len b`, a guard on another box, another function, the wrong direction or the else branch refused. Before, every guard over an `I64`-returning call was refused, which the seed accepts | Without it a precondition over a call can be stated and never met, except by `decide` |
 
+## The least of the series that runs Arrow: 0003 and 0009
+
+Stage 3 at the pin, `e5cec2255`, with no patches does not build cinch-arrow. With `stage3/0003`
+and `stage3/0009` alone it builds all of it, and its gold files pass. Nothing else in `stage3/`
+is needed for Arrow to build and give the right answers. The rest of the series is still
+offered, for other ports (0002, 0006, 0013, 0015 came from cinch-flatbuffers), for messages
+(0001, 0004, 0007, 0008) or for speed (0011, 0012, 0036). What leaving the speed patches out
+costs is cinch-arrow's "Stage 3, needed only" column, beside the whole series, in its README.
+
+- **0003 is needed.** Without it the build stops at `arrow/buf.cinch` line 480, the
+  declaration of `int-slot-at`, whose precondition calls `int-slots-len`, a function over a
+  region: "type mismatch: expected Int, found I64" and "ill-sorted proof predicate"
+  ([friction 9](friction.md)). Bare Stage 3 stops at the same place.
+- **0009 is needed.** Without it the build stops at `arrow/buf.cinch` line 626: "function
+  precondition is not established at this call because the obligation
+  `i < (fn:arrow/buf.int-slots-len rd)` needs `Dec` evidence or a branch fact". The branch
+  that states the bound is there; only 0009 reads a guard on a call as that evidence.
+
+What "builds and passes" means here: `infra/stage3.py build --only 0003,0009 --subset needed`
+in the private runner, then on that tree `gold` (91 passed, 0 failed), `gold --rc-debug` (the same
+under the runtime's reference-count checker, `CINCH_RC_DEBUG=1`, which stops a program that
+touches a freed block), `main.cinch` run to exit 0, and `bench.cinch`, `compare.cinch` (with
+its Rust and Python imports) and `cinch-arrow.cinch` as a Python wheel each built. cincha,
+2026-12-23.
+
+Every build tried, each at `e5cec2255` with `--only` naming the set, then `gold` on it (cincha
+or chatg, 2026-12-23; a build takes 9 to 20 minutes, gold under one):
+
+| patches | outcome |
+| --- | --- |
+| none (bare Stage 3) | builds; Arrow refused at `arrow/buf.cinch:480` (0003's message) |
+| 0003, 0006, 0009, 0013, 0015 | gold 91/91; 91/91 under the reference-count checker |
+| the same without 0003 | Arrow refused at `arrow/buf.cinch:480` |
+| without 0006 | gold 91/91 |
+| without 0009 | Arrow refused at `arrow/buf.cinch:626` (0009's message) |
+| without 0013 | gold 91/91 |
+| without 0015 | gold 91/91; 91/91 under the reference-count checker |
+| 0003, 0009 | gold 91/91, also under the checker; `main` runs, `bench`, `compare` and the wheel build |
+
+Why the others are not needed for Arrow, checked rather than assumed:
+
+- **0006** admits a function named `target`; no Arrow module defines one.
+- **0013** reads a wrapping step as exact in a guard; every Arrow program builds without it,
+  so none of Arrow's guards relies on that reading.
+- **0015** stops a `%1` value being freed while its caller holds it. Arrow does use `%1`
+  values (`BytesBuilder %1` in `arrow/endian.cinch` and `cinch-arrow.cinch`), so this was the
+  one to doubt: without 0015, gold under the reference-count checker still passes, so no
+  block Arrow's gold run frees is still in use. FlatBuffers' linear builder does fault
+  without it (the row above), which is why it stays in the series.
+- **0001, 0004, 0007, 0008** change what a refusal says, not what is accepted; **0011, 0012,
+  0036** change speed (0036 a loaded library's reclamation). None is in the set that passes.
+
 ## Where each item stands, 2026-12-20
 
 Checked against main `f73e3d019` and every upstream branch with commits not on main
