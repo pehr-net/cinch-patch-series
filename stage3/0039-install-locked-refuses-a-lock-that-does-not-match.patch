@@ -1,0 +1,298 @@
+From 6d6c8d06357bf18cb5f31715184207eef579d6d2 Mon Sep 17 00:00:00 2001
+From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 15:43:24 -0600
+Subject: [PATCH 3/3] pkg: `install --locked` refuses a lock that does not
+ match
+
+Reference 29 says `cinch pkg install --locked` "refuses any lockfile
+modification, failing cleanly when a path dependency's content hash has
+changed since the last install", design/package-management.md says
+"`--locked` refuses drift", and the seed's `check_lock` does so. Stage
+3's `--locked` parsed `.cinchlock`, printed "locked lockfile OK", and
+installed nothing, comparing the lock with neither package.toml nor any
+source. It now checks, before writing anything, that every dependency
+package.toml declares has a lock entry naming the same source, and that
+each path or git source has the content identity the lock records, then
+installs; a mismatch is refused in the seed's words. A git source's lock
+entry is compared before anything is fetched, and its identity is read
+from the checkout `git-checkout` (the store's git cache, so this patch
+applies on 0038) gives. tooling/tests/test_stage3_pkg_locked.rs covers a
+matching lock, a missing lock, an unlocked dependency, a changed path,
+changed content, and a changed git rev with the remote gone.
+
+Reproduction (before: "locked lockfile OK (1 package(s))", exit 0;
+after: "--locked: path dependency is dirty: .cinchlock records
+sha256:... for acme/greet 0.1.0, but path ../greet now has content root
+sha256:...", exit 2):
+
+    mkdir -p r/greet r/app && cd r
+    printf 'schema = 2\nname = "acme/greet"\nversion = "0.1.0"\nmodules = [{ path = "greet.cinch" }]\n' > greet/package.toml
+    printf 'greet: Int -> Int\ngreet n = n + 1\n' > greet/greet.cinch
+    printf 'schema = 2\nname = "acme/app"\nversion = "0.1.0"\n\n[dependencies]\n"acme/greet" = { path = "../greet" }\n' > app/package.toml
+    cd app && cinch pkg install && echo 'greet n = n + 2' >> ../greet/greet.cinch
+    cinch pkg install --locked; echo "exit $?"
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ compiler/cinch/pkg/install.cinch        | 122 ++++++++++++++++++++----
+ tooling/tests/run_stage3_pkg_locked.sh  |   8 ++
+ tooling/tests/test_stage3_pkg_locked.rs |  92 ++++++++++++++++++
+ 3 files changed, 203 insertions(+), 19 deletions(-)
+ create mode 100755 tooling/tests/run_stage3_pkg_locked.sh
+ create mode 100644 tooling/tests/test_stage3_pkg_locked.rs
+
+diff --git a/compiler/cinch/pkg/install.cinch b/compiler/cinch/pkg/install.cinch
+index d53b48c2b..28fdcf994 100644
+--- a/compiler/cinch/pkg/install.cinch
++++ b/compiler/cinch/pkg/install.cinch
+@@ -19,7 +19,6 @@ import effect/fs (FileIsDirectory, file-meta-kind, fs-metadata, fs-read, fs-rena
+ import effect/process (command, process-run)
+ import text/parse (Parsed)
+ import text/scan (string-contains, string-ends-with, string-split-on, string-strip, string-take)
+-import text/show (nat-to-string)
+ 
+ export PkgFlags (..), SourceRequest, ReqRegistry, ReqPath, ReqGit, ReqProject
+ export default-flags, parse-pkg-flags, resolve-source-request
+@@ -368,24 +367,109 @@ run-pkg-install args = do
+         Ok (ReqGit u rv) -> install-git fl.pf-project u rv
+         Ok (ReqRegistry s) -> install-registry fl s
+         Ok ReqProject ->
+-          if fl.pf-locked then
+-            case read-lock-entries fl.pf-project of
+-              Err e -> Err e
+-              Ok entries -> Ok ("locked lockfile OK (" <> nat-to-string (count-entries entries) <> " package(s))\n")
+-          else
+-            let mpath = path-to-string (path-join (path-from-string fl.pf-project) (path-from-string "package.toml")) in
+-            case fs-read (path-from-string mpath) of
+-              Err _ -> Err ("missing `" <> mpath <> "`")
+-              Ok bs -> case string-from-bytes bs of
+-                None -> Err ("invalid UTF-8 in `" <> mpath <> "`")
+-                Some txt -> case parse-package-manifest txt of
+-                  Err e -> Err e
+-                  Ok mf -> install-deps-loop fl mf.pkg-deps []
+-
+-count-entries: List LockEntry -> Nat
+-count-entries xs = case xs of
+-  [] -> 0
+-  _ : rest -> 1 + count-entries rest
++          let mpath = path-to-string (path-join (path-from-string fl.pf-project) (path-from-string "package.toml")) in
++          case fs-read (path-from-string mpath) of
++            Err _ -> Err ("missing `" <> mpath <> "`")
++            Ok bs -> case string-from-bytes bs of
++              None -> Err ("invalid UTF-8 in `" <> mpath <> "`")
++              Some txt -> case parse-package-manifest txt of
++                Err e -> Err e
++                Ok mf ->
++                  if fl.pf-locked then do
++                    checked <- check-lock fl.pf-project mf.pkg-deps
++                    case checked of
++                      Err e -> Err e
++                      Ok () -> install-deps-loop fl mf.pkg-deps []
++                  else install-deps-loop fl mf.pkg-deps []
++
++-- ------------------------------------------------------------ --locked
++
++-- `--locked` refuses an install that would change `.cinchlock`, as the
++-- seed's `check_lock` does: before anything is written, every dependency
++-- `package.toml` declares must have a lock entry naming the same source,
++-- and a path or git source must have the content identity the lock
++-- records.
++check-lock: String -> List PackageDep -> [IO] Result String Unit
++check-lock project deps = case read-lock-entries project of
++  Err e -> Err ("--locked: " <> e)
++  Ok entries -> check-lock-deps entries deps
++
++check-lock-deps: List LockEntry -> List PackageDep -> [IO] Result String Unit
++check-lock-deps entries deps = case deps of
++  [] -> Ok ()
++  d : rest -> do
++    r <- check-locked-dep entries d
++    case r of
++      Err e -> Err e
++      Ok () -> check-lock-deps entries rest
++
++find-lock-entry: String -> List LockEntry -> Option LockEntry
++find-lock-entry name entries = case entries of
++  [] -> None
++  e : rest -> if e.le-name == name then Some e else find-lock-entry name rest
++
++check-locked-dep: List LockEntry -> PackageDep -> [IO] Result String Unit
++check-locked-dep entries d = case find-lock-entry d.pd-name entries of
++  None -> Err ("--locked: " <> d.pd-name <> " is not in .cinchlock; run `cinch pkg install` without --locked first")
++  Some e -> case (d.pd-path, d.pd-git, d.pd-rev, d.pd-version) of
++    (Some p, _, _, _) -> check-locked-source e "path" p None p
++    (_, Some u, Some rv, _) ->
++      if not (same-source e "git" u (Some rv)) then Err (source-changed e "git" u (Some rv))
++      else do
++        co <- git-checkout u rv
++        case co of
++          Err err -> Err err
++          Ok dir -> check-locked-source e "git" u (Some rv) dir
++    (_, _, _, Some v) ->
++      if v == e.le-version then Ok ()
++      else Err ("--locked: registry dependency " <> d.pd-name <> " would change from " <> e.le-version <> " to " <> v <> "; run `cinch pkg install` without --locked to update the lock")
++    _ -> Err ("dependency `" <> d.pd-name <> "` has no source")
++
++source-label: String -> String -> Option String -> String
++source-label kind ref rev = case rev of
++  Some rv -> kind <> " " <> ref <> " at " <> rv
++  None -> kind <> " " <> ref
++
++same-source: LockEntry -> String -> String -> Option String -> Bool
++same-source e kind ref rev =
++  source-label e.le-source-kind e.le-source-ref e.le-source-rev == source-label kind ref rev
++
++source-changed: LockEntry -> String -> String -> Option String -> String
++source-changed e kind ref rev =
++  "--locked: .cinchlock records " <> source-label e.le-source-kind e.le-source-ref e.le-source-rev
++  <> " for " <> e.le-name <> ", but package.toml names " <> source-label kind ref rev
++  <> "; run `cinch pkg install` without --locked to update the lock"
++
++-- The lock entry must name the source package.toml names, and the source's
++-- files must have the identity the lock records.
++check-locked-source: LockEntry -> String -> String -> Option String -> String -> [IO] Result String Unit
++check-locked-source e kind ref rev dir =
++  let named = source-label kind ref rev
++  in if not (same-source e kind ref rev) then Err (source-changed e kind ref rev)
++     else do
++       idr <- source-identity dir
++       case idr of
++         Err err -> Err err
++         Ok (version, pid) ->
++           if pid == e.le-package-id then Ok ()
++           else Err ("--locked: " <> kind <> " dependency is dirty: .cinchlock records " <> e.le-package-id <> " for " <> e.le-name <> " " <> version <> ", but " <> named <> " now has content root " <> pid <> "; run `cinch pkg install` without --locked to update the lock")
++
++-- The version and content identity of the package in `dir`, as an install
++-- from it records them.
++source-identity: String -> [IO] Result String (String, String)
++source-identity dir =
++  let mpath = path-to-string (path-join (path-from-string dir) (path-from-string "package.toml")) in
++  case fs-read (path-from-string mpath) of
++    Err _ -> Err ("package " <> dir <> " has no package.toml manifest")
++    Ok mbs -> case string-from-bytes mbs of
++      None -> Err ("invalid UTF-8 in `" <> mpath <> "`")
++      Some mtxt -> case parse-package-manifest mtxt of
++        Err e -> Err e
++        Ok mf -> do
++          fres <- read-and-check-files dir (pkg-source-paths mf) []
++          case fres of
++            Err e -> Err e
++            Ok files -> Ok (mf.pkg-version, compute-package-identity mf files)
+ 
+ encode-files-json: List (String, Bytes) -> Json
+ encode-files-json files = case files of
+diff --git a/tooling/tests/run_stage3_pkg_locked.sh b/tooling/tests/run_stage3_pkg_locked.sh
+new file mode 100755
+index 000000000..92fcb9a97
+--- /dev/null
++++ b/tooling/tests/run_stage3_pkg_locked.sh
+@@ -0,0 +1,8 @@
++#!/bin/sh
++set -eu
++root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
++export CINCH_TEST_ROOT="$root"
++bin=$(mktemp "${TMPDIR:-/tmp}/cinch-stage3-pkg_locked.XXXXXX")
++trap 'rm -f "$bin"' EXIT HUP INT TERM
++rustc --edition=2021 --test "$root/tooling/tests/test_stage3_pkg_locked.rs" -o "$bin"
++"$bin" --test-threads=1 "$@"
+diff --git a/tooling/tests/test_stage3_pkg_locked.rs b/tooling/tests/test_stage3_pkg_locked.rs
+new file mode 100644
+index 000000000..2564e2c40
+--- /dev/null
++++ b/tooling/tests/test_stage3_pkg_locked.rs
+@@ -0,0 +1,92 @@
++mod stage3_support;
++use stage3_support::*;
++use std::{fs, path::{Path, PathBuf}, process::Command};
++
++/// A project `app` depending on the path package `greet` beside it.
++fn project(t: &Temp) -> PathBuf {
++    let greet = t.0.join("greet"); fs::create_dir(&greet).unwrap();
++    fs::write(greet.join("package.toml"), "schema = 2\nname = \"acme/greet\"\nversion = \"0.1.0\"\nmodules = [{ path = \"greet.cinch\" }]\n").unwrap();
++    fs::write(greet.join("greet.cinch"), "greet: Int -> Int\ngreet n = n + 1\n").unwrap();
++    let app = t.0.join("app"); fs::create_dir(&app).unwrap();
++    fs::write(app.join("package.toml"), manifest("{ path = \"../greet\" }")).unwrap();
++    app
++}
++
++fn manifest(greet: &str) -> String {
++    format!("schema = 2\nname = \"acme/app\"\nversion = \"0.1.0\"\nmodules = [{{ path = \"main.cinch\" }}]\n\n[dependencies]\n\"acme/greet\" = {greet}\n")
++}
++
++fn install(app: &Path, locked: bool) -> (i32, String, String) {
++    let mut c = Command::new(compiler()); c.current_dir(app).env("CINCH_LEAK_CHECK", "1").args(["pkg", "install"]);
++    if locked { c.arg("--locked"); }
++    let o = run(c); let stderr = String::from_utf8(o.stderr).unwrap(); assert_leak_free(&stderr);
++    (o.status.code().expect("pkg terminated by signal"), String::from_utf8(o.stdout).unwrap(), stderr)
++}
++
++fn ok(r: (i32, String, String)) -> String { assert_eq!(r.0, 0, "stdout={}\nstderr={}", r.1, r.2); r.1 }
++fn refused(r: (i32, String, String), message: &str) { assert_eq!(r.0, 2, "stdout={}\nstderr={}", r.1, r.2); contains(&r.2, message); }
++
++#[test] fn a_matching_lock_installs_and_is_left_as_it_was() {
++    let t = Temp::new(); let app = project(&t);
++    ok(install(&app, false));
++    let lock = fs::read_to_string(app.join(".cinchlock")).unwrap();
++    fs::remove_dir_all(app.join("vendor")).unwrap();
++    contains(&ok(install(&app, true)), "installed acme/greet 0.1.0");
++    assert!(app.join("vendor/acme/greet/0.1.0/greet.cinch").is_file());
++    assert_eq!(fs::read_to_string(app.join(".cinchlock")).unwrap(), lock);
++}
++
++#[test] fn a_missing_lock_is_refused() {
++    let t = Temp::new(); let app = project(&t);
++    refused(install(&app, true), "--locked: missing lockfile");
++    assert!(!app.join("vendor").exists());
++}
++
++#[test] fn a_dependency_the_lock_does_not_hold_is_refused() {
++    let t = Temp::new(); let app = project(&t);
++    ok(install(&app, false));
++    fs::write(app.join("package.toml"), manifest("{ path = \"../greet\" }") + "\"acme/other\" = { path = \"../other\" }\n").unwrap();
++    refused(install(&app, true), "--locked: acme/other is not in .cinchlock; run `cinch pkg install` without --locked first");
++}
++
++#[test] fn a_changed_source_in_package_toml_is_refused() {
++    let t = Temp::new(); let app = project(&t);
++    ok(install(&app, false));
++    fs::rename(t.0.join("greet"), t.0.join("greet2")).unwrap();
++    fs::write(app.join("package.toml"), manifest("{ path = \"../greet2\" }")).unwrap();
++    refused(install(&app, true), "--locked: .cinchlock records path ../greet for acme/greet, but package.toml names path ../greet2");
++}
++
++#[test] fn changed_source_content_is_refused_before_anything_is_written() {
++    let t = Temp::new(); let app = project(&t);
++    ok(install(&app, false));
++    let lock = fs::read_to_string(app.join(".cinchlock")).unwrap();
++    let vendored = fs::read_to_string(app.join("vendor/acme/greet/0.1.0/greet.cinch")).unwrap();
++    fs::write(t.0.join("greet/greet.cinch"), "greet: Int -> Int\ngreet n = n + 2\n").unwrap();
++    refused(install(&app, true), "--locked: path dependency is dirty: .cinchlock records sha256:");
++    assert_eq!(fs::read_to_string(app.join(".cinchlock")).unwrap(), lock);
++    assert_eq!(fs::read_to_string(app.join("vendor/acme/greet/0.1.0/greet.cinch")).unwrap(), vendored);
++    // Without --locked the lock follows the source.
++    ok(install(&app, false));
++    assert_ne!(fs::read_to_string(app.join(".cinchlock")).unwrap(), lock);
++}
++
++#[test] fn a_changed_git_rev_is_refused_before_anything_is_fetched() {
++    let t = Temp::new(); let store = t.0.join("store");
++    let repo = t.0.join("greet.git"); fs::create_dir(&repo).unwrap();
++    fs::write(repo.join("package.toml"), "schema = 2\nname = \"acme/greet\"\nversion = \"0.1.0\"\nmodules = [{ path = \"greet.cinch\" }]\n").unwrap();
++    fs::write(repo.join("greet.cinch"), "greet: Int -> Int\ngreet n = n + 1\n").unwrap();
++    let git = |args: &[&str]| { let o = Command::new("git").current_dir(&repo).args(["-c", "user.name=t", "-c", "user.email=t@example.org"]).args(args).output().unwrap(); assert!(o.status.success()); String::from_utf8(o.stdout).unwrap().trim().to_string() };
++    git(&["init", "--quiet"]); git(&["add", "."]); git(&["commit", "--quiet", "-m", "greet"]);
++    let rev = git(&["rev-parse", "HEAD"]); let url = repo.to_str().unwrap().to_string();
++    let app = t.0.join("app"); fs::create_dir(&app).unwrap();
++    let dep = |rev: &str| manifest(&format!("{{ git = \"{url}\", rev = \"{rev}\" }}"));
++    fs::write(app.join("package.toml"), dep(&rev)).unwrap();
++    let with_store = |locked: bool| { let mut c = Command::new(compiler()); c.current_dir(&app).env("CINCH_LEAK_CHECK", "1").env("CINCH_STORE", &store).env("GIT_TERMINAL_PROMPT", "0").args(["pkg", "install"]); if locked { c.arg("--locked"); } let o = run(c); (o.status.code().unwrap(), String::from_utf8(o.stdout).unwrap(), String::from_utf8(o.stderr).unwrap()) };
++    ok(with_store(false));
++    ok(with_store(true));
++    fs::remove_dir_all(&repo).unwrap();
++    let other = "0123456789abcdef0123456789abcdef01234567";
++    fs::write(app.join("package.toml"), dep(other)).unwrap();
++    refused(with_store(true), &format!("--locked: .cinchlock records git {url} at {rev} for acme/greet, but package.toml names git {url} at {other}"));
++}
+-- 
+2.53.0
+

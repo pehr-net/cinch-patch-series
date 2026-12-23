@@ -1,0 +1,190 @@
+From 924a5540e38a0d8fbda7e661130a8c5af7fe3d49 Mon Sep 17 00:00:00 2001
+From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 15:41:55 -0600
+Subject: [PATCH 1/3] pkg: read the `[[dependencies]]` array form of
+ package.toml
+
+Reference 29 documents two forms of a manifest's dependencies, the
+`[dependencies]` table and the `[[dependencies]]` array of tables, and
+the seed reads both. Stage 3's parser read only the table: a manifest in
+the array form installed nothing and exited 0 ("installed 0
+package(s)"). Each `[[dependencies]]` row is now read as the seed reads
+it (`source` registry, path or git, with `path`, or `url` and `rev`),
+and a row missing what its source needs is refused with the seed's
+words. tooling/tests/test_stage3_pkg_dependencies.rs covers both forms
+and the refusals.
+
+Reproduction (before: "installed 0 package(s)", exit 0; after:
+"installed acme/greet 0.1.0" and vendor/acme/greet/0.1.0/):
+
+    mkdir -p r/greet r/app && cd r
+    printf 'schema = 2\nname = "acme/greet"\nversion = "0.1.0"\nmodules = [{ path = "greet.cinch" }]\n' > greet/package.toml
+    printf 'greet: Int -> Int\ngreet n = n + 1\n' > greet/greet.cinch
+    printf 'schema = 2\nname = "acme/app"\nversion = "0.1.0"\n\n[[dependencies]]\nname = "acme/greet"\nsource = "path"\npath = "../greet"\n' > app/package.toml
+    cd app && cinch pkg install; echo "exit $?"
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ compiler/cinch/pkg/manifest.cinch             | 60 ++++++++++++++++++-
+ tooling/tests/run_stage3_pkg_dependencies.sh  |  8 +++
+ tooling/tests/test_stage3_pkg_dependencies.rs | 56 +++++++++++++++++
+ 3 files changed, 123 insertions(+), 1 deletion(-)
+ create mode 100755 tooling/tests/run_stage3_pkg_dependencies.sh
+ create mode 100644 tooling/tests/test_stage3_pkg_dependencies.rs
+
+diff --git a/compiler/cinch/pkg/manifest.cinch b/compiler/cinch/pkg/manifest.cinch
+index 7f46b5f17..198ad4fa1 100644
+--- a/compiler/cinch/pkg/manifest.cinch
++++ b/compiler/cinch/pkg/manifest.cinch
+@@ -553,13 +553,71 @@ apply-link-kv k v l =
+   else if k == "raw_ldflags" then PkgLink l.pl-libs l.pl-frameworks l.pl-pkgconfig (l.pl-raw-ldflags <> parse-str-array v)
+   else l
+ 
++-- The `[[dependencies]]` rows of a manifest: each row is the key/value
++-- lines between its header and the next header. `parse-manifest-lines`
++-- reads the table form `[dependencies]` and skips these rows.
++dependency-rows:
++  List String -> Bool -> List (String, String) -> List (List (String, String)) ->
++  List (List (String, String))
++dependency-rows lines in-row cur acc = case lines of
++  [] -> reverse (if in-row then reverse cur : acc else acc)
++  raw : rest ->
++    let line = string-strip (strip-comment raw) in
++    if string-starts-with "[" line && string-ends-with "]" line then
++      let flushed = if in-row then reverse cur : acc else acc in
++      dependency-rows rest (line == "[[dependencies]]") [] flushed
++    else if in-row then case split-kv line of
++      Some kv -> dependency-rows rest True (kv : cur) acc
++      None -> dependency-rows rest True cur acc
++    else dependency-rows rest False cur acc
++
++row-field: String -> List (String, String) -> Option String
++row-field key kvs = case lookup-kv key kvs of
++  Some v -> Some (unquote v)
++  None -> None
++
++-- One `[[dependencies]]` row, read as the seed reads it: `source` is
++-- `registry` (the default), `path` (with `path`) or `git` (with `url` and
++-- `rev`); `version` is kept for every source.
++dependency-of-row: String -> List (String, String) -> Result String PackageDep
++dependency-of-row owner kvs = case row-field "name" kvs of
++  None -> Err (owner <> " dependency: a `[[dependencies]]` row has no name")
++  Some name ->
++    let what = owner <> " dependency " <> name <> ": "
++        version = row-field "version" kvs
++        source = case row-field "source" kvs of
++          Some s -> s
++          None -> "registry"
++    in if source == "registry" then Ok (PackageDep name version None None None)
++       else if source == "path" then case row-field "path" kvs of
++         Some p | p /= "" -> Ok (PackageDep name version (Some p) None None)
++         _ -> Err (what <> "a path source needs a path")
++       else if source == "git" then case (row-field "url" kvs, row-field "rev" kvs) of
++         (None, _) -> Err (what <> "a git source needs a url")
++         (_, None) -> Err (what <> "a git source needs a rev")
++         (Some u, Some r) ->
++           if u == "" || r == "" then Err (what <> "a git source needs a url and a rev")
++           else Ok (PackageDep name version None (Some u) (Some r))
++       else Err (what <> "unsupported source " <> source <> "; use registry, path, or git")
++
++dependencies-of-rows: String -> List (List (String, String)) -> List PackageDep -> Result String (List PackageDep)
++dependencies-of-rows owner rows acc = case rows of
++  [] -> Ok (reverse acc)
++  row : rest -> case dependency-of-row owner row of
++    Err e -> Err e
++    Ok d -> dependencies-of-rows owner rest (d : acc)
++
+ parse-package-manifest: String -> Result String PackageManifest
+ parse-package-manifest text =
+   let init = PackageManifest 1 "" "" "default" None [] [] empty-link [] text
+       parsed = parse-manifest-lines (string-lines text) "" False init None
+   in if parsed.pkg-name == "" then Err "package.toml has no `name`"
+      else if parsed.pkg-version == "" then Err "package.toml has no `version`"
+-     else Ok parsed
++     else case dependencies-of-rows parsed.pkg-name (dependency-rows (string-lines text) False [] []) [] of
++       Err e -> Err ("package manifest: " <> e)
++       Ok rows -> Ok (PackageManifest
++         parsed.pkg-schema parsed.pkg-name parsed.pkg-version parsed.pkg-prelude parsed.pkg-license
++         parsed.pkg-modules parsed.pkg-select parsed.pkg-link (parsed.pkg-deps <> rows) parsed.pkg-raw-toml)
+ 
+ -- ---------------------------------------------------- select matching
+ 
+diff --git a/tooling/tests/run_stage3_pkg_dependencies.sh b/tooling/tests/run_stage3_pkg_dependencies.sh
+new file mode 100755
+index 000000000..0eec1984b
+--- /dev/null
++++ b/tooling/tests/run_stage3_pkg_dependencies.sh
+@@ -0,0 +1,8 @@
++#!/bin/sh
++set -eu
++root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
++export CINCH_TEST_ROOT="$root"
++bin=$(mktemp "${TMPDIR:-/tmp}/cinch-stage3-pkg_dependencies.XXXXXX")
++trap 'rm -f "$bin"' EXIT HUP INT TERM
++rustc --edition=2021 --test "$root/tooling/tests/test_stage3_pkg_dependencies.rs" -o "$bin"
++"$bin" --test-threads=1 "$@"
+diff --git a/tooling/tests/test_stage3_pkg_dependencies.rs b/tooling/tests/test_stage3_pkg_dependencies.rs
+new file mode 100644
+index 000000000..fde69329e
+--- /dev/null
++++ b/tooling/tests/test_stage3_pkg_dependencies.rs
+@@ -0,0 +1,56 @@
++mod stage3_support;
++use stage3_support::*;
++use std::{fs, path::Path, process::Command};
++
++const GREET: &str = "schema = 2\nname = \"acme/greet\"\nversion = \"0.1.0\"\nmodules = [{ path = \"greet.cinch\" }]\n";
++
++/// A project `app` beside a path package `greet`, with `deps` as the end of
++/// the project's manifest.
++fn project(t: &Temp, deps: &str) -> std::path::PathBuf {
++    let greet = t.0.join("greet"); fs::create_dir(&greet).unwrap();
++    fs::write(greet.join("package.toml"), GREET).unwrap();
++    fs::write(greet.join("greet.cinch"), "greet: Int -> Int\ngreet n = n + 1\n").unwrap();
++    let app = t.0.join("app"); fs::create_dir(&app).unwrap();
++    fs::write(app.join("package.toml"), format!("schema = 2\nname = \"acme/app\"\nversion = \"0.1.0\"\nmodules = [{{ path = \"main.cinch\" }}]\n\n{deps}")).unwrap();
++    app
++}
++
++fn install(app: &Path) -> (i32, String, String) {
++    let mut c = Command::new(compiler()); c.current_dir(app).env("CINCH_LEAK_CHECK", "1").args(["pkg", "install"]);
++    let o = run(c); let stderr = String::from_utf8(o.stderr).unwrap(); assert_leak_free(&stderr);
++    (o.status.code().expect("pkg terminated by signal"), String::from_utf8(o.stdout).unwrap(), stderr)
++}
++
++#[test] fn array_of_tables_dependencies_are_installed() {
++    let t = Temp::new();
++    let app = project(&t, "[[dependencies]]\nname = \"acme/greet\"\nsource = \"path\"\npath = \"../greet\"\n");
++    let (code, out, err) = install(&app);
++    assert_eq!(code, 0, "stdout={out}\nstderr={err}");
++    contains(&out, "installed acme/greet 0.1.0");
++    assert!(app.join("vendor/acme/greet/0.1.0/greet.cinch").is_file());
++    contains(&fs::read_to_string(app.join(".cinchlock")).unwrap(), "\"name\":\"acme/greet\"");
++}
++
++#[test] fn table_dependencies_are_still_installed() {
++    let t = Temp::new();
++    let app = project(&t, "[dependencies]\n\"acme/greet\" = { path = \"../greet\" }\n");
++    let (code, out, err) = install(&app);
++    assert_eq!(code, 0, "stdout={out}\nstderr={err}");
++    contains(&out, "installed acme/greet 0.1.0");
++}
++
++#[test] fn an_incomplete_row_is_refused() {
++    for (row, message) in [
++        ("[[dependencies]]\nsource = \"path\"\npath = \"../greet\"\n", "acme/app dependency: a `[[dependencies]]` row has no name"),
++        ("[[dependencies]]\nname = \"acme/greet\"\nsource = \"path\"\n", "acme/app dependency acme/greet: a path source needs a path"),
++        ("[[dependencies]]\nname = \"acme/greet\"\nsource = \"git\"\nrev = \"abc\"\n", "acme/app dependency acme/greet: a git source needs a url"),
++        ("[[dependencies]]\nname = \"acme/greet\"\nsource = \"git\"\nurl = \"https://example.org/g\"\n", "acme/app dependency acme/greet: a git source needs a rev"),
++        ("[[dependencies]]\nname = \"acme/greet\"\nsource = \"ftp\"\n", "unsupported source ftp; use registry, path, or git"),
++    ] {
++        let case = Temp::new(); let app = project(&case, row);
++        let (code, out, err) = install(&app);
++        assert_eq!(code, 2, "{row}: stdout={out}\nstderr={err}");
++        contains(&err, message);
++        assert!(!app.join(".cinchlock").exists(), "{row}: a refused manifest wrote a lock");
++    }
++}
+-- 
+2.53.0
+

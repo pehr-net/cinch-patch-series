@@ -1,0 +1,273 @@
+From d90745245d37b3b2477c726f2731f2aa7e532e2a Mon Sep 17 00:00:00 2001
+From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 15:42:36 -0600
+Subject: [PATCH 2/3] pkg: install a git dependency from the store's git cache
+
+Reference 29 says a git source is "cloned at `rev` into
+`<store>/git-packages/`" and that `cinch pkg` caches clean checkouts at
+`<store>/git-packages/<sha256(url\nrev)[:32]>/`, as the seed does. Stage
+3 cloned every git source into a fresh `mktemp -d /tmp/cinch-pkg-git-*`
+and deleted it, so nothing could be cached or seeded, and a build with
+no network could not install a git dependency at all. Stage 3 now finds
+the store as the seed does (`CINCH_STORE`, else the platform's cache
+directory), uses a clean checkout already at that key without fetching,
+refuses one with local changes, and otherwise clones beside the key and
+renames the checkout into place. Upstream's design/package-management.md
+says the same ("Git checkouts cache under
+`$CINCH_STORE/git-packages/`").
+tooling/tests/test_stage3_pkg_git_cache.rs covers a clone, an install
+with the remote gone, a seeded checkout, and a changed one.
+
+Reproduction (before: the second install fails, "failed to clone git
+package", and the store holds no git-packages/; after: it installs from
+the cached checkout):
+
+    mkdir -p r/greet && cd r && export CINCH_STORE=$PWD/store
+    printf 'schema = 2\nname = "acme/greet"\nversion = "0.1.0"\nmodules = [{ path = "greet.cinch" }]\n' > greet/package.toml
+    printf 'greet: Int -> Int\ngreet n = n + 1\n' > greet/greet.cinch
+    git -C greet init -q && git -C greet add . && git -C greet -c user.name=r -c user.email=r@r commit -qm r
+    rev=$(git -C greet rev-parse HEAD); mkdir app
+    printf 'schema = 2\nname = "acme/app"\nversion = "0.1.0"\n\n[dependencies]\n"acme/greet" = { git = "%s", rev = "%s" }\n' "$PWD/greet" "$rev" > app/package.toml
+    (cd app && cinch pkg install) && mv greet greet.gone
+    rm -rf app/vendor && (cd app && cinch pkg install); echo "exit $?"
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ compiler/cinch/pkg/install.cinch           | 99 +++++++++++++++++-----
+ tooling/tests/run_stage3_pkg_git_cache.sh  |  8 ++
+ tooling/tests/test_stage3_pkg_git_cache.rs | 81 ++++++++++++++++++
+ 3 files changed, 168 insertions(+), 20 deletions(-)
+ create mode 100755 tooling/tests/run_stage3_pkg_git_cache.sh
+ create mode 100644 tooling/tests/test_stage3_pkg_git_cache.rs
+
+diff --git a/compiler/cinch/pkg/install.cinch b/compiler/cinch/pkg/install.cinch
+index 7c2e564f0..d53b48c2b 100644
+--- a/compiler/cinch/pkg/install.cinch
++++ b/compiler/cinch/pkg/install.cinch
+@@ -7,16 +7,18 @@ import cinch/document (Json, JArr, JArrEnd, JObj, JObjEnd, JStr, ordered-json-by
+ import cinch/pkg/lock (LockEntry, read-lock-entries, upsert-lock-entry, base64-encode-str, write-slsa-provenance)
+ import cinch/pkg/manifest (PackageDep, PackageManifest, compute-package-identity, manifest-to-json, parse-package-manifest, pkg-source-paths, safe-relative-path, semver-valid, validate-pkg-name)
+ import cinch/interface (sha256-hex)
++import cinch/soa/index (nat-to-u64-clamped)
++import cinch/target (host-profile)
+ import data/bool (not)
+ import data/list (List, reverse)
+ import data/option (Option, None, Some)
+ import data/path (path-dirname, path-from-string, path-join, path-to-string)
+ import data/string (string-from-bytes, string-to-bytes)
+ import effect/env (env-lookup)
+-import effect/fs (FileIsDirectory, file-meta-kind, fs-metadata, fs-read, fs-write)
++import effect/fs (FileIsDirectory, file-meta-kind, fs-metadata, fs-read, fs-rename, fs-write)
+ import effect/process (command, process-run)
+ import text/parse (Parsed)
+-import text/scan (string-contains, string-ends-with, string-split-on, string-strip)
++import text/scan (string-contains, string-ends-with, string-split-on, string-strip, string-take)
+ import text/show (nat-to-string)
+ 
+ export PkgFlags (..), SourceRequest, ReqRegistry, ReqPath, ReqGit, ReqProject
+@@ -215,26 +217,83 @@ install-local-dir project src-dir skind sref srev =
+ 
+ -- --------------------------------------------------- git & registry
+ 
++-- The per-user store: `CINCH_STORE`, else the platform's cache directory,
++-- as the seed's `store_root` finds it.
++store-root: [IO] String
++store-root = do
++  store-e <- env-lookup "CINCH_STORE"
++  xdg-e <- env-lookup "XDG_CACHE_HOME"
++  home-e <- env-lookup "HOME"
++  let home = case home-e of Ok (Some h) -> h; _ -> ""
++  case store-e of
++    Ok (Some st) | st /= "" -> st
++    _ ->
++      if string-contains "darwin" host-profile.triple then home <> "/Library/Caches/cinch/store"
++      else case xdg-e of
++        Ok (Some x) | x /= "" -> x <> "/cinch/store"
++        _ -> home <> "/.cache/cinch/store"
++
++git-run: List String -> [IO] Bool
++git-run args = case process-run (command (path-from-string "git") args) "" of
++  Ok (0, _) -> True
++  _ -> False
++
++remove-tree: String -> [IO] Unit
++remove-tree p = case process-run (command (path-from-string "rm") ["-rf", p]) "" of _ -> ()
++
++git-clean: String -> [IO] Bool
++git-clean dir = case process-run (command (path-from-string "git") ["-C", dir, "status", "--porcelain"]) "" of
++  Ok (0, bs) -> case string-from-bytes bs of
++    Some s -> string-strip s == ""
++    None -> False
++  _ -> False
++
++-- A checkout of `url` at `rev` in the store's git cache,
++-- `<store>/git-packages/<sha256(url\nrev)[:32]>/`, the layout reference 29
++-- and the seed give it. A checkout already there is used without fetching,
++-- so a seeded cache installs offline; otherwise the clone is made beside it
++-- and renamed into place.
++git-checkout: String -> String -> [IO] Result String String
++git-checkout url rev = do
++  root <- store-root
++  let cache = root <> "/git-packages"
++      key = string-take (nat-to-u64-clamped 32) (sha256-hex (string-to-bytes (url <> "\n" <> rev)))
++      dir = cache <> "/" <> key
++      tmp = dir <> ".tmp"
++  cached <- is-dir (dir <> "/.git")
++  case cached of
++    True -> do
++      clean <- git-clean dir
++      case clean of
++        True -> Ok dir
++        False -> Err ("git dependency " <> url <> " at " <> rev <> ": cached checkout " <> dir <> " has local changes; remove that directory and retry")
++    False -> do
++      let _ = ensure-dir cache
++      _ <- remove-tree tmp
++      _ <- remove-tree dir
++      cloned <- git-run ["clone", "--quiet", "--no-checkout", url, tmp]
++      case cloned of
++        False -> do
++          _ <- remove-tree tmp
++          Err ("failed to clone git package `" <> url <> "`")
++        True -> do
++          checked <- git-run ["-C", tmp, "checkout", "--quiet", "--detach", "--force", rev]
++          case checked of
++            False -> do
++              _ <- remove-tree tmp
++              Err ("failed to checkout git revision `" <> rev <> "` from `" <> url <> "`")
++            True -> case fs-rename (path-from-string tmp) (path-from-string dir) of
++              Ok () -> Ok dir
++              Err _ -> do
++                _ <- remove-tree tmp
++                Err ("cannot move the checkout of `" <> url <> "` into `" <> dir <> "`")
++
+ install-git: String -> String -> String -> [IO] Result String String
+ install-git project url rev = do
+-  ws <- case process-run (command (path-from-string "mktemp") ["-d", "/tmp/cinch-pkg-git-XXXXXX"]) "" of
+-    Ok (0, bs) -> case string-from-bytes bs of Some s -> string-strip s; None -> "/tmp/cinch-pkg-git"
+-    _ -> "/tmp/cinch-pkg-git"
+-  c <- process-run (command (path-from-string "git") ["clone", "--no-checkout", url, ws]) ""
+-  case c of
+-    Ok (0, _) -> do
+-      co <- process-run (command (path-from-string "git") ["-C", ws, "checkout", rev]) ""
+-      case co of
+-        Ok (0, _) -> do
+-          res <- install-local-dir project ws "git" url (Some rev)
+-          _ <- case process-run (command (path-from-string "rm") ["-rf", ws]) "" of _ -> ()
+-          res
+-        _ -> do
+-          _ <- case process-run (command (path-from-string "rm") ["-rf", ws]) "" of _ -> ()
+-          Err ("failed to checkout git revision `" <> rev <> "` from `" <> url <> "`")
+-    _ -> do
+-      _ <- case process-run (command (path-from-string "rm") ["-rf", ws]) "" of _ -> ()
+-      Err ("failed to clone git package `" <> url <> "`")
++  co <- git-checkout url rev
++  case co of
++    Err e -> Err e
++    Ok dir -> install-local-dir project dir "git" url (Some rev)
+ 
+ curl-get: String -> Option String -> [IO] Result String Bytes
+ curl-get url tok =
+diff --git a/tooling/tests/run_stage3_pkg_git_cache.sh b/tooling/tests/run_stage3_pkg_git_cache.sh
+new file mode 100755
+index 000000000..fba936917
+--- /dev/null
++++ b/tooling/tests/run_stage3_pkg_git_cache.sh
+@@ -0,0 +1,8 @@
++#!/bin/sh
++set -eu
++root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
++export CINCH_TEST_ROOT="$root"
++bin=$(mktemp "${TMPDIR:-/tmp}/cinch-stage3-pkg_git_cache.XXXXXX")
++trap 'rm -f "$bin"' EXIT HUP INT TERM
++rustc --edition=2021 --test "$root/tooling/tests/test_stage3_pkg_git_cache.rs" -o "$bin"
++"$bin" --test-threads=1 "$@"
+diff --git a/tooling/tests/test_stage3_pkg_git_cache.rs b/tooling/tests/test_stage3_pkg_git_cache.rs
+new file mode 100644
+index 000000000..b423c70ba
+--- /dev/null
++++ b/tooling/tests/test_stage3_pkg_git_cache.rs
+@@ -0,0 +1,81 @@
++mod stage3_support;
++use stage3_support::*;
++use std::{fs, path::{Path, PathBuf}, process::Command};
++
++fn git(dir: &Path, args: &[&str]) -> String {
++    let o = Command::new("git").current_dir(dir).args(["-c", "user.name=t", "-c", "user.email=t@example.org"]).args(args).output().unwrap();
++    assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
++    String::from_utf8(o.stdout).unwrap().trim().into()
++}
++
++/// A git repository holding the package `acme/greet`, and its commit.
++fn greet_repo(t: &Temp) -> (PathBuf, String) {
++    let repo = t.0.join("greet.git"); fs::create_dir(&repo).unwrap();
++    fs::write(repo.join("package.toml"), "schema = 2\nname = \"acme/greet\"\nversion = \"0.1.0\"\nmodules = [{ path = \"greet.cinch\" }]\n").unwrap();
++    fs::write(repo.join("greet.cinch"), "greet: Int -> Int\ngreet n = n + 1\n").unwrap();
++    git(&repo, &["init", "--quiet"]); git(&repo, &["add", "."]); git(&repo, &["commit", "--quiet", "-m", "greet"]);
++    let rev = git(&repo, &["rev-parse", "HEAD"]);
++    (repo, rev)
++}
++
++fn app(t: &Temp, name: &str, url: &str, rev: &str) -> PathBuf {
++    let app = t.0.join(name); fs::create_dir(&app).unwrap();
++    fs::write(app.join("package.toml"), format!("schema = 2\nname = \"acme/app\"\nversion = \"0.1.0\"\nmodules = [{{ path = \"main.cinch\" }}]\n\n[dependencies]\n\"acme/greet\" = {{ git = \"{url}\", rev = \"{rev}\" }}\n")).unwrap();
++    app
++}
++
++fn install(app: &Path, store: &Path) -> (i32, String, String) {
++    let mut c = Command::new(compiler()); c.current_dir(app).env("CINCH_LEAK_CHECK", "1").env("CINCH_STORE", store).env("GIT_TERMINAL_PROMPT", "0").args(["pkg", "install"]);
++    let o = run(c); let stderr = String::from_utf8(o.stderr).unwrap(); assert_leak_free(&stderr);
++    (o.status.code().expect("pkg terminated by signal"), String::from_utf8(o.stdout).unwrap(), stderr)
++}
++
++/// The cache directory reference 29 names: `<store>/git-packages/<sha256(url\nrev)[:32]>`.
++fn cache_dir(store: &Path, url: &str, rev: &str) -> PathBuf {
++    let mut c = Command::new("sha256sum"); c.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped());
++    let mut child = c.spawn().unwrap();
++    std::io::Write::write_all(child.stdin.as_mut().unwrap(), format!("{url}\n{rev}").as_bytes()).unwrap();
++    let out = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
++    store.join("git-packages").join(&out[..32])
++}
++
++#[test] fn a_git_dependency_is_cloned_into_the_store_and_installed_from_it_offline() {
++    let t = Temp::new(); let store = t.0.join("store");
++    let (repo, rev) = greet_repo(&t); let url = repo.to_str().unwrap().to_string();
++    let first = app(&t, "first", &url, &rev);
++    let (code, out, err) = install(&first, &store);
++    assert_eq!(code, 0, "stdout={out}\nstderr={err}");
++    contains(&out, "installed acme/greet 0.1.0");
++    let cached = cache_dir(&store, &url, &rev);
++    assert!(cached.join(".git").is_dir() && cached.join("greet.cinch").is_file(), "no checkout at {}", cached.display());
++    // With the repository gone, the cached checkout is all there is.
++    fs::remove_dir_all(&repo).unwrap();
++    let second = app(&t, "second", &url, &rev);
++    let (code, out, err) = install(&second, &store);
++    assert_eq!(code, 0, "stdout={out}\nstderr={err}");
++    assert!(second.join("vendor/acme/greet/0.1.0/greet.cinch").is_file());
++    assert_eq!(fs::read_to_string(first.join(".cinchlock")).unwrap(), fs::read_to_string(second.join(".cinchlock")).unwrap());
++}
++
++#[test] fn a_seeded_checkout_is_used_without_the_remote() {
++    let t = Temp::new(); let store = t.0.join("store");
++    let (repo, rev) = greet_repo(&t);
++    let url = "https://unreachable.invalid/acme/greet.git";
++    let seeded = cache_dir(&store, url, &rev); fs::create_dir_all(seeded.parent().unwrap()).unwrap();
++    git(&t.0, &["clone", "--quiet", repo.to_str().unwrap(), seeded.to_str().unwrap()]);
++    let a = app(&t, "app", url, &rev);
++    let (code, out, err) = install(&a, &store);
++    assert_eq!(code, 0, "stdout={out}\nstderr={err}");
++    contains(&out, "installed acme/greet 0.1.0");
++}
++
++#[test] fn a_changed_cached_checkout_is_refused() {
++    let t = Temp::new(); let store = t.0.join("store");
++    let (repo, rev) = greet_repo(&t); let url = repo.to_str().unwrap().to_string();
++    let a = app(&t, "app", &url, &rev);
++    assert_eq!(install(&a, &store).0, 0);
++    fs::write(cache_dir(&store, &url, &rev).join("greet.cinch"), "greet: Int -> Int\ngreet n = n + 2\n").unwrap();
++    let (code, out, err) = install(&a, &store);
++    assert_eq!(code, 2, "stdout={out}\nstderr={err}");
++    contains(&err, "has local changes; remove that directory and retry");
++}
+-- 
+2.53.0
+

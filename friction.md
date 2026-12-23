@@ -479,16 +479,27 @@ this one only once they reproduce on Stage 3.
     e5cec22) reads only the table form `[dependencies]` with inline entries. A manifest in the
     documented form makes `pkg install` print "installed 0 package(s)" and exit 0. Met by
     cinch-arrow depending on cinch-flatbuffers. *Change:* read both forms, or refuse the one it
-    does not read.
+    does not read. *Patch:* `stage3/0037` reads each `[[dependencies]]` row as the seed reads it
+    (`source` registry, path or git) and refuses a row missing what its source needs, in the
+    seed's words; reference 29 and the seed already give both forms.
 45. **A git dependency cannot be installed offline.** `cinch pkg` clones every git source
     into a fresh `mktemp /tmp/cinch-pkg-git-*`; there is no cache in the package store to
     seed, so a build with no network (our sandboxes) cannot resolve a git dependency at all.
     *Change:* consult a store cache of git sources before cloning, so a vendored or seeded
-    copy at the pinned revision is used.
+    copy at the pinned revision is used. *Patch:* `stage3/0038` keeps the checkout at
+    `<store>/git-packages/<sha256(url\nrev)[:32]>/`, the key reference 29 and the seed give, and
+    installs from a clean one there without fetching. A lookup in a documented layout, so it
+    joins the series rather than `held/`. The private runner's `infra/gitcache.py` (branch
+    `pkgcache/work`) seeds that entry from the workstation's checkout.
 46. **`pkg install --locked` checks nothing but the lock's syntax.** It parses `.cinchlock`
     and prints "locked lockfile OK (N package(s))", without comparing the lock with
     `package.toml` or with the installed content, so it refuses no drift. *Change:* compare
-    the lock's package ids with the manifest and the store, and refuse a mismatch.
+    the lock's package ids with the manifest and the store, and refuse a mismatch. *Patch:*
+    `stage3/0039` (on 0038), the seed's `check_lock`: before anything is written, each declared
+    dependency needs a lock entry naming the same source, and a path or git source the identity
+    the lock records. A vendored copy that differs from the lock is not refused by `--locked`,
+    which rewrites `vendor/` from the checked source, as the seed does; `cinch pkg verify`
+    refuses it.
 
 47. **A continuation a program writes cannot take a `Held`.** cinch-bindings' route/held
     offers `with-bytes x (\\v -> ...)`, and it compiles; a program's own `upb-with: Bytes ->
