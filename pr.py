@@ -52,6 +52,7 @@ import tarfile
 from pathlib import Path
 
 import conf
+import hosts
 import sandbox
 import stage3
 
@@ -220,15 +221,16 @@ def main():
                     help="check: the fork copy's REF as it stands, in place of the item's patches")
     ap.add_argument('--seed-test', action='append', default=[], metavar='NAME',
                     help="check: also run the seed's existing test file seed/tests/NAME.rs, in release (repeatable)")
+    hosts.add_argument(ap)
     args = ap.parse_args()
     n = 'd' + args.n[1:].zfill(4) if args.n.startswith('d') else args.n.zfill(4)
-    host = f'{conf.HOST_GROUPS["alpha"][0]}.test'
+    stack = hosts.pick(args.stack)
     if args.step == 'take':
         fork = os.path.expanduser(conf.PR['fork'])
         local = Path(fork) / f'pr-{n}.bundle'
         with local.open('wb') as out:
-            if subprocess.run(['ssh', host, f'cd /tmp; sudo -u cinch cat {BUNDLES}/{n}.bundle'], stdout=out, check=False).returncode:
-                sys.exit(f'no bundle for {n} on {host}: run check first')
+            if hosts.ssh(stack, f'cd /tmp; sudo -u cinch cat {BUNDLES}/{n}.bundle', stdout=out).returncode:
+                sys.exit(f'no bundle for {n} on {stack}: run check first')
         git = ['git', '-C', fork]
         subprocess.run([*git, 'bundle', 'verify', '-q', str(local)], check=True)
         subprocess.run([*git, 'fetch', '-q', str(local), f'+pr/{n}:refs/heads/pr/{n}'], check=True)
@@ -254,13 +256,13 @@ def main():
         print('item:', ', '.join(f'{p.parent.name}/{p.name}' for p in patches), '+ tests' if tests.is_dir() else '(no tests)')
         payload, branch = pack(patches, tests), ''
     put = f'sudo rm -rf {INPUT} && sudo install -d -o cinch -g cinch {INPUT} && sudo -u cinch tar -xz --no-same-owner -C {INPUT}'
-    if subprocess.run(['ssh', host, put], input=payload, check=False).returncode:
-        sys.exit(f'could not send the item to {host}')
+    if hosts.ssh(stack, put, input=payload).returncode:
+        sys.exit(f'could not send the item to {stack}')
     author, email = conf.PR['author']
     script = CHECK.format(TREE=TREE, WATCH=stage3.WATCH, INPUT=INPUT, CACHE=stage3.CACHE, LOGS=f'{sandbox.TARGET}/pr-logs',
                           BUNDLES=BUNDLES, WORK=sandbox.WORK, SEED=f'{stage3.TREE}/build/bootstrap/stage3/cinch')
     head = f'N={n}\nSEEDTESTS={shlex.quote(" ".join(args.seed_test))}\nLIB={int(args.lib)}\nDOCS={int(n.startswith("d"))}\nAUTHOR={shlex.quote(author)}\nEMAIL={shlex.quote(email)}\nBRANCH={shlex.quote(branch)}\n'
-    sys.exit(subprocess.run(['ssh', host, sandbox.unit(sandbox.BUILD, head + script)], check=False).returncode)
+    sys.exit(hosts.ssh(stack, sandbox.unit(sandbox.BUILD, head + script)).returncode)
 
 
 if __name__ == '__main__':
