@@ -1,0 +1,5 @@
+tests: a self-recursive pair result reaches its caller
+
+Two functions whose leaves build a pair or call themselves, one with a
+single base case and one with two, give their callers the values the
+recursion computed.
