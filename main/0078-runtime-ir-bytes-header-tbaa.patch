@@ -1,4 +1,4 @@
-From 26c80e4c3f7ea0cff673c5fdef2e9c447b875e98 Mon Sep 17 00:00:00 2001
+From c787b36db5ddb8db23b93de588fc095e8b67d145 Mon Sep 17 00:00:00 2001
 From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 06:18:49 -0600
 Subject: [PATCH] runtime-ir: tag a Bytes access's header load, so a payload
@@ -10,7 +10,7 @@ Bytes payload, so LLVM had to assume a store could change the header.
 In a loop of stores into one buffer, the header load, the kind test and
 the data pointer's reload therefore stayed in the loop, where a loop of
 loads over the same buffer hoists them. The header load now carries the
-header's tag, as every other header access does, and the payload store
+header's tag, as Stage 3's other header-word accesses do, and the payload store
 cannot alias it. In a program that is not concurrent the header load is
 a plain load, so the check over a loop-invariant buffer now leaves the
 loop. The seed tags the load with its block-header tag, which its
