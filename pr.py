@@ -174,7 +174,7 @@ def base_asset(stage3, stack, base):
     if not hasattr(stage3, 'asset'):
         return None
     tree = stage3.asset(base)
-    whole = hosts.ssh(stack, f'test -f {tree}/{stage3.ASSET_WHOLE}')
+    whole = hosts.ssh(stack, f'sudo test -f {tree}/{stage3.ASSET_WHOLE}')
     return tree if whole.returncode == 0 else None
 
 
