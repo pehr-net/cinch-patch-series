@@ -20,8 +20,8 @@ before any Cinch code runs. A null pointer with length 0 is the empty byte strin
 message is the runtime's own ("null or wrong-kind word or corrupt generated data"), written for
 a compiler bug rather than a caller's mistake; a message of its own is left for review.
 
-The copy costs one allocation and one `memcpy` per call. Its cost on a large input is
-recorded below once measured, as the baseline for a later zero-copy form.
+The copy costs one allocation and one `memcpy` per call. Its cost on a large input,
+recorded below, is the baseline for a later zero-copy form.
 
 `String` parameters are not part of this patch. They are Patch Series 0072, deferred: a
 `String` also needs its bytes checked as UTF-8 and wrapped at the export's entry (the README's
@@ -34,13 +34,17 @@ Built: Stage 3 with 0036 to 0039 and 0062 to 0064 builds itself through stage 3 
 `078988572` (chatg, 2026-12-24; stages 1 to 3 in 428 s, 179 s and 163 s). The seed half's tests
 pass on the same base.
 
-Still to run, because the routes stop before `routes/exports`: `routes/calls.cinch` imports
-cinch-arrow, whose `arrow/buf` `078988572` refuses at line 491 (an `I64` index in a proof
-contract read as `Int`), which the combined run is fixing:
-- a. cinch-bindings' routes/exports, from Python and from Rust under `CINCH_LEAK_CHECK=1`:
-  `echo` (a byte string in and out, with 0064, including 20 calls of 1 MiB) and `pick` (two
-  byte strings in, one released inside the export), each ending with `leaked=0`;
-- b. the copy's cost: `echo` on 1 MiB against the same call through a lent `RawPtr U8`.
+Checked with `infra/stage3.py exports` on the same tree (chatg, 2026-12-24): cinch-bindings'
+`routes/exports` built by cinch-project and called from Rust and from Python under
+`CINCH_LEAK_CHECK=1`. Both sides end `cinch-leak: live=0 immortal=0 leaked=0`, and they agree on
+33 answers, Python alone checking 16 more. It covers:
+- a. `echo` (a byte string in and out, with 0064, including 20 calls of 1 MiB, 20971520 bytes in
+  all) and `pick` (two byte strings in, one released inside the export);
+- b. the copy's cost, preliminary since chatg was running other builds: `size`, which takes the
+  bytes as a `Bytes` parameter, against `lent-size`, which takes the same 1 MiB lent as a
+  `RawPtr U8` and a length, each called from Python through ctypes, the median per call of 15
+  rounds of 200 calls on one buffer kept warm in cache: 18.6 µs copied, 1.6 µs lent, so the copy
+  costs 17.0 µs per MiB (about 62 GB/s).
 
 Questions for review:
 

@@ -18,11 +18,12 @@ Built: Stage 3 with 0036 to 0039 and 0062 to 0064 builds itself through stage 3 
 `078988572` (chatg, 2026-12-24; stages 1 to 3 in 428 s, 179 s and 163 s). The seed half's tests
 pass on the same base.
 
-Still to run, because the routes stop before `routes/exports`: `routes/calls.cinch` imports
-cinch-arrow, whose `arrow/buf` `078988572` refuses at line 491 (an `I64` index in a proof
-contract read as `Int`), which the combined run is fixing:
-- a. cinch-bindings' routes/exports: `both` and `flip` from Python (as `bool`, refusing an
-  `int`) and from Rust (as `bool`);
+Checked with `infra/stage3.py exports` on the same tree (chatg, 2026-12-24): cinch-bindings'
+`routes/exports` built by cinch-project and called from Rust and from Python under
+`CINCH_LEAK_CHECK=1`. Both sides end `cinch-leak: live=0 immortal=0 leaked=0`, and they agree on
+33 answers, Python alone checking 16 more. It covers:
+- a. `both` and `flip` from Python (as `bool`, refusing an `int` with `TypeError`) and from Rust
+  (as `bool`).
 
 Question for review: should C code that hands Cinch a byte other than 0 or 1 be told (a checked
 fault), rather than having it read as true, as C reads it?
