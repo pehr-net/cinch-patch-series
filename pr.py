@@ -79,6 +79,10 @@ at all, in a unit that takes no build slot, writes the bundle and removes the tr
 build side by side and be tested as each is ready, each in a lane of its own; --jobs N sets the
 build's cargo and bootstrap jobs (default 3).
 
+A check that ends, passed or failed, removes its tree, the base's and what both built; its logs,
+bundle and base results stay. --keep leaves them all, to look into a failure; the lane's next
+check removes them.
+
 --branch REF checks a branch someone else wrote, as it stands: REF names a ref of the fork's
 push-only copy (`fork/pr/0014` after `git fetch fork`), its commits from main shipped as a
 bundle and checked on upstream main, authorship untouched. The gates and the bundle are the
@@ -617,10 +621,9 @@ sweep_cache() {{
 }}
 # PHASE both checks in one unit; build stops after bootstrap-check with its tree kept (KEEP=1,
 # its state in BUILT), and test runs the remaining gates on that tree, in a unit of its own that
-# takes no build slot, and removes it.
-KEEP=0
+# takes no build slot, and removes it. A check run with --keep starts at KEEP=1.
 BUILT={TREE}/.pr-built
-trap '[ "$PHASE" = merge ] && rm -rf {TREE} {TREE}-merge {INPUT}; [ "$PHASE" = merge ] || sweep_cache || true; rm -rf {TREE}-merge; [ "$KEEP" = 1 ] || rm -rf {TREE}/build {TREE}/seed/target {TREE}/tools/*/target {TREE}-base {TREE}-base-target $BUILT' EXIT
+trap '[ "$PHASE" = merge ] && rm -rf {TREE} {TREE}-merge {INPUT}; [ "$PHASE" = merge ] || sweep_cache || true; rm -rf {TREE}-merge; [ "$KEEP" = 1 ] || {{ cd /; rm -rf {TREE} {TREE}-base {TREE}-base-target; }}' EXIT
 BASE=$($G -C {WATCH} rev-parse --verify "$BASE_REV^{{commit}}")
 if [ "$PHASE" = wide ]; then KEEP=1; fi
 if [ "$PHASE" = test ] || [ "$PHASE" = wide ]; then
@@ -989,6 +992,8 @@ def main():
                          'changes a compiler is reported as owing that run')
     ap.add_argument('--first', action='append', default=[], metavar='SUITE',
                     help='the wide run and base: run this suite right after the corpus (repeatable)')
+    ap.add_argument('--keep', action='store_true',
+                    help="check: leave its trees and what they built when it ends, to look into a failure")
     ap.add_argument('--jobs', type=int, default=3, metavar='N', help='check: cargo and bootstrap jobs of the build (default 3)')
     hosts.add_argument(ap)
     args = ap.parse_args()
@@ -1055,7 +1060,7 @@ def main():
                           CACHE_GB=stage3.CACHE_GB, TREE=TREE, WATCH=stage3.WATCH, INPUT=INPUT, CACHE=stage3.CACHE, LOGS=LOGS,
                           BUNDLES=BUNDLES, WORK=sandbox.WORK, SEED=compiler)
     head = (f'N={n}\nSEEDTESTS={shlex.quote(" ".join(args.seed_test))}\nLIB={int(args.lib)}\nDOCS={int(n.startswith("d"))}\nAUTHOR={shlex.quote(author)}\nEMAIL={shlex.quote(email)}\nBRANCH={shlex.quote(branch)}\nDATE={shlex.quote(date)}\nPIN={shlex.quote(base if own else conf.CINCH['commit'])}\n'
-            f'BASE_MAIN=origin/main\nNEWEST={newest_main()}\nBASE_REV={base}\nPHASE={args.phase}\nJOBS={args.jobs}\nWIDE={int(args.wide)}\nFIRST={shlex.quote(' '.join(f'--first {f}' for f in args.first))}\nSIDE={shlex.quote(args.n)}\n')
+            f'BASE_MAIN=origin/main\nNEWEST={newest_main()}\nBASE_REV={base}\nPHASE={args.phase}\nJOBS={args.jobs}\nWIDE={int(args.wide)}\nKEEP={int(args.keep)}\nFIRST={shlex.quote(' '.join(f'--first {f}' for f in args.first))}\nSIDE={shlex.quote(args.n)}\n')
     holder = (f'pr.py {args.step} {n} from {socket.gethostname()}:{REPO}, pid {os.getpid()}, '
               f'since {time.strftime("%Y-%m-%d %H:%M:%S %Z")}')
     line = check_line(sandbox.unit, inbox, holder, head + script, reads=[f'{own}.lock'] if own else [],
