@@ -1,0 +1,11 @@
+-- expect: run 0
+-- needs: 0040
+-- An imported type and the program's own constructor share the name PreHash.
+import crypto/ml-dsa (PreHash, PreHashSha224)
+data Interface
+  | Pure: Interface
+  | PreHash: PreHash -> Int -> Interface
+main: Int
+main = case PreHash PreHashSha224 0 of
+  PreHash h n -> n
+  Pure -> 1

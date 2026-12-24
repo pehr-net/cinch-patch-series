@@ -118,21 +118,23 @@ each one compiles:
 | `mutable_borrow_without_a_bound_is_refused` | `fixedArrayMut buf i`, written with `refSet` |
 | `index_one_past_the_branch_is_refused` | read under `if i <= 4` on a length-4 array |
 
-What they do at run time, built by bare Stage 3 at `078988572` on x86-64, at `--opt 0` and
-`--opt 2` alike. Two programs read and write index `i`, the argument count, of a four-word
-array, so no optimiser can fold the index; each exits 0 when the out-of-range access went
-uncaught (programs: the pull-request description):
+What they do at run time, built by bare Stage 3 at `dd48b4847` on x86-64; `--opt 0` and
+`--opt 2` give the same exit codes. Two programs read and write index `i`, the argument count, of a four-word
+array, so no optimiser can fold the index; the read exits 0 if it gets 7, the write if the four
+words still sum to 0 (programs: the pull-request description):
 
 | `i` | read | write |
 | --- | --- | --- |
 | 3 (in range) | 7, exit 0 | sum 9, exit 3 |
 | 4 | not 7, exit 3; valgrind: conditional jump on an uninitialised value | sum 0, exit 0; valgrind silent |
-| 16 | not 7, exit 3; valgrind silent | sum 0, exit 0; valgrind silent |
+| 16 | not 7, exit 3; valgrind: the same at `--opt 0`, silent at `--opt 2` | sum 0, exit 0; valgrind silent |
 
-With 0057 both are refused at the index. The seed refuses both, and also every
-branch-guarded index (`if i < 4 then fixedArrayGet a i`); it accepts a literal or a
-precondition only. Stage 3 with 0057 accepts the branch form, which the pull request asks
-about.
+With 0057 both are refused at the index. The seed refuses both. An index under
+`if i < 4` is accepted by Stage 3 with 0057, and by the seed when it is a `Nat`; the seed
+refuses a `Usize` one. That is not particular to FixedArray: with a function that requires
+`(i < 4) =>` called under `if i < 4`, plain upstream's seed accepts `i` as `Nat`, `U64` or
+`I64` (exit 0) and refuses `Usize` (exit 1, "no evidence for `i < 4` is in scope here"). The
+seed's refusal of `Usize` branch facts is a separate finding, not part of 0057.
 
 ## e. Tests that mark the edge of the working zone
 
@@ -171,15 +173,16 @@ patch uses.
 
 ## g. What it was checked against
 
-`pr.py check 0057` on cincha, 2026-12-24, commits `beb49052f` and `98e1b54b3` on `078988572`:
+`pr.py check 0057` on cincha, 2026-12-24, commits `e6211b990` and `d54f6de3c` on `dd48b4847`
+(the branch is `d0f86679d`, the same tree without the three `passes on base` comment lines):
 
 | Gate | Result |
 | --- | --- |
-| bootstrap-check (upstream's `tooling/bootstrap.sh check -j 3`) | pass, 546 s |
-| corpus-seed (the eight cases, `cargo test --test cinch_corpus`) | 8 held, 258 s |
-| corpus-stage3 (the same, `tooling/run-stage-targets.sh --stage 3`) | 8 held, 151 s |
-| refuse-stage3 (refuse/ on Stage 3) | pass, 64 s |
-| new-tests-fail-on-base | pass, 1343 s: five fail on the base on Stage 3; three pass on both by design, each saying why |
+| bootstrap-check (`tooling/bootstrap.sh check -j 3`, seeded with the pin's Stage 3) | pass, 3152 s |
+| corpus-seed (the eight cases, `cargo test --test cinch_corpus`) | 8 held, 238 s |
+| corpus-stage3 (the same, `tooling/run-stage-targets.sh --stage 3`) | 8 held, 138 s |
+| refuse-stage3 (refuse/ on Stage 3) | pass, 61 s |
+| new-tests-fail-on-base | pass, 1080 s: five fail on the base on Stage 3; three pass on both by design, each saying why |
 
 The five that fail on the base are the unbounded get, set, borrow and mutable borrow, and the
 index one past the branch. The three that pass on the base are the literal index below the

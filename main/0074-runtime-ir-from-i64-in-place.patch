@@ -1,4 +1,4 @@
-From 060e9fdee0b197429b9f8622383f95590bbcf1b9 Mon Sep 17 00:00:00 2001
+From 7457cff6384d192312a15c682b1922e87b3d491e Mon Sep 17 00:00:00 2001
 From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 03:55:40 -0600
 Subject: [PATCH] runtime-ir: tag a non-negative I64 as an immediate Nat in
@@ -31,7 +31,7 @@ compares. A 32-bit target is unchanged.
  2 files changed, 19 insertions(+), 6 deletions(-)
 
 diff --git a/compiler/cinch/runtime-ir/array.cinch b/compiler/cinch/runtime-ir/array.cinch
-index 9dd0895..88b510e 100644
+index a42e9f481..32c26c86d 100644
 --- a/compiler/cinch/runtime-ir/array.cinch
 +++ b/compiler/cinch/runtime-ir/array.cinch
 @@ -51,7 +51,8 @@ import cinch/runtime-ir/plan (
@@ -80,7 +80,7 @@ index 9dd0895..88b510e 100644
  bytes-access-worker: Writer -> String -> (Writer, String)
  bytes-access-worker w op = bytes-access-worker-ex w op True
 diff --git a/compiler/cinch/runtime-ir/prim.cinch b/compiler/cinch/runtime-ir/prim.cinch
-index d0f7d60..64ac79b 100644
+index d0f7d6031..64ac79bca 100644
 --- a/compiler/cinch/runtime-ir/prim.cinch
 +++ b/compiler/cinch/runtime-ir/prim.cinch
 @@ -36,7 +36,8 @@ import cinch/runtime-ir/array (

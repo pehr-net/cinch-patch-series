@@ -1,0 +1,12 @@
+-- expect: run 0
+-- needs: 0040
+-- The workaround: the type is named only qualified, so the constructor cannot capture it.
+import crypto/ml-dsa (PreHashSha224)
+import crypto/ml-dsa as ml-dsa
+data Interface
+  | Pure: Interface
+  | PreHash: ml-dsa/PreHash -> Int -> Interface
+main: Int
+main = case PreHash PreHashSha224 0 of
+  PreHash h n -> n
+  Pure -> 1

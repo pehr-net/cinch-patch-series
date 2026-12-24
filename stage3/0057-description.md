@@ -20,16 +20,15 @@ compilers refuse.
 Two programs show what this does at run time. One reads index `i` of
 `fixedArrayRepeat 4 (7: U64)` and exits 0 if it gets 7. The other sets index `i` of a
 four-word `withLocal` array to 9 and exits 0 if the four words still sum to 0. `i` is the
-program's argument count, so no optimisation folds it. Built by Stage 3 at `078988572` on
-x86-64 Linux, at `--opt 0` and `--opt 2` alike. Each program exits 0 when the out-of-range
-access was not caught: the read returned 7, or the write left the array's four words
-untouched.
+program's argument count, so no optimisation folds it. Built by Stage 3 at `dd48b4847` on
+x86-64 Linux; `--opt 0` and `--opt 2` give the same exit codes. Nothing stops either program
+at an index out of range.
 
 | `i` | read | write |
 | --- | --- | --- |
 | 3 (in range) | 7, exit 0 | sum 9, exit 3 |
 | 4 | not 7, exit 3; valgrind: conditional jump on an uninitialised value | sum 0, exit 0: the store landed outside the array; valgrind reports nothing |
-| 16 | not 7, exit 3; valgrind reports nothing | sum 0, exit 0; valgrind reports nothing |
+| 16 | not 7, exit 3; valgrind: the same at `--opt 0`, nothing at `--opt 2` | sum 0, exit 0; valgrind reports nothing |
 
 <details><summary>The two programs</summary>
 
@@ -98,16 +97,14 @@ change.
 The proof decides the access and is not recorded in Core as a certificate, as a
 subtraction's is: an index is not an operation `refresh-certificates` re-proves.
 
-An index bounded by a branch (`if i < 4 then fixedArrayGet a i else 0`) is accepted, since the
-branch's fact is in scope. That is the seed's rule for every operation obligation, and the
-seed takes the branch for a `Nat` index. For a `Usize` index the seed refuses the same branch,
-though its comparison facts cover machine integers (`fact_numeric`); that is a gap in the
-seed, outside this change, so the branch case uses a `Nat` index.
-
-The tests are nine cases in `seed/tests/cinch/fixed_array_index`. Each accessor with an
+The tests are eight cases in `seed/tests/cinch/fixed_array_index`. Each accessor with an
 unbounded index is refused, as is a read under `i <= 4` on a four-element array. Literals 0
-and 3 run, literal 4 is refused, an index bounded by the caller's precondition `(i < 4) =>`
-runs at 3, and so does a `Nat` index under `if i < 4`. Each case holds on the seed and on
-Stage 3.
+and 3 run, literal 4 is refused, and an index bounded by the caller's precondition `(i < 4) =>`
+runs at 3. Each case holds on the seed and on Stage 3. Stage 3 also accepts a `Usize` index
+under `if i < 4`, which the seed refuses, so no case uses that form.
 
-CHECKS
+Checked on this branch at `dd48b4847`, on x86-64 Linux: `tooling/bootstrap.sh check -j 3`
+passes, given a Stage 3 built at `078988572` as its `--seed-stage3`, and each of the eight cases
+holds on the seed (`cargo test --test cinch_corpus`) and on Stage 3
+(`tooling/run-stage-targets.sh --stage 3`). Without the change, the five refusals of an unproved
+index fail on Stage 3; the other three cases hold on both compilers either way.

@@ -1,49 +1,41 @@
-From 959c16db7768963fc471f19b2d8e20d3527648a9 Mon Sep 17 00:00:00 2001
+From cda0f34562cb57fe0b0bc4adec0a68ae8e0031a4 Mon Sep 17 00:00:00 2001
 From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
-Date: Thu, 24 Dec 2026 10:00:00 +0000
+Date: Thu, 24 Dec 2026 02:49:10 -0600
 Subject: [PATCH] Run a finalized block's reclaimer when the small heap frees
  it on the fast path
 
 A finalized block (a `Managed`, `LocalManaged` or `Owned` value) holds a
-reclaimer closure and a payload, and `dispose` runs the reclaimer through
-`finalize_block` before the block is freed. Two release paths try the
-small heap's fast free before `dispose`: `dispose_fast` in rc.rs, which
-`release` uses for a finalized root and `release_graph` for a finalized
-field, and the fast path in `cinch_free`. Both take it for any shaped kind
-whose shape has not escaped, and `kind_has_shape` includes
-`KIND_FINALIZED`, which `cinch_finalized_new` allocates shaped. So when the
-fast free is available (the default, with no allocator hook installed and
-without `CINCH_RC_DEBUG`), a finalized block released on its own thread
-is returned to its page without finalizing: its reclaimer never runs, and
-the reclaimer closure and the payload stay live. A program that wraps a
-file or a foreign handle in `Managed` never releases it.
+reclaimer closure and a payload, and the reclaimer has to run
+(`finalize_block`) before the block is freed. Two release paths try the
+small heap's fast free first: `dispose_fast` in rc.rs, which `release`
+uses for a finalized root and `release_graph` for a finalized field, and
+`cinch_free` in abi.rs. Both take it for any shaped kind whose shape has
+not escaped, and `kind_has_shape` includes `KIND_FINALIZED`, which
+`cinch_finalized_new` allocates shaped. So when the fast free is available
+(the default, with no allocator hook installed and without
+`CINCH_RC_DEBUG`), a finalized block goes back to its page without
+finalizing, whichever thread drops the last reference: its reclaimer never
+runs, and the reclaimer closure and the payload stay live. A program that
+wraps a file or a foreign handle in `Managed` never releases it. Both fast
+paths came with 54af62faa.
 
-A program shows it: a `Managed` value whose reclaimer sets a byte that
-the program reads after the value is gone reads 0, and under
-`CINCH_LEAK_CHECK=1` the run reports the reclaimer closure and payload as
-leaked. With `CINCH_RC_DEBUG=1`, which turns the fast free off, or with
-this change, it reads 1. Seen with a Stage 3 program against a local base
-artifact built from this tree (`cinch-build-base-artifact`,
-`--library-artifact`).
+Neither fast path takes a finalized block now, as neither takes an
+escaped one. `dispose_fast` hands it to `dispose`, and `cinch_free` goes
+on to its own slow path; each already runs the reclaimer before it frees
+the block. Other kinds keep the fast free.
 
-Both fast paths now leave a finalized block to `dispose`, as they already
-leave an escaped one. Nothing else changes: other kinds keep the fast
-free, and a finalized block's release is the one `dispose` already does.
+The new test, finalized_fast_free.rs, checks the reclaimer and the live
+block count for a finalized block released as a root, as a constructor's
+field and through `cinch_free`. It fails without the change. It runs in a
+process of its own, as small_heap.rs does: the first arena, pool or
+allocator hook any test installs turns the fast free off for the rest of
+that process. Run it with `cargo test --manifest-path
+seed/runtime/Cargo.toml --test finalized_fast_free`.
 
 The existing stress test,
-`published_finalizer_and_payload_survive_concurrent_last_drops`, runs in
-the library's test process. The first arena, pool or allocator hook any
-test installs turns the fast free off for the rest of that process, so in
-a full `cargo test --lib` the stress test's releases take the slow path
-and it passes. Run alone (`cargo test --lib published_finalizer`), it
-reaches the fast free and fails its reclaimer count without this change.
-
-The new test, finalized_fast_free.rs, runs in a process of its own, as
-small_heap.rs does, so the fast free is on, and checks the reclaimer and
-the live block count for a finalized block released as a root, as a
-constructor's field and through `cinch_free`. It fails without the change.
-Run it with `cargo test --manifest-path seed/runtime/Cargo.toml --test
-finalized_fast_free`.
+`published_finalizer_and_payload_survive_concurrent_last_drops`, shows it
+too when run alone (`cargo test --lib published_finalizer`): it fails its
+reclaimer count without this change and passes with it.
 
 A corpus case that observes the reclaimer from a program needs the
 library provider pin to move past this change, so it is left for that
@@ -56,7 +48,7 @@ integration.
  create mode 100644 seed/runtime/tests/finalized_fast_free.rs
 
 diff --git a/seed/runtime/src/abi.rs b/seed/runtime/src/abi.rs
-index 0535c95..605324d 100644
+index 0535c95f2..605324dd8 100644
 --- a/seed/runtime/src/abi.rs
 +++ b/seed/runtime/src/abi.rs
 @@ -727,8 +727,10 @@ pub unsafe extern "C" fn cinch_free(word: i64) {
@@ -71,7 +63,7 @@ index 0535c95..605324d 100644
          && unsafe { crate::heap::try_free_small_fast(crate::small::local(), p.sub(crate::block::HEADER_BYTES)) }
      {
 diff --git a/seed/runtime/src/rc.rs b/seed/runtime/src/rc.rs
-index da5d7ba..54cc94a 100644
+index da5d7ba88..54cc94a1b 100644
 --- a/seed/runtime/src/rc.rs
 +++ b/seed/runtime/src/rc.rs
 @@ -1075,9 +1075,11 @@ unsafe fn release_graph(
@@ -88,7 +80,7 @@ index da5d7ba..54cc94a 100644
      {
 diff --git a/seed/runtime/tests/finalized_fast_free.rs b/seed/runtime/tests/finalized_fast_free.rs
 new file mode 100644
-index 0000000..5ef7e7f
+index 000000000..5ef7e7fba
 --- /dev/null
 +++ b/seed/runtime/tests/finalized_fast_free.rs
 @@ -0,0 +1,59 @@
