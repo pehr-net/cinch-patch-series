@@ -603,7 +603,7 @@ the hub for the next one rather than taking a gap.
     Block_Maximum_Size). A correctness fault: data written by Cinch cannot be read by anyone
     else. Reproduction: cinch-compression `python3 infra/run.py --zstd-reduce xml 3`
     (`triage/zstd-frame.cinch`, `triage/zstd_reduce.py`).
-    *On 078988572, 2026-12-23:* not probed here; the cinch-compression session reruns its triage.
+    *On 078988572, 2026-12-24:* open. `text/zstd` compressing all of Silesia's xml at level 3 writes a frame `zstd -t` refuses (cinch-compression triage/repro-zstd.cinch, bare Stage 3).
 50. **The standard library's zlib inflater exhausts the stack on large input.** `text/zlib`'s
     inflate, which `text/gzip`'s gzip/decode also uses, exits "cinch: exhausted: stack" on
     Silesia's dickens (10,192,446 bytes, a zlib level-6 stream from Python); `text/flate`'s
@@ -615,7 +615,7 @@ the hub for the next one rather than taking a gap.
     upstream as a problem only if Pehr sends it (`reports/`).
     Addressed by the cinch-compression port, not by a patch to the stdlib; reported
     upstream as a problem only if Pehr sends it (`reports/`).
-    *On 078988572, 2026-12-23:* superseded by the cinch-compression port. Not probed.
+    *On 078988572, 2026-12-24:* superseded by the cinch-compression port; the stdlib's failure still reproduces: inflating dickens (zlib level 6) ends "cinch: exhausted: stack", exit 73 (triage/repro-zlib.cinch, bare Stage 3).
 
 52. **`cinch pkg` resolves a path dependency against the working directory, not the manifest.**
     Reference 29 says a path source's "Directory resolved relative to the declaring manifest",
