@@ -1,0 +1,8 @@
+-- expect: run 0
+-- `nat/sub` declared again with its precondition under other parameter names checks: the names do not matter.
+import data/core
+
+foreign import ccall "cinch.runtime.natSub" raw-sub: (y <= x) => (x: Nat) -> (y: Nat) -> Nat
+
+main: Int
+main = if raw-sub 5 2 == 3 then 0 else 1
