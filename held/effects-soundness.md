@@ -91,7 +91,7 @@ The clock is reached only through `cinch_clock_*` externals, which b4 already co
 declared intrinsic also lands in the manifest as `kind: "intrinsic"`, not `"import"`, so a3
 does not list it.
 
-Patch 0066 (`stage3/0066`, `compiler/0066`, `main/0066`) gives the 64 contracts `[IO]`,
+Patch 0066 (`main/0066` with its seed half `compiler/0066`; kept out of `stage3/` until stage0 moves) gives the 64 contracts `[IO]`,
 refuses a declaration that drops it in the same words on both compilers ("runtime intrinsic S
 reaches the operating system and must be declared with [IO]"), and moves the stdlib, the
 Postgres package, the compiler's own declarations and upstream's fixtures to `[IO]`. It does
