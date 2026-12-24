@@ -1,0 +1,7 @@
+-- expect: refuse "runtime intrinsic cinch.runtime.fsOpen reaches the operating system" "[IO]"
+-- Opening a file, declared without its effect, would give a pure function that effect.
+import data/result
+foreign import ccall "cinch.runtime.fsOpen" open-file: Bytes -> I64 -> I64 -> Result I64 I64
+
+main: Int
+main = 0

@@ -31,7 +31,9 @@ the hub for the next one rather than taking a gap.
 - m. 84: a fact a tail-recursive loop proves cannot leave it (FlatBuffers).
 - n. 85: a `case decide` in one match arm breaks the arms after it (FlatBuffers).
 - o. 86: upstream's codemod outside upstream's tree (cinch-parquet).
-- p. 87 onward: free; the hub gives the next.
+- p. 87: a `prim`'s row does not cover its `uses` rows (the effects audit).
+- q. 88: two imports exporting one short name, refused at the import line (cinch-postgres).
+- r. 89 onward: free; the hub gives the next.
 
 1. **`process/args` documents a call shape its type refuses.** Its doc comment in
     `packages/stdlib/effect/process.cinch` and the generated library page say "call it
@@ -825,6 +827,7 @@ the hub for the next one rather than taking a gap.
     Huffman tables) meets the same wall. The cause is the one in 84: no refinement quantifies
     over what a `Bytes` holds, so a property of a buffer's contents can be neither read where
     a loop relies on it (here) nor stated where a loop establishes it (84).
+    *On 078988572, 2026-12-24:* open; design question. Not probed by a case: the cause is a missing form, not a refusal. reference/06 and 08 quantify over types, regions, indices and propositions, never over what a `Bytes` holds.
 68. **Stage 3's driver finds no module in `vendor/`.** After `cinch pkg install` vendors
     cinch-flatbuffers 0.1.0 into `vendor/pehr-net/cinch-flatbuffers/0.1.0/` (its manifest naming
     `flatbuffers/error.cinch` and three more), a program at the tree root importing
@@ -886,6 +889,18 @@ the hub for the next one rather than taking a gap.
     `check-proof` (`proof.cinch`) and `check-goal` (`bit-vector-proof.cinch`) are not.
     *Change:* the same forged-certificate tests, run against Stage 3.
     *On 078988572, 2026-12-23:* open, partly present upstream: `check-proof` and `check-equality` have forged-certificate tests; `check-goal` and the CI wiring do not.
+81. **A redeclared runtime intrinsic does I/O with no effect in any type.** A `foreign
+    import` of a `cinch.runtime.*` symbol is matched against the intrinsic's canonical contract
+    rather than by the rule that a foreign import declares its effects, any module may declare
+    one, and the contracts of the 64 intrinsics that reach the operating system (environment,
+    files, sockets, processes, terminals, signals, entropy) were pure. Built on both compilers:
+    all 64 redeclare pure, and on Stage 3 `main: Int` reads `PATH`, opens `/etc/hostname` and
+    draws random bytes. The manifest lists a declared intrinsic as `kind: "intrinsic"`, not in
+    `assumptions.foreign`. *Change:* patch 0066, `[IO]` on the 64 contracts and one refusal
+    in both compilers' words; held/effects-soundness.md, section c2.
+    *On 078988572, 2026-12-24:* open; built on both compilers. 0066 is written in main form and
+    waits for upstream's next stage0 bump, since the pinned stage0 seed refuses the compiler's
+    own `[IO]` declarations at stage 1.
 82. **Stage 3's command line has no `iface dump`, which the reference documents.** Chapter 18
     and chapter 01's table give `cinch iface dump --json build/main.cpk` for reading a
     `.cpk` interface as JSON, but Stage 3's `cinch` answers "invalid arguments" and its help
@@ -989,6 +1004,26 @@ the hub for the next one rather than taking a gap.
     the new library from a manifest of old names (or from the interfaces), and qualifying or
     adding `hiding` where its renames meet, so a program it writes builds.
 
+88. **Two imported modules that export one short name are refused at the import line, used or
+    not.** At `078988572` `data/bytes` and `data/bytes-builder` both export `len` and `new`, and
+    `data/string` exports names that `data/bytes`, `data/bytes/build`, `data/bytes-builder` and
+    `data/nat` export too (`compare`, `concat`, `find-byte-from`, `from-i64`, `get-u8-at`,
+    `load-le64-at`, `Sink` and more). A file importing both unqualified fails "the name `len` is
+    imported from both data/bytes and data/bytes-builder", once per name, though it calls every
+    one qualified (`bytes/len`) or not at all (cinch-postgres's kernels, chatg, 2026-12-24).
+    Every port migrated to plain imports meets it, since the migration turns an import list of
+    old names into a plain import of the module (entry 86): cinch-postgres's kernels did, and
+    Arrow's gold stopped on `data/string` beside `data/bytes`, `data/bytes/build` and `data/nat`.
+    *Workaround:* import a module the file reaches only through its qualifier as an alias,
+    `import data/string as string`, which opens no bare names (Stage 3's resolve/scope.cinch:
+    "Qualified-only aliases add no bare names"), so `string/concat` still resolves and nothing
+    clashes; Arrow needed no other change. Where some of a module's names are wanted bare,
+    `import data/string hiding (compare, concat, ...)` on the second import, as upstream's own
+    modules do (`crypto/ml-dsa` pairs the two, `compiler/cinch/ownership`,
+    `compiler/cinch/parse/retired`); a hidden name is gone under the qualifier too. *Change:*
+    none needed now the alias form is known; a clash reported at an ambiguous bare use rather
+    than at the imports would spare the files that never use the name bare.
+
 ## To recheck on Stage 3
 
 What the seed's parser and checker accepted or reported, which Stage 3 decides with its
@@ -1012,3 +1047,13 @@ own. Each joins the log above when it reproduces there, and is dropped when it d
 
 Not carried, as they concern the seed's own build, command line, code generation or
 speed: seed log items 1, 2, 3, 4, 5, 17, 18, 20, 21, 29, 35 and 40.
+87. **A `prim`'s effect row is not checked to cover its `uses` rows.** A `prim` with a trusted
+    body may call foreign functions named in its `uses` clause, each with a closed explicit row,
+    but nothing compares those rows with the prim's own: `} uses (time: I64 -> [IO] I64)` under
+    a pure signature compiles on both compilers, and on Stage 3 the pure function reads the
+    monotonic clock (2026-12-23). The manifest records the prim in `assumptions.primitives`
+    without its callees, so their effects appear nowhere. *Change:* a prim's row includes every
+    label of its `uses` entries, on both compilers (Stage 3 `foreign.cinch` `contained-ir`, the
+    seed's `uses` check); held/effects-soundness.md, section c3.
+    *On 078988572, 2026-12-24:* open. Rerun on cincha: the pure `prim` over the `[IO]` `uses`
+    entry still compiles.

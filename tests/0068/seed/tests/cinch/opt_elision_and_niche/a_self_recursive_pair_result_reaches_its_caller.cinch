@@ -1,0 +1,17 @@
+-- expect: run 0
+-- A function whose leaves build a pair or call itself returns the pair to its callers;
+-- the sums are the same however the result travels.
+import data/core
+
+#[diverges]
+walk: Int -> Int -> Int -> (Int, Int)
+walk n lo hi = if n == 0 then (lo, hi) else walk (n - 1) (lo + n) (hi + 2 * n)
+
+#[diverges]
+count: Int -> Int -> (Int, Int)
+count n acc = if n <= 0 then (acc, n) else if n == 7 then (acc + 100, n) else count (n - 1) (acc + 1)
+
+main: Int
+main = case walk 10 0 0 of
+  (a, b) -> case count 20 0 of
+    (c, d) -> if a == 55 && b == 110 && c == 113 && d == 7 then 0 else 1

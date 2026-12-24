@@ -1,0 +1,7 @@
+tests: tuple and record results reach their callers through registers
+
+Pairs, a triple, a pair holding Bytes and a two-field record are each
+returned from a function that is not inlined and destructured at once,
+in tail position and out of it, one with a wildcard field. A wrong
+field, or Bytes released while still held, changes a sum and the exit.
+The case runs on the seed and on Stage 3.

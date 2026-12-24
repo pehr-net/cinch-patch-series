@@ -1,0 +1,135 @@
+Subject: [PATCH] A self-recursive function returns its product in registers
+
+A definition whose every leaf builds the same product gets a CPR worker
+(`name#cpr`) returning the product's words in registers, and its callers
+fold the result without allocating it. A leaf that calls the definition
+itself made the scan (`cpr-term-ctor`) find no product, so a recursive
+search returning a pair, a state machine stepping to its next state, or a
+loop written as a tail call allocated its result on every return.
+
+The scan now treats a saturated self call as neutral: the product is the
+one the other leaves build, and a definition whose leaves all call itself
+has none. In the CPR worker such a leaf calls the definition's own CPR
+worker and returns its aggregate (`cpr-tail-call`), which LLVM's tail call
+elimination makes a loop. The boxed worker is unchanged.
+diff --git a/compiler/cinch/runtime-ir/array.cinch b/compiler/cinch/runtime-ir/array.cinch
+index e8a2dce..91a7150 100644
+--- a/compiler/cinch/runtime-ir/array.cinch
++++ b/compiler/cinch/runtime-ir/array.cinch
+@@ -1304,40 +1304,48 @@ cpr-words codes = case codes of
+   c : rest -> (if c == 3 then 2 else 1) + cpr-words rest
+ cpr-agg-type: list/List String -> String
+ cpr-agg-type llvms = cat ["{ ", join llvms, " }"]
+-cpr-term-ctor: CoreTerm -> Option (String, list/List CoreTerm)
+-cpr-term-ctor term = case term of
+-  CIf sp ty test yes no -> cpr-merge-ctor (cpr-term-ctor yes) (cpr-term-ctor no)
+-  CCase sp ty value alts -> cpr-alts-ctor alts
+-  CGuard sp ty cond body -> cpr-term-ctor body
+-  CLet sp ty id name sc rhs body -> cpr-term-ctor body
+-  CRequire sp ty body -> cpr-term-ctor body
+-  CProved sp ty ev body -> cpr-term-ctor body
+-  CRefine sp ty ev body -> cpr-term-ctor body
+-  CRefineProof sp ty witness body -> cpr-term-ctor body
+-  CDischarge sp ty ev _ body -> cpr-term-ctor body
+-  CForget sp ty body -> cpr-term-ctor body
+-  CCast sp ty body -> cpr-term-ctor body
++-- | The product every leaf of a definition builds: its constructor and one leaf's fields.
++-- A saturated self call (`self`, `arity` runtime arguments) returns whatever the other
++-- leaves build, so it is neutral (`#self`); a definition all of whose leaves call itself
++-- has no product.
++cpr-term-ctor: String -> Nat -> CoreTerm -> Option (String, list/List CoreTerm)
++cpr-term-ctor self arity term = case term of
++  CIf sp ty test yes no -> cpr-merge-ctor (cpr-term-ctor self arity yes) (cpr-term-ctor self arity no)
++  CCase sp ty value alts -> cpr-alts-ctor self arity alts
++  CGuard sp ty cond body -> cpr-term-ctor self arity body
++  CLet sp ty id name sc rhs body -> cpr-term-ctor self arity body
++  CRequire sp ty body -> cpr-term-ctor self arity body
++  CProved sp ty ev body -> cpr-term-ctor self arity body
++  CRefine sp ty ev body -> cpr-term-ctor self arity body
++  CRefineProof sp ty witness body -> cpr-term-ctor self arity body
++  CDischarge sp ty ev _ body -> cpr-term-ctor self arity body
++  CForget sp ty body -> cpr-term-ctor self arity body
++  CCast sp ty body -> cpr-term-ctor self arity body
+   CTuple sp ty fields -> case term-fields fields of
+     Some args | length-nat args >= 2 && length-nat args <= 3 -> Some ("#tuple", args)
+     other -> None
+   other -> case erased-constructor-call term [] of
+     Some (name, actuals, args) -> Some (name, args)
+-    None -> None
++    None -> case head term of
++      CUse sp ty (GlobalSymbol name) role actuals | role /= "foreign" && role /= "constructor" && name == self && length-nat (arguments term []) == arity ->
++        Some ("#self", [])
++      other -> None
+ cpr-merge-ctor: Option (String, list/List CoreTerm) -> Option (String, list/List CoreTerm) -> Option (String, list/List CoreTerm)
+ cpr-merge-ctor a b = case a of
+   Some (na, aa) -> case b of
+-    Some (nb, ab) -> if na == nb && length-nat aa == length-nat ab then Some (na, aa) else None
++    Some (nb, ab) -> if na == "#self" then b else if nb == "#self" then a
++      else if na == nb && length-nat aa == length-nat ab then Some (na, aa) else None
+     None -> None
+   None -> None
+-cpr-alts-ctor: CoreTerm -> Option (String, list/List CoreTerm)
+-cpr-alts-ctor alts = case alts of
+-  CAlternative sp pat body (CAlternativesEnd end) -> cpr-term-ctor body
+-  CAlternative sp pat body rest -> cpr-merge-ctor (cpr-term-ctor body) (cpr-alts-ctor rest)
++cpr-alts-ctor: String -> Nat -> CoreTerm -> Option (String, list/List CoreTerm)
++cpr-alts-ctor self arity alts = case alts of
++  CAlternative sp pat body (CAlternativesEnd end) -> cpr-term-ctor self arity body
++  CAlternative sp pat body rest -> cpr-merge-ctor (cpr-term-ctor self arity body) (cpr-alts-ctor self arity rest)
+   other -> None
+-cpr-clauses-ctor: list/List CoreClause -> Option (String, list/List CoreTerm)
+-cpr-clauses-ctor clauses = case clauses of
+-  [CoreClause sp pats body] -> cpr-term-ctor body
+-  (CoreClause sp pats body) : rest -> cpr-merge-ctor (cpr-term-ctor body) (cpr-clauses-ctor rest)
++cpr-clauses-ctor: String -> Nat -> list/List CoreClause -> Option (String, list/List CoreTerm)
++cpr-clauses-ctor self arity clauses = case clauses of
++  [CoreClause sp pats body] -> cpr-term-ctor self arity body
++  (CoreClause sp pats body) : rest -> cpr-merge-ctor (cpr-term-ctor self arity body) (cpr-clauses-ctor self arity rest)
+   [] -> None
+ -- A state transition often projects a scalar and returns the rebuilt state.
+ -- Keep the two words in registers. Restrict this plan to a single match
+@@ -1375,8 +1383,9 @@ cpr-plan w d classes = case definition-context d classes w of
+     else case d.clauses of
+       (CoreClause at patterns body) : rest ->
+         if length-nat (proof-stage-arities patterns 0) /= 1 || list-null (runtime-parameters patterns) then None
+-        else (case cpr-clauses-ctor (d.clauses) of
++        else (case cpr-clauses-ctor (d.name) (length-nat (runtime-parameters patterns)) (d.clauses) of
+           None -> pair-cpr-plan scoped d
++          Some (ctor, sample-args) | ctor == "#self" -> None
+           Some (ctor, sample-args) | ctor == "#tuple" -> case pair-cpr-plan scoped d of
+             Some plan -> Some plan
+             None -> tuple-cpr-plan scoped classes sample-args
+diff --git a/compiler/cinch/runtime-ir/tail.cinch b/compiler/cinch/runtime-ir/tail.cinch
+index d1f521e..58d6b76 100644
+--- a/compiler/cinch/runtime-ir/tail.cinch
++++ b/compiler/cinch/runtime-ir/tail.cinch
+@@ -688,7 +688,28 @@ cpr-result definitions ctor fllvms agg-ty locals roots w failed input = let term
+           let dropped = drop-locals roots evaluated in
+           case cpr-emit-insert dropped agg-ty "poison" (typed-values fllvms vals) 0 of
+             (built, agg) -> insn4 (runtime-source-result built term cname agg-ty agg None args vals) "  ret " agg-ty " " agg
+-    other -> line (refuse w (Span 0 0 1 1) "CPR worker leaf disagrees with product constructor") "  unreachable"
++    other -> case cpr-tail-call definitions agg-ty locals roots w term of
++      Some done -> done
++      None -> line (refuse w (Span 0 0 1 1) "CPR worker leaf disagrees with product constructor") "  unreachable"
++-- | A saturated call in a CPR worker's tail whose callee's CPR worker returns the same
++-- aggregate (the scan admits only the definition's own call): the callee's aggregate is
++-- this worker's result, so the product stays in registers across the recursion.
++cpr-tail-call: list/List CoreDefinition -> String -> list/List Local -> list/List Local -> Writer -> CoreTerm -> Option Writer
++cpr-tail-call definitions agg-ty locals roots w term = case call-spine term [] of
++  Some (name, actuals, args) -> case worker-binding name w of
++    Some (WorkerBinding d uses-ev _) | not uses-ev && length-nat args == length-nat (definition-parameters d) ->
++      (case source-scheme-classes (w.context) (scheme-params (d.scheme)) actuals of
++        Some classes -> case cpr-plan w d classes of
++          Some (ctor, field-classes, llvms) | cpr-agg-type llvms == agg-ty ->
++            let callee = symbol (cat [specialized-name name classes, "#cpr"])
++                arg-llvms = value-llvms (w.context) (term-types args)
++            in (case expressions definitions locals (request-demand (CprDemand name classes) w) args of
++              (evaluated, vals) -> case typed-call (drop-locals roots evaluated) agg-ty callee (typed-values arg-llvms vals) of
++                (called, agg) -> Some (insn4 called "  ret " agg-ty " " agg))
++          other -> None
++        None -> None)
++    other -> None
++  None -> None
+ -- Evaluate projection before resetting the cell. The match has already
+ -- loaded its scalar field, so the projection and let bindings own no roots.
+ pair-return: list/List CoreDefinition -> list/List Local -> list/List Local -> Writer -> UType -> String -> CorePattern -> CoreTerm -> Option Writer
