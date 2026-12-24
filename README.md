@@ -158,7 +158,7 @@ add the line here when it is given. Each line names the change and the workspace
 - k. 0053: a wrapping step bound by `let` or passed to a precondition keeps its exact value (workspace prover).
 - l. 0054: the count of obligations discharged and refused, for the kit's prove step (workspace prover).
 - m. 0055: ML-DSA's scalar core, proved (cinch-ml-dsa's proof set).
-- n. 0056: an imported dependent scheme resolves, so a handle carrying its bound crosses a module, friction 65 (workspace prover).
+- n. 0056: an imported dependent scheme resolves, so a handle carrying its bound crosses a module, friction 15 (workspace prover).
 - o. 0057: the `FixedArray` index hole, friction 70 (the trust-base session).
 - p. 0058: the `cinch_` prefix exemption, friction 71 (the trust-base session).
 - q. 0059: a measure that projects a field is exported, friction 15 (workspace prover).
