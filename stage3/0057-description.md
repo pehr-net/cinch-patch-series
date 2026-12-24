@@ -104,7 +104,9 @@ unbounded index is refused, as is a read under `i <= 4` on a four-element array.
 and 3 run, literal 4 is refused, and an index bounded by the caller's precondition
 `(i < 4) =>` runs at 3. Each case holds on the seed and on Stage 3.
 
-CHECKS
+Checked on this branch, on x86-64 Linux: `tooling/bootstrap.sh check -j 3`
+passes, and each of the eight cases holds on the seed (`cargo test --test cinch_corpus`) and
+on Stage 3 (`tooling/run-stage-targets.sh --stage 3`).
 
 Stage 3 with this change also accepts an index bounded by a branch
 (`if i < 4 then fixedArrayGet a i else 0`), since the branch's fact is in scope. The seed

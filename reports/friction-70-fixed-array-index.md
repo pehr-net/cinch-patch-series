@@ -118,11 +118,21 @@ each one compiles:
 | `mutable_borrow_without_a_bound_is_refused` | `fixedArrayMut buf i`, written with `refSet` |
 | `index_one_past_the_branch_is_refused` | read under `if i <= 4` on a length-4 array |
 
-What they do at run time, built by Stage 3 at `e5cec2255` plus the series, before 0057. Two
-programs read and write index `argc - 1` of a four-word array, so no optimiser can fold the
-index:
+What they do at run time, built by bare Stage 3 at `078988572` on x86-64, at `--opt 0` and
+`--opt 2` alike. Two programs read and write index `i`, the argument count, of a four-word
+array, so no optimiser can fold the index; each exits 0 when the out-of-range access went
+uncaught (programs: the pull-request description):
 
-RUNTIME_TABLE
+| `i` | read | write |
+| --- | --- | --- |
+| 3 (in range) | 7, exit 0 | sum 9, exit 3 |
+| 4 | not 7, exit 3; valgrind: conditional jump on an uninitialised value | sum 0, exit 0; valgrind silent |
+| 16 | not 7, exit 3; valgrind silent | sum 0, exit 0; valgrind silent |
+
+With 0057 both are refused at the index. The seed refuses both, and also every
+branch-guarded index (`if i < 4 then fixedArrayGet a i`); it accepts a literal or a
+precondition only. Stage 3 with 0057 accepts the branch form, which the pull request asks
+about.
 
 ## e. Tests that mark the edge of the working zone
 
@@ -161,7 +171,18 @@ patch uses.
 
 ## g. What it was checked against
 
-CHECKS
+`pr.py check 0057` on girdwood, 2026-12-24, pr/0057 `83583f087` on `078988572`:
+
+| Gate | Result |
+| --- | --- |
+| bootstrap-check (upstream's `tooling/bootstrap.sh check -j 3`) | pass, 241 s |
+| corpus-seed (the eight cases, `cargo test --test cinch_corpus`) | 8 held, 585 s |
+| corpus-stage3 (the same, `tooling/run-stage-targets.sh --stage 3`) | 8 held, 264 s |
+| refuse-stage3 (refuse/ on Stage 3) | 14 held; 3 await (two need 0058, one friction 75), 103 s |
+
+Wall times vary with load on the VM: one earlier corpus-stage3 run took 5253 s behind other
+builds. With the series at `e5cec2255`, Stage 3 with 0057 also built and Arrow's gold files
+passed, 91 of 91.
 
 ## Before sending
 
