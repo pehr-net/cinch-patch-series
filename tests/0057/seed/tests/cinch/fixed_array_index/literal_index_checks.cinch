@@ -1,4 +1,5 @@
 -- expect: run 0
+-- passes on base: a literal index below the length was checked before and is checked as before; this marks the edge of what is accepted.
 -- A literal index below the length needs no fact.
 import data/core
 import data/machine
