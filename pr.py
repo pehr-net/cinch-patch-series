@@ -459,8 +459,11 @@ echo "bundle {BUNDLES}/$N.bundle, $(stat -c %s {BUNDLES}/$N.bundle) bytes, $($G 
 
 def with_trailer(text):
     """`text` with conf.PR's trailer added: joined to its trailer block when it ends in one
-    (git reads only the last paragraph as trailers), else as a paragraph of its own."""
+    (git reads only the last paragraph as trailers), else as a paragraph of its own; `text`
+    alone when the trailer is None."""
     text = text.strip()
+    if not conf.PR.get('trailer'):
+        return f"{text}\n"
     last = text.rsplit('\n\n', 1)[-1].splitlines()
     joined = all(re.match(r'[A-Za-z-]+: ', line) for line in last) and '\n\n' in text
     return f"{text}{chr(10) if joined else chr(10) * 2}{conf.PR['trailer']}\n"
