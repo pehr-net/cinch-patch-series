@@ -362,6 +362,9 @@ case "$*" in
     case " $FAKE_SEED_FAIL " in *" $(basename "$CINCH_CORPUS_CASE") "*)
       echo "test one_corpus_case ... FAILED"; echo "test result: FAILED"; exit 101;; esac
     echo "test one_corpus_case ... ok"; echo "test result: ok"; exit 0;;
+  *runtime/Cargo.toml*)
+    case "$*" in *-base/*) out="$FAKE_CRATE_BASE";; *) out="$FAKE_CRATE_ITEM";; esac
+    cat "$out"; grep -q FAILED "$out" && exit 101; exit 0;;
   *) cat "$FAKE_SEED_SUITE"; grep -q FAILED "$FAKE_SEED_SUITE" && exit 101; exit 0;;
 esac
 """
@@ -408,8 +411,7 @@ pub fn slow_one() {}
 """
 
 
-@unittest.skipUnless(shutil.which('git') and shutil.which('sha256sum'), 'needs git and sha256sum')
-class NewTestsFailOnTheBase(unittest.TestCase):
+class GateTree:
     """NEW_TESTS_GATE run locally on a two-commit tree: the base, and an item that adds a corpus
     case and #[test] fns, with stand-ins for cargo and the base's Stage 3 runner."""
 
@@ -449,26 +451,37 @@ class NewTestsFailOnTheBase(unittest.TestCase):
         self.git('add', '-A')
         self.git('commit', '-q', '-m', message)
 
-    def run_gate(self, seed_fail='', s3_fail='', seed_suite='', s3_suite='', step='new_tests'):
+    def run_gate(self, seed_fail='', s3_fail='', seed_suite='', s3_suite='', step='new_tests', crate_base='',
+                 crate_item=''):
         self.seed_suite.write_text(seed_suite)
         self.s3_suite.write_text(s3_suite)
+        crate_base_f, crate_item_f = self.seed_suite.with_name('crate-base'), self.seed_suite.with_name('crate-item')
+        crate_base_f.write_text(crate_base)
+        crate_item_f.write_text(crate_item)
         funcs = (pr.SUITES_GATE + pr.NEW_TESTS_GATE).format(TREE=self.tree, LOGS=self.logs, WORK=self.work,
                                                             SEED='/plain/stage3/cinch')
         script = (f'G="git -c safe.directory=* -C {self.tree}"\nBASE={self.base}\ncd {self.tree}\n'
                   "CASES=$($G diff --name-only --diff-filter=A $BASE -- 'seed/tests/cinch/*.cinch' "
                   "| xargs -r grep -l '^-- expect:' || true)\n"
                   "SUITES=$($G diff --name-only $BASE -- 'seed/tests/*.rs' | xargs -r -n1 basename | sed 's/[.]rs$//')\n"
-                  f'{funcs}{step}\n')
+                  f'{funcs}CRATES=$(crate_tests)\n{step}\n')
         env = {**os.environ, 'PATH': f'{self.bin}:{os.environ["PATH"]}', 'FAKE_CALLS': str(self.calls),
                'FAKE_SEED_FAIL': seed_fail, 'FAKE_S3_FAIL': s3_fail, 'FAKE_SEED_SUITE': str(self.seed_suite),
-               'FAKE_S3_SUITE': str(self.s3_suite)}
+               'FAKE_S3_SUITE': str(self.s3_suite), 'FAKE_CRATE_BASE': str(crate_base_f),
+               'FAKE_CRATE_ITEM': str(crate_item_f)}
         return subprocess.run(['bash', '-c', script], capture_output=True, text=True, env=env, check=False)
 
     def base_runs(self):
         return len(self.calls.read_text().splitlines())
 
+
+
+@unittest.skipUnless(shutil.which('git') and shutil.which('sha256sum'), 'needs git and sha256sum')
+class NewTestsFailOnTheBase(GateTree, unittest.TestCase):
+    """The new-tests gate over corpus cases and the seed's suites."""
+
     def test_the_new_rust_tests_are_the_added_fns_under_a_test_attribute_with_their_reasons(self):
-        done = self.run_gate(step='new_rust ffi')
+        done = self.run_gate(step='new_rust seed/tests/ffi.rs')
         self.assertEqual(done.stdout.splitlines(), ['reads_attributes\t',
                                                     'refuses_unsized\tthe refusal holds today; kept so it keeps holding',
                                                     'slow_one\t'])
@@ -702,3 +715,69 @@ class Trailer(unittest.TestCase):
         text = 'Subject\n\nBody.\n\nReviewed-by: B <b@b>\nCo-Authored-By: Claude X <noreply@anthropic.com>\n'
         self.assertEqual(pr.with_trailer(text),
                          'Subject\n\nBody.\n\nReviewed-by: B <b@b>\nSigned-off-by: A <a@a>\n')
+
+
+CRATE_TEST = """// passes on base: the plain free already runs it
+#[test]
+fn plain_free_reclaims() {}
+
+#[test]
+fn fast_free_runs_the_reclaimer() {}
+"""
+
+
+@unittest.skipUnless(shutil.which('git') and shutil.which('sha256sum'), 'needs git and sha256sum')
+class NewCrateTestsFailOnTheBase(GateTree, unittest.TestCase):
+    """The new-tests gate over a crate's own tests: the item also adds seed/runtime/tests/*.rs
+    to the runtime crate (and test files the discovery must pass over)."""
+
+    def setUp(self):
+        super().setUp()
+        for d in ('seed/runtime/tests/common', 'tools/nocrate/tests'):
+            (self.tree / d).mkdir(parents=True)
+        (self.tree / 'seed/runtime/Cargo.toml').write_text('[package]\nname = "cinchruntime"\n[workspace]\n')
+        self.commit('runtime crate on the base')
+        self.base = self.git('rev-parse', 'HEAD')
+        (self.tree / 'seed/runtime/tests/finalized_fast_free.rs').write_text(CRATE_TEST)
+        (self.tree / 'seed/runtime/tests/common/mod.rs').write_text('pub fn shared() {}\n')
+        (self.tree / 'tools/nocrate/tests/loose.rs').write_text('#[test]\nfn loose() {}\n')
+        (self.tree / 'seed/tests/ffi.rs').write_text(BASE_SUITE)
+        (self.tree / 'seed/tests/cinch/attrs.cinch').unlink()
+        self.commit('item: a runtime test')
+
+    def test_a_crate_test_is_found_and_files_outside_a_crate_s_tests_are_not(self):
+        done = self.run_gate(step='echo "$CRATES"')
+        self.assertEqual(done.stdout.split(), ['seed/runtime:finalized_fast_free'])
+
+    def test_a_crate_test_failing_on_the_base_says_seed(self):
+        done = self.run_gate(crate_base=results(plain_free_reclaims=True, fast_free_runs_the_reclaimer=False),
+                             crate_item=results(plain_free_reclaims=True, fast_free_runs_the_reclaimer=True))
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn('new test seed/runtime/finalized_fast_free::fast_free_runs_the_reclaimer: fails on the base on '
+                      'seed', done.stdout)
+        self.assertIn('new test seed/runtime/finalized_fast_free::plain_free_reclaims: passes on the base on the seed, '
+                      'the one build of this crate both compilers link, as it says: the plain free already runs it',
+                      done.stdout)
+        calls = self.calls.read_text()
+        self.assertIn('--release --manifest-path', calls)
+        self.assertIn('-base/seed/runtime/Cargo.toml --test finalized_fast_free', calls)
+        self.assertNotIn('stage3', calls)
+
+    def test_a_crate_test_passing_on_the_base_fails_the_gate(self):
+        done = self.run_gate(crate_base=results(plain_free_reclaims=True, fast_free_runs_the_reclaimer=True),
+                             crate_item=results(plain_free_reclaims=True, fast_free_runs_the_reclaimer=True))
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('fast_free_runs_the_reclaimer: passes on the base on the seed, the one build of this crate both '
+                      'compilers link, so it does not test the item', done.stdout)
+
+    def test_a_crate_test_failing_with_the_item_fails_the_gate(self):
+        done = self.run_gate(crate_base=results(fast_free_runs_the_reclaimer=False),
+                             crate_item=results(fast_free_runs_the_reclaimer=False))
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('crate test seed/runtime/tests/finalized_fast_free.rs: failing with the item: '
+                      'fast_free_runs_the_reclaimer', done.stdout)
+
+    def test_the_item_s_crate_test_reaches_the_base_and_leaves_with_it(self):
+        self.run_gate(crate_base=results(fast_free_runs_the_reclaimer=False),
+                      crate_item=results(fast_free_runs_the_reclaimer=True))
+        self.assertFalse((Path(f'{self.tree}-base') / 'seed/runtime/tests/finalized_fast_free.rs').exists())
