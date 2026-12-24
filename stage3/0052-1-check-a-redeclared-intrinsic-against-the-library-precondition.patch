@@ -1,4 +1,4 @@
-From 91220ab8556e40d2b1e13e45735016223245e80d Mon Sep 17 00:00:00 2001
+From 564edf79f0ce97c24ae11ccd3f57d0e6b1d7a55c Mon Sep 17 00:00:00 2001
 From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 02:53:02 -0600
 Subject: [PATCH] Check a redeclared byte or Nat intrinsic against the
@@ -28,9 +28,12 @@ words now do the same: their rows in `fast-bytes-intrinsic` and
 `numeric-intrinsic-contract` state the guard the library declares, and
 `exact-runtime-intrinsic` names them (every fast byte operation but
 `lenI64`, which has none). The comparison reads both schemes normalized
-and compares parameters, required guards and result exactly; a value
-parameter's own refinement is read as its carrier, as it is for other
-intrinsics, so `bytes/set`'s 0 to 255 value range is left as it is today
+and compares parameters, required guards and result exactly, so the
+guards must be written as data/bytes and data/nat write them, in the
+same order. A value parameter's own refinement is read as its carrier,
+as it already is for every intrinsic but `bytes/copy-range` and
+`nat/from-i64`, whose rows refine no parameter, so nothing they accepted
+changes; `bytes/set`'s 0 to 255 value range is left as it is today
 (not checked at the declaration, trapped at run time). `InRange`'s Int
 bounds normalize to a promoted refinement that a Nat row cannot equal,
 and an importing module may not have algebra/arithmetic in scope to

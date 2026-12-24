@@ -40,6 +40,9 @@ reports "unknown type InRange".
 - b3. Normalize `UIndexPromote` of a Nat compared with an integer literal to the plain Nat
   comparison before the structural compare. It touches normalization everywhere, so it is the
   widest.
+- b4. Move the range into the guard: `set: (i < len b, v <= 255) => (b: Bytes) -> (i: Nat) ->
+  (v: Nat) -> Unit`, which 0052's exact comparison would then hold like any other guard. It
+  changes data/bytes' signature, so it is upstream's call.
 
 0052's maintainer question asks how upstream would like value refinements compared; the answer
 picks among these.

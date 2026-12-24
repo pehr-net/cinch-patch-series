@@ -1,4 +1,4 @@
-From c810d3f6d43e5a4918ac6b0dca01f249aaa7241f Mon Sep 17 00:00:00 2001
+From 3f9c8025ded78ce6a5ccd3bcffa4765a6de2f38d Mon Sep 17 00:00:00 2001
 From: Pehr Anderson <pehr@pehr.net>
 Date: Thu, 24 Dec 2026 02:00:24 -0600
 Subject: [PATCH] Check a redeclared byte or Nat intrinsic's precondition in
@@ -10,16 +10,18 @@ or natToI64 that drops or weakens the precondition its runtime word
 relies on was accepted and reached the runtime's range test. The seed
 now compares such a declaration's obligations, which it reads by
 argument position, with the precondition the base library gives it, and
-refuses one that differs, as Stage 3 does. Its table mirrors the guards
+refuses one that differs, as Stage 3 does; it also refuses a natToI64
+that drops the result relation data/nat gives it, as Stage 3's result
+comparison does. Its table mirrors the guards
 in Stage 3's contract rows for the same twenty symbols.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- seed/src/check_decls.rs | 58 +++++++++++++++++++++++++++++++++++++++++
- 1 file changed, 58 insertions(+)
+ seed/src/check_decls.rs | 61 +++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 61 insertions(+)
 
 diff --git a/seed/src/check_decls.rs b/seed/src/check_decls.rs
-index 826e1a748..e8bd77840 100644
+index 826e1a748..3e6f465e5 100644
 --- a/seed/src/check_decls.rs
 +++ b/seed/src/check_decls.rs
 @@ -108,6 +108,53 @@ fn prim_scheme(op: PrimOp) -> Scheme {
@@ -47,7 +49,7 @@ index 826e1a748..e8bd77840 100644
 +    let within_at = |width: &str| vec![cmp(IdxCmp::Le, num("0"), arg(1)), cmp(IdxCmp::Le, plus(width), len())];
 +    Some(match symbol {
 +        "cinch.runtime.bytesGet" => ("(i < data/bytes.len b) => (b: Bytes) -> (i: Nat) -> InRange 0 255 Nat", below()),
-+        "cinch.runtime.bytesSet" => ("(i < data/bytes.len b) => (b: Bytes) -> (i: Nat) -> InRange 0 255 Nat -> Unit", below()),
++        "cinch.runtime.bytesSet" => ("(i < data/bytes.len b) => (b: Bytes) -> (i: Nat) -> Nat -> Unit", below()),
 +        "cinch.runtime.bytesGetU8" => ("(i < data/bytes.len b) => (b: Bytes) -> (i: Nat) -> U8", below()),
 +        "cinch.runtime.bytesSetU8" => ("(i < data/bytes.len b) => (b: Bytes) -> (i: Nat) -> U8 -> Unit", below()),
 +        "cinch.runtime.bytesGetU8At" => ("(0 <= i, i < data/bytes.len-i64 b) => (b: Bytes) -> (i: I64) -> U8", below_at()),
@@ -76,12 +78,15 @@ index 826e1a748..e8bd77840 100644
  /// What a compiler intrinsic guarantees of its result, over `$it` (the
  /// result) and `$a{i}` (the i-th argument), with the precondition over
  /// the arguments the guarantee needs (`None` when it holds for every
-@@ -8710,6 +8757,17 @@ impl Checker {
+@@ -8710,6 +8757,20 @@ impl Checker {
                                  ),
                              ));
                          }
 +                        if let Some((text, wanted)) = guarded_runtime_contract(&f.symbol) {
-+                            if s.obligs != wanted {
++                            // natToI64's result relation is part of its contract, as
++                            // data/nat states it; a declaration that drops it is refused.
++                            let keeps_result = f.symbol != "cinch.runtime.natToI64" || promised.is_some();
++                            if s.obligs != wanted || !keeps_result {
 +                                return Err(Error::at(
 +                                    f.span,
 +                                    crate::diagnostic!(
