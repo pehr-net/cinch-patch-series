@@ -30,6 +30,13 @@ fn an_imported_proof_field_does_not_prove_a_read_past_it() {
         ],
     );
     let err = common::check(&dir, "Main.cinch").unwrap_err();
-    assert!(err.lines().any(|line| line.starts_with("9:") || line.contains(":9:")), "{err}");
+    let refused = err.lines().any(|line| {
+        // The seed reports `9:29:`; Stage 3 reports its bundled source's line and names the
+        // file's own position as `(in Main.cinch:9:29)`.
+        (line.starts_with("9:29:") || line.contains("Main.cinch:9:29)"))
+            && line.contains("`h` is evidence of `")
+            && line.contains("`, not of `")
+    });
+    assert!(refused, "expected the read past `h` refused at 9:29\n{err}");
     common::cleanup(&dir);
 }
