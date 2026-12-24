@@ -10,8 +10,11 @@ import data/bytes
 import data/bytes/build
 import data/core
 import data/result
-import data/string
-import text/hex
+import data/string hiding (
+  clone, compare, concat, find-byte-from, find-substring-from, get-u8-at, join, load-le64-at,
+  load-u128-at, repeat
+)
+import text/hex hiding (Error)
 import text/sha3
 
 digest: ml-dsa/Parameters -> Bytes

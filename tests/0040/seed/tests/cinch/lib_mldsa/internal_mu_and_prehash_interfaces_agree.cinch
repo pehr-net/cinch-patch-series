@@ -8,9 +8,12 @@
 import crypto/ml-dsa
 import data/bytes
 import data/bytes/build
-import data/list
-import data/result
-import data/string
+import data/list hiding (concat)
+import data/result hiding (map)
+import data/string hiding (
+  clone, compare, concat, find-byte-from, find-substring-from, get-u8-at, join, length,
+  load-le64-at, load-u128-at, repeat
+)
 import text/sha3
 
 same: Result ml-dsa/Error Bytes -> Result ml-dsa/Error Bytes -> Bool
@@ -35,12 +38,12 @@ check p code = case mldsa-key-from-seed p (bytes/new 32) of
       internal = mldsa-sign-internal sk m-prime rnd
       from-mu = mldsa-sign-mu sk mu rnd
       ph = sha3/sum512 msg
-      hashed = mldsa-hash-sign-deterministic sk ph ctx MlDsaPreHashSha3x512
-      short-ph = case mldsa-hash-sign-deterministic sk (bytes/new 63) ctx MlDsaPreHashSha3x512 of
-        Err (MlDsaInvalidDigestSize n) -> n == 63
+      hashed = mldsa-hash-sign-deterministic sk ph ctx PreHashSha3x512
+      short-ph = case mldsa-hash-sign-deterministic sk (bytes/new 63) ctx PreHashSha3x512 of
+        Err (InvalidDigestSize n) -> n == 63
         _ -> False
       short-mu = case mldsa-sign-mu sk (bytes/new 63) rnd of
-        Err (MlDsaInvalidMuSize n) -> n == 63
+        Err (InvalidMuSize n) -> n == 63
         _ -> False
     in if not (same pure internal) then code + 1
     else if not (same internal from-mu) then code + 2
@@ -53,9 +56,9 @@ check p code = case mldsa-key-from-seed p (bytes/new 32) of
         else case hashed of
           Err _ -> code + 7
           Ok hsig ->
-            if not (mldsa-hash-verify pk ph ctx MlDsaPreHashSha3x512 hsig) then code + 8
-            else if mldsa-hash-verify pk ph ctx MlDsaPreHashSha512 hsig then code + 9
-            else if mldsa-hash-verify pk ph (string/to-bytes "other") MlDsaPreHashSha3x512 hsig then code + 10
+            if not (mldsa-hash-verify pk ph ctx PreHashSha3x512 hsig) then code + 8
+            else if mldsa-hash-verify pk ph ctx PreHashSha512 hsig then code + 9
+            else if mldsa-hash-verify pk ph (string/to-bytes "other") PreHashSha3x512 hsig then code + 10
             else if mldsa-verify pk msg ctx hsig then code + 11
             else if not short-ph then code + 12
             else 0
