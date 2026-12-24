@@ -32,18 +32,21 @@ not read through (`let lim = wrapping-sub-i64 n 4`).
 A loop of `bytes-load-le32-at` reads (2M passes of 27 loads, ThinLTO,
 -O2) with its bound moved from `Nat` to `I64`: 2.21G instructions to
 1.68G (24%), 0.06 s to 0.05 s. Stage 3 builds itself with it.
+---
+diff --git a/compiler/cinch/core/reduce.cinch b/compiler/cinch/core/reduce.cinch
+index ef18b0d03..aec392369 100644
 --- a/compiler/cinch/core/reduce.cinch
 +++ b/compiler/cinch/core/reduce.cinch
-@@ -7,7 +7,7 @@ import cinch/type/pretty (apply-app-spine, empty-store, unwrap-app-spine)
- import cinch/type/subst (ascii-carrier, core-list-element, core-tuple-fields, float-carrier, index-runtime-admissible, kind-equal, length-carrier, make-index-math, normalize, ordered-carrier, refinement-view, same-shape, structural-call-valid, structural-function-equal, substitute-rigid-types, type-kind, typed-index-admissible, typed-index-carrier, valid-type)
- import cinch/type (Scheme, arrow-shape, erased-value-arrow, instantiate, map-type-immediate, mono, normalize-structural-call, pi-dependent, plain-core-normal-form, reduce-types, scheme-body, scheme-params, scheme-requirements, structural-arithmetic-result, substitute-bound, without-index-levels)
- import cinch/promote (PromotedFn, PVNat, PVBool, PValList, is-promoted-fn-name, strip-promoted-fn-name, eval-promoted-call)
--import cinch/nominal (global-data-string-length, global-data-core-cons, global-data-core-list, global-data-core-nil)
-+import cinch/nominal (global-data-string-length, interface-global, global-data-core-cons, global-data-core-list, global-data-core-nil)
- import cinch/proof
+@@ -147,7 +147,7 @@ import cinch/index
  import cinch/math-tactics
- import cinch/simp
-@@ -294,6 +294,41 @@ refinement-equality-reading gamma ty = case refinement-view ty of
+ import cinch/nominal (
+   GlobalSymbol, global-data-core-cons, global-data-core-list, global-data-core-nil,
+-  global-data-string-length
++  global-data-string-length, interface-global
+ )
+ import cinch/promote (
+   PVBool, PVNat, PValList, PromotedFn, eval-promoted-call, is-promoted-fn-name,
+@@ -472,6 +472,41 @@ refinement-equality-reading gamma ty = case refinement-view ty of
    URefine id name carrier predicate ->
      if integer-carrier carrier then refinement-equality-arithmetic gamma id predicate else None
    other -> None
@@ -52,7 +55,7 @@ A loop of `bytes-load-le32-at` reads (2M passes of 27 loads, ThinLTO,
 +-- because there the machine operation and the arithmetic one agree:
 +-- `wrapping-sub-i64 n 4` under `4 <= n` is `n - 4`. Elsewhere it is not read
 +-- here, and stays the call it is.
-+wrapping-step-reading: ProofScope -> List Proposition -> UType -> String -> String -> CoreTerm -> CoreTerm -> Option Arithmetic
++wrapping-step-reading: ProofScope -> list/List Proposition -> UType -> String -> String -> CoreTerm -> CoreTerm -> Option Arithmetic
 +wrapping-step-reading gamma facts ty symbol role first second =
 +  let i64 = (case numeric-carrier-view ty of UCon name KType -> name == "I64"; other -> False) in
 +  let literal = (case second of
@@ -78,14 +81,14 @@ A loop of `bytes-load-le32-at` reads (2M passes of 27 loads, ThinLTO,
 +  if (symbol == "cinch.prim.wrappingAddI64" && role == "intrinsic") || symbol == interface-global "prim/machine.wrapping-add-i64" then Some True
 +  else if (symbol == "cinch.prim.wrappingSubI64" && role == "intrinsic") || symbol == interface-global "prim/machine.wrapping-sub-i64" then Some False
 +  else None
-+wrapping-step-exact: ProofScope -> List Proposition -> UType -> String -> String -> CoreTerm -> CoreTerm -> Bool
++wrapping-step-exact: ProofScope -> list/List Proposition -> UType -> String -> String -> CoreTerm -> CoreTerm -> Bool
 +wrapping-step-exact gamma facts ty symbol role first second = case wrapping-step-reading gamma facts ty symbol role first second of
 +  Some _ -> True
 +  None -> False
- pure-refined-call-reading: ProofScope -> List Proposition -> UType -> CoreTerm -> Option Arithmetic
+ pure-refined-call-reading: ProofScope -> list/List Proposition -> UType -> CoreTerm -> Option Arithmetic
  pure-refined-call-reading gamma facts ty term =
    if is-refinement ty
-@@ -339,6 +374,8 @@ ordinary-arithmetic gamma facts term = case term of
+@@ -517,6 +552,8 @@ ordinary-arithmetic gamma facts term = case term of
    CInt s ty text -> case decimal-value text of
      Some n -> if integer-literal-valid ty n then Some (AInteger n) else None
      None -> None
@@ -94,4 +97,3 @@ A loop of `bytes-load-le32-at` reads (2M passes of 27 loads, ThinLTO,
    CPrimitive s ty op (CArgument a first (CArgument b second (CArgumentsEnd end))) ->
      if same-number-sort ty (core-type first) && same-number-sort ty (core-type second) then
        (case core-arithmetic gamma facts first of
- 
