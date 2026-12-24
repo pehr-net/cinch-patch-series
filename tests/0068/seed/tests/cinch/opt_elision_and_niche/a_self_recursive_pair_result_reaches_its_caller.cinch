@@ -1,4 +1,5 @@
 -- expect: run 0
+-- passes on base: the values were right before, through a tuple on the heap; this holds them right now that they travel in registers.
 -- A function whose leaves build a pair or call itself returns the pair to its callers;
 -- the sums are the same however the result travels.
 import data/core
