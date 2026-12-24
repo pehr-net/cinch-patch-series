@@ -1,0 +1,53 @@
+Subject: [PATCH] Borrow inference reads a Bytes store as it reads a load
+
+Borrow inference infers which parameters a function only borrows. A
+parameter passed to a runtime builtin named in `readonly-builtin` is not an
+owned use there. The list names the `Bytes` reads and none of the writes, so
+a function that only stores into its `Bytes` parameter is inferred to own it:
+every caller increments the buffer's count before the call, and the callee
+decrements it after.
+
+Code generation already lowers every `Bytes` write through a borrow of the
+buffer (`builtin-borrow-mask` in `runtime-ir/ownership.cinch`). The write
+changes the buffer in place and makes no copy, whoever else holds it. So the
+owned parameter buys nothing, and the pair of count operations is the whole
+difference. The list now names the writes, including both buffers of
+`bytesCopy`.
+
+A loop that copies 1,048,576 words through such a helper, imported from
+another module, went from 71.6 M instructions to 37.0 M (callgrind, opt 2,
+ThinLTO), the same as the loop with the stores written inline. A columnar
+reader whose decoders store through small helpers went from 3.454 G to
+2.357 G for one read of a file.
+diff --git a/compiler/cinch/borrow.cinch b/compiler/cinch/borrow.cinch
+index 82822bb..642ffd0 100644
+--- a/compiler/cinch/borrow.cinch
++++ b/compiler/cinch/borrow.cinch
+@@ -142,7 +142,9 @@ borrow-call-args term acc = case term of
+   CErasedApply sp ty row f x -> borrow-call-args f acc
+   other -> acc
+ 
+--- Known non-consuming runtime builtins whose arguments are read-only.
++-- Known runtime builtins that consume none of their arguments: reads, and
++-- the `Bytes` writes, which change the buffer in place and are lowered
++-- through a borrow of it (`builtin-borrow-mask`), as the reads are.
+ readonly-builtin: String -> Bool
+ readonly-builtin name =
+   name == "cinch.runtime.bytesLen"
+@@ -156,6 +158,16 @@ readonly-builtin name =
+   || name == "cinch.runtime.bytesLoadLe64At"
+   || name == "cinch.runtime.bytesLoadU128"
+   || name == "cinch.runtime.bytesLoadU128At"
++  || name == "cinch.runtime.bytesSet"
++  || name == "cinch.runtime.bytesSetU8"
++  || name == "cinch.runtime.bytesSetU8At"
++  || name == "cinch.runtime.bytesStoreLe32"
++  || name == "cinch.runtime.bytesStoreLe32At"
++  || name == "cinch.runtime.bytesStoreLe64"
++  || name == "cinch.runtime.bytesStoreLe64At"
++  || name == "cinch.runtime.bytesStoreU128"
++  || name == "cinch.runtime.bytesStoreU128At"
++  || name == "cinch.runtime.bytesCopy"
+   || name == "cinch.runtime.bytesCompare"
+   || name == "cinch.runtime.bytesEq"
+   || name == "cinch.runtime.bytesData"

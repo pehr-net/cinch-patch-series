@@ -1,0 +1,45 @@
+-- expect: run 0
+-- A self tail call whose argument nests a bounds-checked load (the checker
+-- binds the callee and `wrapping-add-i64 acc` as aliases) gives the
+-- same sum as the loop that binds the load first.
+import data/bytes as bytes
+import data/nat (from-i64)
+
+fill: Bytes -> I64 -> Nat -> Unit
+fill b j fuel =
+  let n = len-i64 b in
+  if fuel == 0 then ()
+    else if 0 <= j && 4 <= n then
+      (if from-i64 j <= from-i64 n - 4 then
+        let _ = store-le32-at b j (wrapping-i64-to-u32 j) in
+        fill b (wrapping-add-i64 j 4) (fuel - 1)
+      else ())
+    else ()
+
+nested: Bytes -> I64 -> I64 -> Nat -> I64
+nested b j acc fuel =
+  let n = len-i64 b in
+  if fuel == 0 then acc
+    else if 0 <= j && 4 <= n then
+      (if from-i64 j <= from-i64 n - 4 then
+        nested b (wrapping-add-i64 j 4) (wrapping-add-i64 acc (u32-to-i64 (load-le32-at b j))) (fuel - 1)
+      else acc)
+    else acc
+
+bound: Bytes -> I64 -> I64 -> Nat -> I64
+bound b j acc fuel =
+  let n = len-i64 b in
+  if fuel == 0 then acc
+    else if 0 <= j && 4 <= n then
+      (if from-i64 j <= from-i64 n - 4 then
+        let w = u32-to-i64 (load-le32-at b j) in
+        bound b (wrapping-add-i64 j 4) (wrapping-add-i64 acc w) (fuel - 1)
+      else acc)
+    else acc
+
+main: Int
+main =
+  let b = bytes/new 400 in
+  let _ = fill b 0 100 in
+  let s = nested b 0 0 200 in
+  if eq-i64 s 19800 && eq-i64 s (bound b 0 0 200) then 0 else 1

@@ -516,8 +516,18 @@ the hub for the next one rather than taking a gap.
     `scratch/friction/rc.cinch`, 30 lines. The same shape as item 36, which fails to compile
     where this one runs slowly: a recursive call whose argument nests a load. *Change:* lower
     a saturated primitive in a tail call's arguments to a direct call, as the let-bound form
-    already is.
+    already is. *Patch:* `stage3/0041`. The cause was not the tail call. The load's witness
+    lets make the checker bind `direct b (wrapping-add-i64 j 4)` and `wrapping-add-i64 acc` as
+    `#argument-function` aliases. Lambda-set specialization then turned each application into
+    a direct call reading the captured arguments out of the alias's closure, so both closures
+    were built every pass. Its prefix fusion only took an imported partial applied at the head
+    of the next call. With 0041 it also takes the checker's alias of a function of the same
+    program, and finds the one application inside a strict argument. The probe's `direct`
+    went from 878.0 M to 22.4 M; every nested form (the load first, last, under `I64` or
+    `Nat` fuel, in a call to another function) costs what the let-bound form costs.
     *On 078988572, 2026-12-23:* open, smaller. tests/friction/41 at --opt 2: direct 678,774,954 instructions against let_bound 63,260,130, 10.7 times (41 times at e5cec2255).
+    `main/0041` is 0041 in main's spellings and passes upstream's gates on 078988572
+    (`pr.py check 0041`, cincha, 2026-12-24); its count on main is not yet measured.
 42. **The standard library's decompressors are many times slower than the Rust crates'.**
     Decompressing every page of cinch-parquet's bench file (about 40 MB out) with Cinch's
     `Text.*` codecs, against the `parquet` crate 60.2.0 in the same process, median time
@@ -547,8 +557,21 @@ the hub for the next one rather than taking a gap.
     every hot store as the primitive with its own bound took one read from 3.454 G to 2.502 G
     instructions (a502218). The inline form is refused for a constant index (`set-le64 st 0
     ...`) and for a field projection used twice as the destination (`acc.aoffs`), which keep
-    the helpers. The hand-inlined form stays only until this is patched.
+    the helpers. The hand-inlined form stays only until this is patched. *Patch:*
+    `stage3/0042`. Borrow inference's list of builtins that consume no argument named the
+    `Bytes` reads and none of the writes, though code generation already lowers every write
+    through a borrow of the buffer. With the writes listed, the imported store helper's copy
+    loop went from 71.6 M to 37.0 M, with no reference-count calls. cinch-parquet's reader at
+    905a762, with its helpers, went from 3.454 G to 2.357 G per read (the same answer), below
+    the hand-inlined a502218's 2.502 G, which 0042 takes to 2.359 G. So the helpers can come
+    back.
     *On 078988572, 2026-12-23:* not reproduced. tests/friction/43 at --opt 2: imported 101,008,861 instructions against local 101,008,857.
+    *On 078988572, 2026-12-24:* reproduced in both forms. On main's plain Stage 3, local and
+    imported each run 100,998,469 instructions, 12,582,912 of them in `rc.dup.obj`, one dup a
+    call: on main the helper defined in the calling module pays the dup too, so the two forms
+    agree. Main's `readonly-builtin` still lists no `Bytes` write. `stage3/0042` applies to main
+    unchanged and passes upstream's gates there (`pr.py check 0042`, cincha); its count on main
+    is not yet measured.
 
 44. **`cinch pkg` ignores the documented `[[dependencies]]` array form without a word.**
     Upstream's reference 29 documents `[[dependencies]]`, but Stage 3's manifest parser (pinned
