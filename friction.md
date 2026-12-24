@@ -565,6 +565,45 @@ this one only once they reproduce on Stage 3.
     "installed acme/greet 0.1.0", exits 0, and leaves no `vendor/` and no lock. Same build and
     date as 52. cinch-arrow has no registry dependency; no patch for now.
 
+55. **No growable array a decoder can build cheaply: `data/array-list` allocates per element.**
+    A decoder that wants a slot per field pushes values as they arrive. `data/array-list` offers
+    an amortised push and an O(1) get, but on Stage 3 each push and each get allocates and
+    releases (`cinch_alloc_ctor_8`, `rc::release`), so it costs more than a list consed and
+    reversed. Reduced, 200 values 10,000 times, callgrind on chatg:
+
+    ```
+    push-n xs k v = if k == 0 then xs else push-n (arraylist-push xs v) (k - 1) (wrapping-add-i64 v 1)
+    sum-al xs i k acc = if k == 0 then acc else case arraylist-get xs i of
+      None -> acc
+      Some x -> sum-al xs (wrapping-add-u64 i 1) (k - 1) (wrapping-add-i64 acc x)
+    -- against: reverse (cons-n Nil 200 0), summed by a case over the list
+    ```
+
+    The array side takes 849 M instructions (push 187 M, release 215 M, ctor.8 106 M,
+    get 84 M); the list side 466 M, of which `release_graph` freeing the cells is 312 M. So
+    cinch-protobuf keeps a message as one list of hits in arrival order and scans it per field,
+    which is most of its encoder's 30x gap to prost. Stage 3 at e5cec2255 with the series,
+    `--opt 2`. *Change:* push and get on a unique `ArrayList` of a word-sized element without a
+    box or an `Option` cell (the module's own table promises "0 allocs"); then a per-field
+    index is cheaper than the scans.
+56. **Returning two values allocates, so a decoder keeps its position in a heap cell.** A
+    varint reader that returns the value and the next position as `(I64, I64)` allocates a
+    16-byte cell per call and releases it at the caller's `let (v, q) = ...`. The way out,
+    an 8-byte `Bytes` cursor read and written around each varint (cinch-protobuf's
+    `protobuf/wire`), avoids the allocation and is still faster. Reduced, 1,000 varints 2,000
+    times, callgrind on chatg:
+
+    ```
+    varint-pair: Bytes -> I64 -> (I64, I64)       -- 516 M: alloc.ctor.16 42 M, release 208 M
+    sum-pair b p acc k = if k == 0 then acc else
+      let (v, q) = varint-pair b p in sum-pair b q (wrapping-add-i64 acc v) (k - 1)
+    varint-cell: Bytes -> Bytes -> I64            -- 395 M: no allocation
+    ```
+
+    The cell version still pays a load and a store of the position per varint, which a
+    register would not. Same build as 55. *Change:* return a pair of words unboxed (in two
+    registers, or by `sret` into the caller's frame) where the caller destructures it at once.
+
 ## To recheck on Stage 3
 
 What the seed's parser and checker accepted or reported, which Stage 3 decides with its
