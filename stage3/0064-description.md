@@ -33,10 +33,18 @@ Checked with `infra/stage3.py exports` on the same tree (chatg, 2026-12-24): cin
 - a. `reversed` returning `Bytes`, called from Python (as `bytes`) and from Rust (as `Vec<u8>`),
   including 50 calls of 100 KB each.
 
-Still to run: cinch-bindings' routes/refused, a `String` export result and a `Bytes` import
-result, each refused with this message. The routes step reaches them only after
-`routes/calls.cinch`, which imports cinch-arrow, whose `arrow/buf` `078988572` refuses at line
-491 (an `I64` index in a proof contract read as `Int`); the combined run is fixing it.
+Checked with `infra/stage3.py routes` on Stage 3 with 0002, 0003, 0009 and 0013 (which
+cinch-arrow needs on `078988572`), 0036 to 0039 and 0062 to 0064, with cinch-arrow `25c13fc`
+(chatg, 2026-12-24): routes/refused's `export-string-result` and `import-bytes-result` are each
+refused, with routes/refused's other cases. The same build's `stage3.py embed` builds cinch-arrow
+as a library and a wheel, and Rust and Python get arrow-rs's and pyarrow's sums from it.
+
+Checked alone on `078988572` with `pr.py check 0064`, as `main/0064` (commit `888a1ce32`, both
+compilers' halves in one; chatg, 2026-12-24): base-artifact 653 s, bootstrap-check 350 s,
+suites-seed 111 s, suites-stage3 95 s, all passing. `seed/tests/ffi.rs`'s failures, on the seed and on Stage 3, are all upstream's own at this base. The branch is the bundle
+`target/pr-bundles-exports/0064.bundle` on chatg, one commit, not pushed anywhere. That check
+used pr.py from before the new-tests gate; at the rebase over 0062, `foreign_import_bytes_result_is_refused`
+gets a `// passes on base:` line, since upstream already refuses an import's `Bytes` result.
 
 Two questions for review:
 

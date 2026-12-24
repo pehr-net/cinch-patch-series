@@ -32,5 +32,10 @@ Checked with `infra/stage3.py exports` on the same tree (chatg, 2026-12-24): cin
 - a. `both` and `flip` from Python (as `bool`, refusing an `int` with `TypeError`) and from Rust
   (as `bool`).
 
+Checked alone on `078988572` with `pr.py check 0063`, as `main/0063` (commit `957ff65df`, both
+compilers' halves in one; chatg, 2026-12-24): bootstrap-check 17402 s (under other checks' load),
+suites-seed 186 s, suites-stage3 158 s, all passing. `seed/tests/ffi.rs`'s failures, on the seed and on Stage 3, are all upstream's own at this base. The branch is the bundle
+`target/pr-bundles-exports/0063.bundle` on chatg, one commit, not pushed anywhere.
+
 Question for review: should C code that hands Cinch a byte other than 0 or 1 be told (a checked
 fault), rather than having it read as true, as C reads it?
