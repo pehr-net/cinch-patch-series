@@ -319,5 +319,42 @@ class SuitesAgainstTheBase(unittest.TestCase):
         self.assertIn('suite ffi did not run (stage3)', done.stdout)
 
 
+
+@unittest.skipUnless(shutil.which('git'), 'needs git')
+class PinNote(unittest.TestCase):
+    """CHECK's note before suites-stage3, run on a throwaway repository with two commits."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = Path(self.tmp.name)
+        git = ['git', '-C', str(self.repo), '-c', 'user.name=t', '-c', 'user.email=t@t']
+        subprocess.run(['git', 'init', '-q', str(self.repo)], check=True)
+        self.revs = []
+        for text in ('pin', 'base'):
+            subprocess.run([*git, 'commit', '-q', '--allow-empty', '-m', text], check=True)
+            self.revs.append(subprocess.run([*git, 'rev-parse', 'HEAD'], capture_output=True, text=True,
+                                            check=True).stdout.strip())
+        lines = pr.CHECK.splitlines()
+        start = next(i for i, x in enumerate(lines) if 'PIN^{{commit}}' in x)
+        self.note = '\n'.join(lines[start:start + 3]).replace('{{', '{').replace('}}', '}')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_note(self, pin, base):
+        script = f'G="git -C {self.repo}"\nSUITES=ffi\nPIN={pin}\nBASE={base}\n{self.note}\n'
+        return subprocess.run(['bash', '-c', script], capture_output=True, text=True, check=True).stdout
+
+    def test_a_base_past_the_pin_is_noted(self):
+        pin, base = self.revs
+        self.assertIn(f"from the pin's plain Stage 3 ({pin[:7]}", self.run_note(pin, base))
+
+    def test_a_base_at_the_pin_says_nothing(self):
+        self.assertEqual(self.run_note(self.revs[1], self.revs[1]), '')
+
+    def test_a_short_pin_at_the_base_says_nothing(self):
+        self.assertEqual(self.run_note(self.revs[1][:9], self.revs[1]), '')
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -267,6 +267,9 @@ corpus3() {{
   done
 }}
 [ -z "$CASES" ] || gate corpus-stage3 corpus3
+if [ -n "$SUITES" ] && [ "$($G rev-parse --verify -q "$PIN^{{commit}}")" != "$BASE" ]; then
+  echo "note: Stage 3 base results come from the pin's plain Stage 3 ($($G rev-parse --short "$PIN" 2>/dev/null || echo $PIN)) with the tests of base $($G rev-parse --short $BASE)"
+fi
 [ -z "$SUITES" ] || gate suites-stage3 suites3
 [ -z "$SUITES" ] || grep -h "failing on the base too" {LOGS}/suites-stage3.log || true
 [ "$LIB" = 1 ] && gate seed-lib cargo test --offline --release --manifest-path seed/Cargo.toml --lib
@@ -412,7 +415,7 @@ def main():
     print('seed:', compiler)
     script = CHECK.format(TREE=TREE, WATCH=stage3.WATCH, INPUT=INPUT, CACHE=stage3.CACHE, LOGS=f'{sandbox.TARGET}/pr-logs{sandbox.LANE}',
                           BUNDLES=BUNDLES, WORK=sandbox.WORK, SEED=compiler)
-    head = f'N={n}\nSEEDTESTS={shlex.quote(" ".join(args.seed_test))}\nLIB={int(args.lib)}\nDOCS={int(n.startswith("d"))}\nAUTHOR={shlex.quote(author)}\nEMAIL={shlex.quote(email)}\nBRANCH={shlex.quote(branch)}\nDATE={shlex.quote(date)}\n'
+    head = f'N={n}\nSEEDTESTS={shlex.quote(" ".join(args.seed_test))}\nLIB={int(args.lib)}\nDOCS={int(n.startswith("d"))}\nAUTHOR={shlex.quote(author)}\nEMAIL={shlex.quote(email)}\nBRANCH={shlex.quote(branch)}\nDATE={shlex.quote(date)}\nPIN={shlex.quote(conf.CINCH['commit'])}\n'
     holder = (f'pr.py check {n} from {socket.gethostname()}:{REPO}, pid {os.getpid()}, '
               f'since {time.strftime("%Y-%m-%d %H:%M:%S %Z")}')
     line = guarded(f'{INPUT}.lock', holder, put, sandbox.unit(sandbox.BUILD, head + script, owned=True))
