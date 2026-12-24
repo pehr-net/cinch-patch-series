@@ -1141,6 +1141,20 @@ the hub for the next one rather than taking a gap.
     `slh-dsa/params`. *Change:* `export module X` re-exports X's whole surface, as the reference
     says, or the reference says it re-exports what its module imported.
 
+96. **Latent: two of Stage 3's in-place `Nat` taggings have no word-size gate.** `inline-known-unary`
+    "NatFromI64" (`runtime-ir/ownership.cinch:805`, through `inline-nat-from-i64`) writes
+    `(x << 1) | 1` for any non-negative `I64` on every target, and `array.cinch`'s
+    `nat-from-i64-fast` writes it up to `2^62 - 1` (and for every value with `small-only`). On a
+    32-bit target the runtime's `NAT_IMMEDIATE_MAX` is `2^31 - 1` (`abi.rs:356`), so a value above
+    it would become a word the runtime does not read as that `Nat`. No reproducer at
+    `078988572`: Stage 3 cannot build a 32-bit program there, since `--target
+    wasm32-unknown-unknown emit object` stops at "runtime object target mismatch" with a
+    bootstrap build's native base objects, and upstream's wasm cases run the Rust driver's
+    codegen (`seed/tests/wasm_target.rs`). It becomes a wrong answer once Stage 3 has wasm32 base
+    objects (cincha, 2026-12-24). *Change:* gate both sites on `program-word-bits` as 0074 gates
+    its own `natFromI64` worker, or bound them at `2^31 - 1` on 32-bit; with a 32-bit case
+    converting values above `2^30` and `2^31` once a reproducer can be built.
+
 ## To recheck on Stage 3
 
 What the seed's parser and checker accepted or reported, which Stage 3 decides with its
