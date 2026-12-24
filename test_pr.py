@@ -1,4 +1,6 @@
 """Which patches pr.py takes for an item: `python3 -m unittest test_pr` from this checkout."""
+import io
+import json
 import os
 import shutil
 import subprocess
@@ -6,6 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import pr
 
@@ -71,6 +74,40 @@ class Seed(unittest.TestCase):
         self.assertEqual(pr.seed(stage3, 'alpha', 'abc'), '/w/cinch-stage3-lane/build/bootstrap/stage3/cinch')
 
 
+class BaseCompiler(unittest.TestCase):
+    """Which plain Stage 3 at the item's base a check seeds from, when there is one."""
+    BASE = 'a' * 40
+
+    def pick(self, given=None, runner=None, code=0, head=BASE):
+        ssh = mock.Mock(return_value=SimpleNamespace(returncode=code, stdout=head + '\n'))
+        with mock.patch.object(pr, 'hosts', SimpleNamespace(ssh=ssh), create=True):
+            return pr.base_compiler(runner or SimpleNamespace(), 'm', self.BASE, given)
+
+    def test_the_tree_named_is_used_when_it_stands_at_the_base(self):
+        self.assertEqual(self.pick('/c/tree/'), '/c/tree')
+
+    def test_a_tree_elsewhere_unbuilt_or_oddly_named_is_refused(self):
+        for kw in ({'given': '/c/tree', 'head': 'b' * 40}, {'given': '/c/tree', 'code': 1}, {'given': 'c/tree'},
+                   {'given': '/c/tree; id'}):
+            with self.assertRaises(SystemExit):
+                self.pick(**kw)
+
+    def test_with_none_named_the_runner_may_choose_and_a_plain_one_gives_none(self):
+        self.assertIsNone(self.pick())
+        self.assertEqual(self.pick(runner=SimpleNamespace(base_compiler=lambda stack, base: f'/r/{base[:3]}')), '/r/aaa')
+
+    def test_the_named_tree_comes_before_the_runners(self):
+        self.assertEqual(self.pick('/c/tree', SimpleNamespace(base_compiler=lambda *_: '/r')), '/c/tree')
+
+    def test_a_check_records_what_it_used_beside_the_bundle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = pr.CHECK[pr.CHECK.index("printf '{{\"item\""):].format(BUNDLES=tmp, SEED='/c/tree/cinch')
+            subprocess.run(['bash', '-c', f'N=0071 BASE={self.BASE} PIN=p; g() {{ echo "$2" | tr -d "^{{}}"; }}; G=g\n{script}'], check=True)
+            got = json.loads(Path(tmp, '0071.json').read_text())
+        self.assertEqual((got['item'], got['base'], got['compiler']), ('0071', self.BASE, '/c/tree/cinch'))
+        self.assertEqual((got['commit'], got['compiler_commit']), ('pr/0071', 'pcommit'))
+
+
 class CheckLine(unittest.TestCase):
     """The line a check runs on the VM: the item into its inbox, then the unit, which takes the
     lane's lock (the runner's GUARD, tested there) and only then moves the inbox into INPUT."""
@@ -91,6 +128,16 @@ class CheckLine(unittest.TestCase):
     def unit(self, properties, script, **kw):
         self.calls.append((properties, script, kw))
         return f'echo unit; {script}'
+
+    def test_a_check_seeding_from_the_base_asset_holds_its_lock_shared(self):
+        pr.check_line(self.unit, '/w/in', 'check 0071', 'echo gates', reads=['/w/base-stage3/abc.lock'])
+        _, _, kw = self.calls[0]
+        self.assertEqual(kw['lock'], [(pr.LANE_LOCK, 'x', 'check 0071'), ('/w/base-stage3/abc.lock', 's', 'check 0071')])
+        self.assertNotIn('slot', kw)
+
+    def test_the_test_phase_takes_no_build_slot(self):
+        pr.check_line(self.unit, '/w/in', 'check 0071', 'echo gates', slot=False)
+        self.assertIs(self.calls[0][2]['slot'], False)
 
     def test_the_unit_takes_the_lanes_lock_exclusive_naming_the_check(self):
         pr.check_line(self.unit, '/w/pr-input-in-1-lane', 'check 0049 from here', 'echo gates')
@@ -216,6 +263,18 @@ esac
 """
 
 
+def corpus(total, *failing):
+    """cinch_corpus' full run as cargo prints it: ok, or its one test failing with each failing case
+    listed as `suite/case.cinch: outcome`."""
+    if not failing:
+        return 'test corpus_cases_hold_under_the_selected_frontend ... ok\ntest result: ok. 1 passed\n'
+    cases = '\n'.join(f'{c}: exit 1: expected exit 0' for c in failing)
+    return ('test corpus_cases_hold_under_the_selected_frontend ... FAILED\n\nfailures:\n\n'
+            '---- corpus_cases_hold_under_the_selected_frontend stdout ----\n\nthread \'main\' panicked at '
+            f'seed/tests/cinch_corpus.rs:180:5:\n{len(failing)} of {total} corpus cases failed:\n{cases}\n\n'
+            'test result: FAILED. 1 passed; 1 failed\n')
+
+
 def results(**tests):
     """cargo test's lines for `tests` (name=True for ok), with its summary line."""
     lines = [f'test {name} ... {"ok" if ok else "FAILED"}' for name, ok in tests.items()]
@@ -294,6 +353,68 @@ class SuitesAgainstTheBase(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout)
         self.assertEqual(self.base_runs(), 1)
 
+    def judge_corpus(self, kind, item, base=''):
+        log = self.logs / f'corpus-{kind}-all.log'
+        log.write_text(item)
+        return self.run_suites('', item, base, step=f'judge_corpus {kind} {log}')
+
+    def test_corpus_cases_failing_on_the_base_too_pass_and_are_counted(self):
+        done = self.judge_corpus('seed', corpus(4000, 'a/one.cinch', 'b/two.cinch'),
+                                 corpus(4000, 'a/one.cinch', 'b/two.cinch', 'c/three.cinch'))
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn('corpus (seed): 2 cases failing on the base too', done.stdout)
+        self.assertIn('corpus (seed): 2 of 4000 corpus cases failed', done.stdout)
+
+    def test_a_corpus_case_the_base_passes_fails_the_gate_by_name(self):
+        done = self.judge_corpus('stage3', corpus(4000, 'a/one.cinch', 'linking/all_programs.cinch'),
+                                 corpus(4000, 'a/one.cinch'))
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('corpus (stage3): failing with the item, not on the base: linking/all_programs.cinch',
+                      done.stdout)
+        self.assertRegex(self.calls.read_text(), r'--compiler /plain/stage3/cinch .* cinch_corpus\n')
+
+    def test_a_whole_corpus_that_holds_needs_no_base(self):
+        done = self.judge_corpus('seed', corpus(4000))
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn('corpus (seed): every case held', done.stdout)
+        self.assertEqual(self.base_runs(), 0)
+
+    def test_the_base_corpus_runs_once_per_revision(self):
+        self.judge_corpus('seed', corpus(4000, 'a/one.cinch'), corpus(4000, 'a/one.cinch'))
+        done = self.judge_corpus('seed', corpus(4000, 'a/one.cinch'), corpus(4000))
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertEqual(self.base_runs(), 1)
+
+    def test_a_failure_the_listed_cases_do_not_account_for_fails(self):
+        one = corpus(4000, 'a/one.cinch')
+        for log in ('test corpus_cases_hold_under_the_selected_frontend ... FAILED\ntest result: FAILED. 0 passed; 1 failed\n',
+                    one.replace('1 of 4000', '2 of 4000'),
+                    'test expectation_directives_parse ... FAILED\n' + one):
+            with self.subTest(log=log):
+                done = self.judge_corpus('seed', log, one)
+                self.assertEqual(done.returncode, 1, done.stdout)
+                self.assertRegex(done.stdout, 'otherwise than by the cases it lists|failing outside the corpus: expectation')
+
+    def test_the_ignored_case_test_the_stage3_runner_includes_does_not_count(self):
+        log = corpus(4000).replace('test result: ok. 1 passed', 'test one_corpus_case ... FAILED\n\nfailures:\n'
+                                   '    one_corpus_case\n\ntest result: FAILED. 1 passed; 1 failed')
+        done = self.judge_corpus('stage3', log)
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn('every case held', done.stdout)
+
+    def test_a_corpus_that_did_not_run_fails(self):
+        done = self.judge_corpus('seed', 'error: could not compile `cinch`\n')
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('the corpus did not run (seed)', done.stdout)
+
+    def test_a_corpus_case_the_base_passes_shows_in_any_suite(self):
+        for step in ('suites', 'suites3'):
+            two, one = corpus(9, 'lattice/a.cinch', 'lattice/b.cinch'), corpus(9, 'lattice/a.cinch')
+            done = self.run_suites('ffi', two, one, step=step)
+            self.assertEqual(done.returncode, 1, done.stdout)
+            self.assertIn('failing with the item, not on the base: lattice/b.cinch', done.stdout)
+            self.assertEqual(self.run_suites('ffi', one, one, step=step).returncode, 0)
+
     def test_a_suite_that_passes_whole_needs_no_base(self):
         done = self.run_suites('ffi', results(a=True, b=True))
         self.assertEqual(done.returncode, 0)
@@ -350,7 +471,6 @@ class SuitesAgainstTheBase(unittest.TestCase):
         self.assertIn('suite ffi did not run (stage3)', done.stdout)
 
 
-
 # Stand-ins for the new-tests gate's base runs. cargo, in the base's worktree: a corpus case
 # fails when its file name is in $FAKE_SEED_FAIL; a suite prints $FAKE_SEED_SUITE. The runner,
 # committed in the base: a case fails when named in $FAKE_S3_FAIL; a suite's log is $FAKE_S3_SUITE.
@@ -362,6 +482,9 @@ case "$*" in
     case " $FAKE_SEED_FAIL " in *" $(basename "$CINCH_CORPUS_CASE") "*)
       echo "test one_corpus_case ... FAILED"; echo "test result: FAILED"; exit 101;; esac
     echo "test one_corpus_case ... ok"; echo "test result: ok"; exit 0;;
+  *runtime/Cargo.toml*)
+    case "$*" in *-base/*) out="$FAKE_CRATE_BASE";; *) out="$FAKE_CRATE_ITEM";; esac
+    cat "$out"; grep -q FAILED "$out" && exit 101; exit 0;;
   *) cat "$FAKE_SEED_SUITE"; grep -q FAILED "$FAKE_SEED_SUITE" && exit 101; exit 0;;
 esac
 """
@@ -408,8 +531,7 @@ pub fn slow_one() {}
 """
 
 
-@unittest.skipUnless(shutil.which('git') and shutil.which('sha256sum'), 'needs git and sha256sum')
-class NewTestsFailOnTheBase(unittest.TestCase):
+class GateTree:
     """NEW_TESTS_GATE run locally on a two-commit tree: the base, and an item that adds a corpus
     case and #[test] fns, with stand-ins for cargo and the base's Stage 3 runner."""
 
@@ -449,26 +571,36 @@ class NewTestsFailOnTheBase(unittest.TestCase):
         self.git('add', '-A')
         self.git('commit', '-q', '-m', message)
 
-    def run_gate(self, seed_fail='', s3_fail='', seed_suite='', s3_suite='', step='new_tests'):
+    def run_gate(self, seed_fail='', s3_fail='', seed_suite='', s3_suite='', step='new_tests', crate_base='',
+                 crate_item=''):
         self.seed_suite.write_text(seed_suite)
         self.s3_suite.write_text(s3_suite)
+        crate_base_f, crate_item_f = self.seed_suite.with_name('crate-base'), self.seed_suite.with_name('crate-item')
+        crate_base_f.write_text(crate_base)
+        crate_item_f.write_text(crate_item)
         funcs = (pr.SUITES_GATE + pr.NEW_TESTS_GATE).format(TREE=self.tree, LOGS=self.logs, WORK=self.work,
                                                             SEED='/plain/stage3/cinch')
         script = (f'G="git -c safe.directory=* -C {self.tree}"\nBASE={self.base}\ncd {self.tree}\n'
                   "CASES=$($G diff --name-only --diff-filter=A $BASE -- 'seed/tests/cinch/*.cinch' "
                   "| xargs -r grep -l '^-- expect:' || true)\n"
                   "SUITES=$($G diff --name-only $BASE -- 'seed/tests/*.rs' | xargs -r -n1 basename | sed 's/[.]rs$//')\n"
-                  f'{funcs}{step}\n')
+                  f'{funcs}CRATES=$(crate_tests)\n{step}\n')
         env = {**os.environ, 'PATH': f'{self.bin}:{os.environ["PATH"]}', 'FAKE_CALLS': str(self.calls),
                'FAKE_SEED_FAIL': seed_fail, 'FAKE_S3_FAIL': s3_fail, 'FAKE_SEED_SUITE': str(self.seed_suite),
-               'FAKE_S3_SUITE': str(self.s3_suite)}
+               'FAKE_S3_SUITE': str(self.s3_suite), 'FAKE_CRATE_BASE': str(crate_base_f),
+               'FAKE_CRATE_ITEM': str(crate_item_f)}
         return subprocess.run(['bash', '-c', script], capture_output=True, text=True, env=env, check=False)
 
     def base_runs(self):
         return len(self.calls.read_text().splitlines())
 
+
+@unittest.skipUnless(shutil.which('git') and shutil.which('sha256sum'), 'needs git and sha256sum')
+class NewTestsFailOnTheBase(GateTree, unittest.TestCase):
+    """The new-tests gate over corpus cases and the seed's suites."""
+
     def test_the_new_rust_tests_are_the_added_fns_under_a_test_attribute_with_their_reasons(self):
-        done = self.run_gate(step='new_rust ffi')
+        done = self.run_gate(step='new_rust seed/tests/ffi.rs')
         self.assertEqual(done.stdout.splitlines(), ['reads_attributes\t',
                                                     'refuses_unsized\tthe refusal holds today; kept so it keeps holding',
                                                     'slow_one\t'])
@@ -551,7 +683,7 @@ class PinNote(unittest.TestCase):
             self.revs.append(subprocess.run([*git, 'rev-parse', 'HEAD'], capture_output=True, text=True,
                                             check=True).stdout.strip())
         lines = pr.CHECK.splitlines()
-        start = next(i for i, x in enumerate(lines) if 'PIN^{{commit}}' in x)
+        start = next(i for i, x in enumerate(lines) if x.startswith('if ') and 'PIN^{{commit}}' in x)
         self.note = '\n'.join(lines[start:start + 3]).replace('{{', '{').replace('}}', '}')
 
     def tearDown(self):
@@ -594,7 +726,8 @@ class LibraryArtifact(unittest.TestCase):
         lines = pr.CHECK.splitlines()
         start = next(i for i, x in enumerate(lines) if x == 'LIBART=')
         end = next(i for i, x in enumerate(lines) if x.startswith('gate bootstrap-check'))
-        self.step = '\n'.join(lines[start:end + 1]).replace('{{', '{').replace('}}', '}')
+        # The build phase's closing `fi` follows the gate.
+        self.step = '\n'.join(lines[start:end + 2]).replace('{{', '{').replace('}}', '}')
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -609,7 +742,7 @@ class LibraryArtifact(unittest.TestCase):
             '{SEED}', '/plain/stage3/cinch')
         gate = ('gate() { name=$1; shift; echo "gate $name $*"; '
                 'if [ $name = base-artifact ]; then "$@" > ' + str(self.logs) + '/$name.log; fi; }\n')
-        script = f'G="git -C {self.repo}"\nBASE={self.base}\ncd {self.repo}\n{gate}{step}\n'
+        script = f'G="git -C {self.repo}"\nBASE={self.base}\nPHASE=both\nJOBS=3\ncd {self.repo}\n{gate}{step}\n'
         return subprocess.run(['bash', '-c', script], capture_output=True, text=True, check=True).stdout
 
     def test_a_library_item_builds_the_artifact_and_bootstrap_reads_it(self):
@@ -643,8 +776,8 @@ class CacheWiring(unittest.TestCase):
     show where they run."""
 
     SANDBOX = SimpleNamespace(CACHE_TAKE='echo "take {CACHE}"',
-                              CACHE_SWEEP='echo "sweep {CACHE} cap {CACHE_GB} wait {WAIT_S}"; {GC}')
-    STAGE3 = SimpleNamespace(CACHE_WAIT_S=9, CACHE_GB=6)
+                              CACHE_SWEEP='echo "sweep {CACHE} cap {CACHE_GB}"; {GC}')
+    STAGE3 = SimpleNamespace(CACHE_GB=6)
 
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
@@ -666,7 +799,7 @@ class CacheWiring(unittest.TestCase):
         script = head.format(TREE=self.tree, CACHE=self.root / 'cache', CACHE_GB=6) + 'false\n'
         done = subprocess.run(['bash', '-c', script], capture_output=True, text=True, check=False)
         self.assertEqual(done.returncode, 1)
-        self.assertIn(f'sweep {self.root}/cache cap 6 wait 9', done.stdout)
+        self.assertIn(f'sweep {self.root}/cache cap 6', done.stdout)
         self.assertIn('gc ran, build outputs still there', done.stdout)
         self.assertFalse((self.tree / 'build').exists())
 
@@ -700,6 +833,111 @@ class Trailer(unittest.TestCase):
                          'Subject\n\nBody.\n\nReviewed-by: B <b@b>\nSigned-off-by: A <a@a>\n')
 
 
+CRATE_TEST = """// passes on base: the plain free already runs it
+#[test]
+fn plain_free_reclaims() {}
+
+#[test]
+fn fast_free_runs_the_reclaimer() {}
+"""
+
+
+@unittest.skipUnless(shutil.which('git') and shutil.which('sha256sum'), 'needs git and sha256sum')
+class NewCrateTestsFailOnTheBase(GateTree, unittest.TestCase):
+    """The new-tests gate over a crate's own tests: the item also adds seed/runtime/tests/*.rs
+    to the runtime crate (and test files the discovery must pass over)."""
+
+    def setUp(self):
+        super().setUp()
+        for d in ('seed/runtime/tests/common', 'tools/nocrate/tests'):
+            (self.tree / d).mkdir(parents=True)
+        (self.tree / 'seed/runtime/Cargo.toml').write_text('[package]\nname = "cinchruntime"\n[workspace]\n')
+        self.commit('runtime crate on the base')
+        self.base = self.git('rev-parse', 'HEAD')
+        (self.tree / 'seed/runtime/tests/finalized_fast_free.rs').write_text(CRATE_TEST)
+        (self.tree / 'seed/runtime/tests/common/mod.rs').write_text('pub fn shared() {}\n')
+        (self.tree / 'tools/nocrate/tests/loose.rs').write_text('#[test]\nfn loose() {}\n')
+        (self.tree / 'seed/tests/ffi.rs').write_text(BASE_SUITE)
+        (self.tree / 'seed/tests/cinch/attrs.cinch').unlink()
+        self.commit('item: a runtime test')
+
+    def test_a_crate_test_is_found_and_files_outside_a_crate_s_tests_are_not(self):
+        done = self.run_gate(step='echo "$CRATES"')
+        self.assertEqual(done.stdout.split(), ['seed/runtime:finalized_fast_free'])
+
+    def test_a_crate_test_failing_on_the_base_says_seed(self):
+        done = self.run_gate(crate_base=results(plain_free_reclaims=True, fast_free_runs_the_reclaimer=False),
+                             crate_item=results(plain_free_reclaims=True, fast_free_runs_the_reclaimer=True))
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn('new test seed/runtime/finalized_fast_free::fast_free_runs_the_reclaimer: fails on the base on '
+                      'seed', done.stdout)
+        self.assertIn('new test seed/runtime/finalized_fast_free::plain_free_reclaims: passes on the base on the seed, '
+                      'the one build of this crate both compilers link, as it says: the plain free already runs it',
+                      done.stdout)
+        calls = self.calls.read_text()
+        self.assertIn('--release --manifest-path', calls)
+        self.assertIn('-base/seed/runtime/Cargo.toml --test finalized_fast_free', calls)
+        self.assertNotIn('stage3', calls)
+
+    def test_a_crate_test_passing_on_the_base_fails_the_gate(self):
+        done = self.run_gate(crate_base=results(plain_free_reclaims=True, fast_free_runs_the_reclaimer=True),
+                             crate_item=results(plain_free_reclaims=True, fast_free_runs_the_reclaimer=True))
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('fast_free_runs_the_reclaimer: passes on the base on the seed, the one build of this crate both '
+                      'compilers link, so it does not test the item', done.stdout)
+
+    def test_a_crate_test_failing_with_the_item_fails_the_gate(self):
+        done = self.run_gate(crate_base=results(fast_free_runs_the_reclaimer=False),
+                             crate_item=results(fast_free_runs_the_reclaimer=False))
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('crate test seed/runtime/tests/finalized_fast_free.rs: failing with the item: '
+                      'fast_free_runs_the_reclaimer', done.stdout)
+
+    def test_the_item_s_crate_test_reaches_the_base_and_leaves_with_it(self):
+        self.run_gate(crate_base=results(fast_free_runs_the_reclaimer=False),
+                      crate_item=results(fast_free_runs_the_reclaimer=True))
+        self.assertFalse((Path(f'{self.tree}-base') / 'seed/runtime/tests/finalized_fast_free.rs').exists())
+
+
+class Phases(unittest.TestCase):
+    """CHECK's opening: the test phase runs on a tree the build phase kept, on the same base, or
+    refuses; the build phase records what the test phase reads."""
+
+    def opening(self):
+        lines = pr.CHECK.splitlines()
+        start = next(i for i, x in enumerate(lines) if x.startswith('if [ "$PHASE" = test ] || [ "$PHASE" = wide ]; then'))
+        end = next(i for i in range(start, len(lines)) if lines[i] == 'else')
+        return '\n'.join(lines[start:end]).replace('{{', '{').replace('}}', '}') + '\nfi\n'
+
+    def run_test_phase(self, built):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            if built is not None:
+                (tree / '.pr-built').write_text(built)
+            script = (f'G=git\nN=0071\nBASE=abc\nBUILT={tree}/.pr-built\nPHASE=test\n'
+                      + self.opening().replace('{TREE}', str(tree)).replace('$G log -1 --format=%h $BASE', 'echo abc')
+                      .replace("$G log -1 --format='%h %cs' $BASE", 'echo abc'))
+            return subprocess.run(['bash', '-c', script], capture_output=True, text=True, check=False)
+
+    def test_a_tree_with_no_build_is_refused(self):
+        done = self.run_test_phase(None)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('run --phase build first', done.stdout)
+
+    def test_a_tree_built_on_another_base_is_refused(self):
+        self.assertEqual(self.run_test_phase('other\n\n').returncode, 1)
+
+    def test_a_tree_built_on_the_base_is_tested(self):
+        done = self.run_test_phase('abc\n/w/provider.json\n')
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn('built tree', done.stdout)
+
+    def test_the_build_phase_keeps_its_tree_and_records_base_and_artifact(self):
+        self.assertIn("printf '%s\\n%s\\n' \"$BASE\" \"$LIBART\" > $BUILT\n  KEEP=1", pr.CHECK)
+        self.assertIn('[ "$KEEP" = 1 ] || rm -rf', pr.CHECK)
+        self.assertIn('LIBART=$(sed -n 2p $BUILT)', pr.CHECK)
+
+
 class TheBaseBuildsApart(unittest.TestCase):
     """A base run never shares the item's cargo target directory."""
 
@@ -728,6 +966,63 @@ class TheBaseBuildsApart(unittest.TestCase):
                            env=env, capture_output=True, check=True)
             self.assertEqual(Path(f'{log}.failed').read_text().split(), ['fixed'], log.read_text())
             subprocess.run(item, env=env, capture_output=True, check=True)
+
+
+@unittest.skipUnless(shutil.which('git'), 'needs git')
+class Take(unittest.TestCase):
+    """The branch take makes: the checked commits without the reason lines."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name)
+        self.git('init', '-q')
+        self.base = self.commit('base', {'src.rs': 'fn a() {}\n', 'old.cinch': '-- passes on base: upstream\'s own\nmain = 0\n'})
+
+    def git(self, *args):
+        return subprocess.run(['git', '-C', str(self.repo), '-c', 'user.name=t', '-c', 'user.email=t@t', *args],
+                              capture_output=True, text=True, check=True).stdout.strip()
+
+    def commit(self, message, files):
+        for name, text in files.items():
+            (self.repo / name).write_text(text)
+        self.git('add', '-A')
+        self.git('commit', '-q', '-m', message)
+        return self.git('rev-parse', 'HEAD')
+
+    def take(self, checked):
+        out = io.StringIO()
+        with mock.patch('sys.stdout', out):
+            return pr.without_reasons(self.repo, checked, self.base), out.getvalue()
+
+    def test_only_the_reason_lines_go_and_the_commits_stay_as_they_were(self):
+        self.commit('fix\n\nwhy', {'src.rs': 'fn a() { b() }\n'})
+        checked = self.commit('tests', {
+            'x.cinch': '-- expect: run 0\n-- passes on base: the control\n-- What it holds.\nmain = 0\n',
+            't.rs': '    // passes on base: same\n    #[test]\n    fn t() { /* passes on base: no */ }\n'})
+        taken, said = self.take(checked)
+        self.assertEqual(self.git('show', f'{taken}:x.cinch'), '-- expect: run 0\n-- What it holds.\nmain = 0')
+        self.assertIn('passes on base: no', self.git('show', f'{taken}:t.rs'))
+        self.assertIn('upstream\'s own', self.git('show', f'{taken}:old.cinch'))
+        form = '--format=%an %ae %aI %cI%n%B'
+        self.assertEqual(self.git('log', form, f'{self.base}..{taken}'), self.git('log', form, f'{self.base}..{checked}'))
+        self.assertIn('left out 2 reason lines', said)
+
+    def test_an_item_without_them_is_taken_as_checked(self):
+        # A message git commit-tree would not write back byte for byte.
+        self.commit('one', {'src.rs': 'fn a() { c() }\n'})
+        self.git('commit', '-q', '--amend', '--cleanup=verbatim', '-m', 'fix\n\n\n')
+        checked = self.git('rev-parse', 'HEAD')
+        taken, said = self.take(checked)
+        self.assertEqual(taken, checked)
+        self.assertIn('the same tree as checked', said)
+
+    def test_any_other_difference_is_refused(self):
+        checked = self.commit('fix', {'x.cinch': '-- passes on base: r\nmain = 0\n'})
+        other = self.commit('more', {'x.cinch': 'main = 1\n'})
+        with self.assertRaises(SystemExit) as e:
+            pr.only_reasons_differ(self.repo, checked, other)
+        self.assertIn('main = 1', str(e.exception))
 
 
 if __name__ == '__main__':
