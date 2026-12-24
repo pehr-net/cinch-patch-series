@@ -1,4 +1,5 @@
 -- expect: run 0
+-- passes on base: the seed accepted an index under a precondition before, and Stage 3 accepted every index; this holds that a proved index is still accepted.
 -- A caller's precondition supplies the bound; the last index, 3, is accepted.
 import data/core
 import data/machine
