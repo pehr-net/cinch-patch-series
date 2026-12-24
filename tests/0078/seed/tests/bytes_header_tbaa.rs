@@ -5,13 +5,13 @@ mod common;
 
 use common::source_frontend::emit_ir;
 
-/// The body of one unit's define (its lines between `{` and `}`).
+/// The body (the lines between `{` and `}`) of the first define whose name
+/// holds `unit`: the seed names a runtime wrapper `cinch.runtime.X`, Stage 3
+/// `cinch.typed.cinch.runtime.X` with a suffix for its calling form.
 fn body_of(ir: &str, unit: &str) -> String {
-    let quoted = format!("@\"{unit}\"(");
-    let bare = format!("@{unit}(");
     let mut lines = ir.lines();
     while let Some(l) = lines.next() {
-        if l.starts_with("define ") && (l.contains(&quoted) || l.contains(&bare)) {
+        if l.starts_with("define ") && l.split('(').next().is_some_and(|head| head.contains(unit)) {
             return lines.take_while(|l| *l != "}").collect::<Vec<_>>().join("\n");
         }
     }
