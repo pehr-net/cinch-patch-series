@@ -6,6 +6,11 @@ of a foreign import or export is refused. This patch classifies it as `Scalar(U8
 `i8 zeroext`, and where a byte comes in from C, as an export's argument or an import's result,
 `c_boundary_word` makes it 0 or 1.
 
+This change stands alone on `078988572` as `main/0063`, the form sent upstream. The series'
+forms apply on 0062, which adds beside the same lines of the seed's `codegen.rs` and
+`tests/ffi.rs`. If 0062 lands first, rebasing over it is mechanical: each conflict is two
+additions side by side, resolved by keeping both.
+
 Checked on `078988572` on chatg, with the seed halves of 0062 to 0064 applied in that order and
 no other patch, in a lane of its own (`cargo test --release --test ffi`). Both pass:
 - a. `foreign_export_takes_and_returns_bool`: from C, declaring the byte `uint8_t` so it can

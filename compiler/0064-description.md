@@ -8,6 +8,12 @@ class `Ptr`, role `owned`, no allocator. The caller reads it with `cinch_bytes_l
 entry already narrows a word result to `ptr` and checks it is not null. An import's `Bytes`
 result keeps the refusal; an export's `Bytes` parameter is 0062's.
 
+This change stands alone on `078988572` as `main/0064`, the form sent upstream. The series'
+forms apply on 0062, whose `argument-for` sits beside this patch's `result-for` in
+`foreign.cinch`, and whose tests sit beside these in the seed's `tests/ffi.rs`. If 0062 lands
+first, rebasing over it is mechanical: each conflict is two additions side by side, resolved
+by keeping both.
+
 Checked on `078988572` on chatg, with the seed halves of 0062 to 0064 applied in that order and
 no other patch, in a lane of its own (`cargo test --release --test ffi`). It runs
 `foreign_export_returns_owned_bytes` (a C fixture calls two exports, reads 3 bytes and 0 bytes
