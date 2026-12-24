@@ -46,11 +46,13 @@ Each gate prints its wall time. On success the branch is written as a git bundle
 target/pr-bundles/N.bundle (the product, a few kilobytes). However the check ends, the tree's
 build outputs are removed (working state, several gigabytes); upstream's `cache gc` keeps
 the shared build cache under 6 GiB; and it refuses to start with less than 12 GB free.
-A check holds its lane's lock (work/pr-input-LANE.lock) from before it sends the item until
-the bundle is written; a second check in the same lane refuses at once, naming the holder, and
-exits 75. Gate logs are the lane's own, in target/pr-logs-LANE. The check runs as the
-lane's own unit, so the runner's infra/stop.py lists and stops it, and the
-lock ends with it.
+A check's unit holds its lane's lock (work/pr-input-LANE.lock) from before it touches the
+lane's input until the bundle is written; a second check in the same lane refuses at once,
+naming the holder, and exits 75. The item reaches the VM in an inbox of the run's own
+(work/pr-input-in-RUN-LANE), moved into the lane's input once the lock is held. Gate logs are
+the lane's own, in target/pr-logs-LANE. The check runs as the lane's own unit, which writes to
+a log its client follows (target/unit-logs-LANE), so a cut ssh session leaves it running; the
+runner's infra/stop.py lists and stops it, and the lock ends with it.
 The commits a check makes carry the committer date of the item's last series commit (its
 patches and tests), so rechecking an unchanged item on the same upstream base gives the same
 hash; an item with uncommitted changes gets the check's own clock, and the check says so.
@@ -64,8 +66,9 @@ take copies that bundle here and fetches it into conf.PR['fork'] as branch pr/N.
 is pushed: pushing makes it public, a decision taken item by item."""
 import argparse
 import io
-import re
 import os
+import re
+import secrets
 import shlex
 import socket
 import subprocess
@@ -99,27 +102,28 @@ def runner():
     INPUT = f'{sandbox.WORK}/pr-input{sandbox.LANE}'
     BUNDLES = f'{sandbox.TARGET}/pr-bundles{sandbox.LANE}'
 
-# A check holds its lane's lock on the VM from before it writes the lane's input until its bundle
-# is written (the run line returns), so a second check in the same lane can never replace the
-# first one's input or tree. The second refuses at once, naming the holder, rather than wait an
-# hour unseen; BUSY is its exit status. The lock is fd 7 of the shell that runs PUT and RUN, so
-# it ends with that shell: when the check ends, or when the workstation's ssh is cut.
+# A check's own unit holds its lane's lock (the runner's sandbox.unit `lock`, INPUT.lock) from
+# before it touches the lane's input or tree until its bundle is written, so a second check in
+# the same lane can never replace the first one's. The second refuses at once, naming the holder,
+# rather than wait an hour unseen; BUSY is its exit status. The item reaches the VM in an inbox
+# of the run's own, which the unit moves into INPUT once it holds the lock. The unit writes to a
+# log its client follows, so a cut ssh session leaves it running, still holding the lock.
 BUSY = 75
-GUARD = """exec 7>>{LOCK}
-if ! flock -n 7; then
-  echo "busy: a check already holds this lane: $(cat {LOCK}.holder 2>/dev/null || echo 'unknown holder')"
-  exit {BUSY}
-fi
-printf '%s\\n' {HOLDER} > {LOCK}.holder
-{PUT}
-{RUN}"""
 
 
-def guarded(lock, holder, put, run):
-    """GUARD's shell text: take `lock` (refusing if it is held), name `holder` beside it, run
-    `put` (which reads the item from stdin) and then `run`, holding the lock until `run` ends."""
-    return GUARD.format(LOCK=shlex.quote(lock), HOLDER=shlex.quote(holder), BUSY=BUSY,
-                        PUT=f'{put} || {{ echo "could not send the item"; exit 1; }}', RUN=run)
+def sent(inbox):
+    """Shell text that writes the item, a tar on stdin, into `inbox`, or removes it and stops."""
+    q = shlex.quote(inbox)
+    return (f'install -d -o cinch -g cinch {q} && sudo -u cinch tar -xz --no-same-owner -C {q} '
+            f'|| {{ rm -rf {q}; echo "could not send the item"; exit 1; }}')
+
+
+def check_line(unit, inbox, holder, script):
+    """The line a check runs as root on the VM: the item into `inbox`, then the lane's own unit
+    (`unit`, the runner's sandbox.unit), which takes the lane's lock exclusive and only then
+    replaces INPUT with the inbox."""
+    take = f'rm -rf {INPUT} && mv {shlex.quote(inbox)} {INPUT}\n'
+    return sent(inbox) + '\n' + unit(sandbox.BUILD, take + script, owned=True, lock=(f'{INPUT}.lock', 'x', holder))
 
 
 def seed(stage3, stack, rev):
@@ -449,7 +453,7 @@ def main():
         payload, branch = pack(patches, tests), ''
         date = item_date(patches, tests)
         print('date:', date or "none fixed: the item has uncommitted changes, so this check's commits will not be reproduced")
-    put = f'rm -rf {INPUT} && install -d -o cinch -g cinch {INPUT} && sudo -u cinch tar -xz --no-same-owner -C {INPUT}'
+    inbox = f'{sandbox.WORK}/pr-input-in-{os.getpid()}{secrets.token_hex(2)}{sandbox.LANE}'
     author, email = conf.PR['author']
     compiler = seed(stage3, stack, conf.CINCH['commit'])
     print('seed:', compiler)
@@ -458,8 +462,10 @@ def main():
     head = f'N={n}\nSEEDTESTS={shlex.quote(" ".join(args.seed_test))}\nLIB={int(args.lib)}\nDOCS={int(n.startswith("d"))}\nAUTHOR={shlex.quote(author)}\nEMAIL={shlex.quote(email)}\nBRANCH={shlex.quote(branch)}\nDATE={shlex.quote(date)}\nPIN={shlex.quote(conf.CINCH['commit'])}\n'
     holder = (f'pr.py check {n} from {socket.gethostname()}:{REPO}, pid {os.getpid()}, '
               f'since {time.strftime("%Y-%m-%d %H:%M:%S %Z")}')
-    line = guarded(f'{INPUT}.lock', holder, put, sandbox.unit(sandbox.BUILD, head + script, owned=True))
+    line = check_line(sandbox.unit, inbox, holder, head + script)
     code = hosts.ssh(stack, 'sudo bash -c ' + shlex.quote(line), input=payload).returncode
+    if code == BUSY:
+        hosts.ssh(stack, f'sudo rm -rf {shlex.quote(inbox)}')
     sys.exit(code)
 
 
