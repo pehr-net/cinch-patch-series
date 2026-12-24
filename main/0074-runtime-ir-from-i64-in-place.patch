@@ -1,4 +1,4 @@
-From f372f0de0ffcd70b9465b921bbfaf5f7b7f36d83 Mon Sep 17 00:00:00 2001
+From c8f125d8180a6a9cd3eff25ddc475c11de67f983 Mon Sep 17 00:00:00 2001
 From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 03:55:40 -0600
 Subject: [PATCH] runtime-ir: tag a non-negative I64 as an immediate Nat in
@@ -27,7 +27,7 @@ keeps the call and the narrower bound.
  2 files changed, 17 insertions(+), 6 deletions(-)
 
 diff --git a/compiler/cinch/runtime-ir/array.cinch b/compiler/cinch/runtime-ir/array.cinch
-index 9dd0895..2123593 100644
+index 9dd0895..c83a616 100644
 --- a/compiler/cinch/runtime-ir/array.cinch
 +++ b/compiler/cinch/runtime-ir/array.cinch
 @@ -51,7 +51,8 @@ import cinch/runtime-ir/plan (
@@ -69,7 +69,7 @@ index 9dd0895..2123593 100644
      let (w5, sh) = fresh w4 "%v" in let (w6, fast-v) = fresh w5 "%v" in
      let (w7, slow-v) = fresh w6 "%v" in let (w8, res) = fresh w7 "%v" in
 -    ((insn-parts (line-label (insn2 (insn5 (line-label (insn2 (insn5 (insn5 (line-label (insn-parts (insn5 w8 "  " fits " = icmp ule i64 " value ", 4611686018427387903") ["  br i1 ", fits, ", label %", fast-l, ", label %", slow-l, ", !prof !6"]) fast-l) "  " sh " = shl i64 " value ", 1") "  " fast-v " = or i64 " sh ", 1") "  br label %" done-l) slow-l) "  " slow-v " = call i64 @cinch_nat_from_i64(i64 " value ") cold") "  br label %" done-l) done-l) ["  ", res, " = phi i64 [ ", fast-v, ", %", fast-l, " ], [ ", slow-v, ", %", slow-l, " ]"]), res)
-+    ((insn-parts (line-label (insn2 (insn5 (line-label (insn2 (insn5 (insn5 (line-label (insn-parts (insn5 w8 "  " fits " = icmp ule i64 " value ", " immediate-max) ["  br i1 ", fits, ", label %", fast-l, ", label %", slow-l, ", !prof !6"]) fast-l) "  " sh " = shl i64 " value ", 1") "  " fast-v " = or i64 " sh ", 1") "  br label %" done-l) slow-l) "  " slow-v " = call i64 @cinch_nat_from_i64(i64 " value ") cold") "  br label %" done-l) done-l) ["  ", res, " = phi i64 [ ", fast-v, ", %", fast-l, " ], [ ", slow-v, ", %", slow-l, " ]"]), res)
++    ((insn-parts (line-label (insn2 (insn5 (line-label (insn2 (insn5 (insn5 (line-label (insn-parts (insn6 w8 "  " fits " = icmp ule i64 " value ", " immediate-max) ["  br i1 ", fits, ", label %", fast-l, ", label %", slow-l, ", !prof !6"]) fast-l) "  " sh " = shl i64 " value ", 1") "  " fast-v " = or i64 " sh ", 1") "  br label %" done-l) slow-l) "  " slow-v " = call i64 @cinch_nat_from_i64(i64 " value ") cold") "  br label %" done-l) done-l) ["  ", res, " = phi i64 [ ", fast-v, ", %", fast-l, " ], [ ", slow-v, ", %", slow-l, " ]"]), res)
  -- | Inline fast Bytes access with !invariant.load, !tbaa, !prof, cold slow-path + unreachable, and optional arg0 RC drop.
  bytes-access-worker: Writer -> String -> (Writer, String)
  bytes-access-worker w op = bytes-access-worker-ex w op True
