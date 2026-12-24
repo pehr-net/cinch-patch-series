@@ -1,0 +1,12 @@
+-- expect: run 0
+-- An intrinsic that reaches the operating system, declared with its `[IO]`, is
+-- admitted and runs under an `[IO]` caller.
+import data/result
+foreign import ccall "cinch.runtime.envGet" peek: Bytes -> [IO] Result I64 Bytes
+
+main: [IO] Int
+main = do
+  found <- peek (string-to-bytes "PATH")
+  case found of
+    Ok v -> 0
+    Err _ -> 0
