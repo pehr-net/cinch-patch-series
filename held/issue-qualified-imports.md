@@ -6,51 +6,41 @@ between the rules is the issue as it would be posted. The figures under "Sources
 An earlier version asked for an import form that opens no bare names. That form already exists:
 `import X as x`, with no selection list, is qualified-only on both compilers and in the
 reference, and never meets the duplicate-name rule (probe in
-held/0073-evidence-whole-module-imports.md, r1). So there is no language change to ask for. What
-is left is a question about intent, and a small disagreement between the two compilers, which
-would go as a separate issue or as a one-cause fix.
+held/0073-evidence-whole-module-imports.md, r1). So the issue, if it goes at all, asks only
+whether a clash could be reported where an ambiguous bare name is used rather than at the
+imports. The seed and Stage 3 disagreement on the full path under an alias is friction 90, not
+part of this issue.
 
 ---
 
-**Title:** Whole-module imports plus `hiding`, or `import X as x`: which does the library intend?
+**Title:** Report a duplicate imported name where it is used bare, not at the import line?
 
 Since #349 and #352 gave the library short names under a module qualifier (`bytes/len`,
-`string/concat`), two modules imported whole often export the same short name, and D145
-refuses that at the import. There are two ways out, and the library now uses both:
+`string/concat`), two modules imported whole often export the same short name, and D108 and
+D145 refuse that at the import, whether or not the file ever uses the name bare:
 
 ```cinch
-import data/bytes hiding (set)   -- whole, minus the clash
-import data/bytes as bytes       -- qualified only
-```
-
-`design/coding-style.md` (section 2) asks callers to import qualified, `import data/hash-map as
-hash-map`, and the reference offers `import b as b` as a way out of a clash. But the library's
-own move to the short names went the other way: at 078988572, `packages/stdlib` has 1,083
-`hiding` imports in 346 files, against 6 at e5cec2255. A hiding list hides a median of 2 names so
-that the file can use a median of 1 name of that module bare, and its contents depend on what the
-file's other whole imports export, so a module that adds a name can break files that never
-mention it.
-
-Is whole-import-plus-`hiding` the intended style for library code, or a step on the way to the
-qualified style the guide describes? We are converting downstream code and would like to follow
-whichever you mean.
-
----
-
-**Title (separate, smaller):** Under `import X as Y`, the seed refuses `X`'s full path as a qualifier and Stage 3 accepts it
-
-```cinch
-import data/bytes as bytes
+import data/bytes
+import data/bytes-builder
 
 main: Int
-main = if data/bytes/len-i64 (data/bytes/new 3) == 3 then 0 else 1
+main = if bytes/len-i64 (bytes/new 3) == 3 then 0 else 1
 ```
 
-At 078988572 the seed (stage0) says "unknown name data/bytes/len-i64"; Stage 3 builds it and it
-exits 0. The reference describes `import mod as m` as "for qualified access only (`m/a`)", which
-reads as the seed's behaviour. The seed's `view_matches_qual` matches the target path only when
-the import is not alias-only; Stage 3's `qualified-imports` adds both the alias and the path.
-Which one is intended?
+```
+the name `len` is imported from both data/bytes and data/bytes-builder: rename one ... or leave one out (`import data/bytes-builder hiding (len)`)
+```
+
+`import data/bytes as bytes` avoids it, and so does `hiding`. The library chose `hiding`: at
+078988572, `packages/stdlib` has 1,083 `hiding` imports in 346 files, against 6 at e5cec2255. A
+hiding list there hides a median of 2 names so that the file can use a median of 1 name of
+that module bare. Its contents depend on what the file's other whole imports export, so a
+module that adds a name breaks files that never mention it, at their import lines.
+
+Rust and Haskell both accept two glob or whole imports of one name and refuse only an
+ambiguous use. Would you take that rule here, with the refusal naming both sources and both
+remedies at the use? Or is the eager rule deliberate (the reference: "import order never
+shadows an earlier import")? We'd follow either way.
 
 ---
 

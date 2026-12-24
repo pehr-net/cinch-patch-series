@@ -32,7 +32,9 @@ the hub for the next one rather than taking a gap.
 - n. 87: a `prim`'s row does not cover its `uses` rows (the effects audit).
 - o. 88: two imports exporting one short name, refused at the import line (cinch-postgres).
 - p. 89: no tactic proves a three-term wrapping-add identity (compression's checksum lemmas).
-- q. 90 onward: free; the hub gives the next.
+- q. 90: under `import X as Y`, the seed refuses X's full path as a qualifier and Stage 3
+  accepts it (workspace imports).
+- r. 91 onward: free; the hub gives the next.
 
 1. **`process/args` documents a call shape its type refuses.** Its doc comment in
     `packages/stdlib/effect/process.cinch` and the generated library page say "call it
@@ -1003,6 +1005,17 @@ the hub for the next one rather than taking a gap.
     assumptions, labelled so, and conformance tests them on every zlib and gzip stream.
     *Change:* `ring` over `wrapping-add-i64` and `wrapping-mul-i64` as the ring Z/2^64, or a
     `bv_decide` whose certificate covers a few dozen additions.
+
+90. **Under `import X as Y`, the seed refuses X's full path as a qualifier, and Stage 3
+    accepts it.** With `import data/bytes as bytes`, writing `data/bytes/len-i64 (data/bytes/new
+    3)`: at `078988572` the seed (stage0 of the bootstrap) says "cinch: 4:11: unknown name
+    data/bytes/len-i64", and Stage 3 builds it, and the program exits 0 (chatg, 2026-12-24,
+    held/0073-evidence-whole-module-imports.md, r1). The seed matches the target path only for
+    an import that is not alias-only (`view_matches_qual` in seed/src/check.rs); Stage 3's
+    `qualified-imports` (compiler/cinch/resolve/scope.cinch) adds both the alias and the path.
+    The reference says `import mod as m` is "for qualified access only (`m/a`)", which reads as
+    the seed's behaviour. So code that one compiler accepts, the other refuses. *Change:* one
+    rule on both compilers, after upstream says which is meant.
 
 ## To recheck on Stage 3
 
