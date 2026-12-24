@@ -1,0 +1,6 @@
+Test a constructor's proof field read across a module boundary
+
+`fixture/window` exports a type whose constructor carries `p + 4 <= n` as
+an erased proof field. A reader in another module loads 4 bytes at `p`
+from the matched field and runs to exit 0; a reader loading 4 bytes past
+it is refused at its own line.
