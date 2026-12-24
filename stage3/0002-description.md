@@ -48,4 +48,7 @@ changes. There is no seed change.
 The test is that program, as a corpus case in `seed/tests/cinch/staged_proof_imports`
 (`-- expect: run 7`, with the two fixture modules beside it).
 
-CHECKS
+Checked on this branch, on x86-64 Linux: `tooling/bootstrap.sh check -j 3` passes, and the
+case runs to exit 7 on the seed (`cargo test --test cinch_corpus`) and on Stage 3
+(`tooling/run-stage-targets.sh --stage 3`). On the base it fails on Stage 3 with the
+refusal above.
