@@ -864,6 +864,9 @@ the hub for the next one rather than taking a gap.
     the series, chatg, 2026-12-23; a nine-line candidate for the smallest program is with
     the prover session to confirm on 078988572. *Change:* scope the evidence a `decide`
     arm introduces to that arm, so later arms elaborate as if it were not there.
+    *Status:* fixed upstream, 078988572. The prover session's three versions of the
+    program (dl0 to dl2) check and build on plain 078988572 (Stage 3, chatg), the later
+    arm's binder no longer coming out as `$gadt_N`.
 
 86. **Upstream's codemod renames only inside upstream's own tree, and leaves a program the build
     refuses.** #352's `cinch fix codemod tooling/codemod/renames.json` is how a program moves to
