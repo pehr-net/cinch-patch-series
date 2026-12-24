@@ -1,0 +1,4 @@
+import n/x (g)
+
+main: Int
+main = if x/g 1 == 21 then 0 else 1
