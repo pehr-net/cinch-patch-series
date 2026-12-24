@@ -1,4 +1,4 @@
-From c787b36db5ddb8db23b93de588fc095e8b67d145 Mon Sep 17 00:00:00 2001
+From f0811af9d5b8f91b3421d1028bde92cd9b852607 Mon Sep 17 00:00:00 2001
 From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 06:18:49 -0600
 Subject: [PATCH] runtime-ir: tag a Bytes access's header load, so a payload
@@ -10,19 +10,20 @@ Bytes payload, so LLVM had to assume a store could change the header.
 In a loop of stores into one buffer, the header load, the kind test and
 the data pointer's reload therefore stayed in the loop, where a loop of
 loads over the same buffer hoists them. The header load now carries the
-header's tag, as Stage 3's other header-word accesses do, and the payload store
-cannot alias it. In a program that is not concurrent the header load is
-a plain load, so the check over a loop-invariant buffer now leaves the
-loop. The seed tags the load with its block-header tag, which its
-length and data-pointer loads already carry; its load is atomic and
-monotonic, so the tag makes both compilers describe the header alike.
+header's tag, as Stage 3's other header-word accesses do, and the
+payload store cannot alias it. In a program that is not concurrent the
+header load is a plain load, so the check over a loop-invariant buffer
+now leaves the loop. The seed tags the load with its block-header tag,
+which its length and data-pointer loads already carry; its load is
+atomic and monotonic, so the tag makes both compilers describe the
+header alike.
 ---
  compiler/cinch/runtime-ir/array.cinch | 5 ++++-
  seed/src/codegen.rs                   | 6 +++++-
  2 files changed, 9 insertions(+), 2 deletions(-)
 
 diff --git a/compiler/cinch/runtime-ir/array.cinch b/compiler/cinch/runtime-ir/array.cinch
-index 9dd0895..5401dab 100644
+index a42e9f481..3742832de 100644
 --- a/compiler/cinch/runtime-ir/array.cinch
 +++ b/compiler/cinch/runtime-ir/array.cinch
 @@ -570,7 +570,10 @@ bytes-access-worker-ex w op drop-buf =
@@ -38,7 +39,7 @@ index 9dd0895..5401dab 100644
        let (b0, ok) = fresh base "%v" in
        ((line-label (insn-parts (insn5 b0 "  " ok " = icmp eq i64 " kind ", 8") ["  br i1 ", ok, ", label %", payload-l, ", label %", slow-l, ", !prof !6"]) payload-l), p)
 diff --git a/seed/src/codegen.rs b/seed/src/codegen.rs
-index 1dcbc1c..afa1353 100644
+index 1dcbc1c64..afa13538a 100644
 --- a/seed/src/codegen.rs
 +++ b/seed/src/codegen.rs
 @@ -10340,7 +10340,11 @@ fn bytes_access_word(b: &mut Builder, cx: &LowerCx, reg: &Registry, op: BytesOp)
