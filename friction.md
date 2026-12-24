@@ -810,6 +810,7 @@ the hub for the next one rather than taking a gap.
     Huffman tables) meets the same wall. The cause is the one in 84: no refinement quantifies
     over what a `Bytes` holds, so a property of a buffer's contents can be neither read where
     a loop relies on it (here) nor stated where a loop establishes it (84).
+    *On 078988572, 2026-12-24:* open; design question. Not probed by a case: the cause is a missing form, not a refusal. reference/06 and 08 quantify over types, regions, indices and propositions, never over what a `Bytes` holds.
 68. **Stage 3's driver finds no module in `vendor/`.** After `cinch pkg install` vendors
     cinch-flatbuffers 0.1.0 into `vendor/pehr-net/cinch-flatbuffers/0.1.0/` (its manifest naming
     `flatbuffers/error.cinch` and three more), a program at the tree root importing
