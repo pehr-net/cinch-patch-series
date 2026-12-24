@@ -680,3 +680,25 @@ class CacheWiring(unittest.TestCase):
         self.assertNotIn('@TAKE@', text)
         self.assertNotIn('@SWEEP@', text)
         self.assertNotRegex(pr.CHECK, r'exec 9>[^&]')
+
+
+class Trailer(unittest.TestCase):
+    """with_trailer: an agent co-author line in a patch file never reaches a commit, and
+    conf.PR's trailer, when it is not empty, ends the message."""
+
+    def setUp(self):
+        self.saved = getattr(pr, 'conf', None)
+
+    def tearDown(self):
+        pr.conf = self.saved
+
+    def test_an_empty_trailer_adds_nothing_and_drops_an_agent_line(self):
+        pr.conf = SimpleNamespace(PR={'trailer': ''})
+        text = 'Subject\n\nBody.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n'
+        self.assertEqual(pr.with_trailer(text), 'Subject\n\nBody.\n')
+
+    def test_a_trailer_joins_the_last_trailer_block(self):
+        pr.conf = SimpleNamespace(PR={'trailer': 'Signed-off-by: A <a@a>'})
+        text = 'Subject\n\nBody.\n\nReviewed-by: B <b@b>\nCo-Authored-By: Claude X <noreply@anthropic.com>\n'
+        self.assertEqual(pr.with_trailer(text),
+                         'Subject\n\nBody.\n\nReviewed-by: B <b@b>\nSigned-off-by: A <a@a>\n')
