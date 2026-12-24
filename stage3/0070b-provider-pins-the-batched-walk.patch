@@ -1,0 +1,35 @@
+From 893770a3ce70cb2b8b9379ecc49c175e2520b6e8 Mon Sep 17 00:00:00 2001
+From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 09:00:01 +0000
+Subject: [PATCH] pins: the library provider with the batched release walk
+
+A Stage 3 program links the library provider's runtime, which the pin
+names by revision. The provider now names the previous commit, whose
+release walk frees its small blocks in one batch, with the source hash
+the bootstrap's collect_seed_sources gives for it.
+---
+ compiler/pins/library-provider.lock.json | 10 +++++-----
+ 1 file changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/compiler/pins/library-provider.lock.json b/compiler/pins/library-provider.lock.json
+index 85c093d..c557cbb 100644
+--- a/compiler/pins/library-provider.lock.json
++++ b/compiler/pins/library-provider.lock.json
+@@ -1,9 +1,9 @@
+ {
+-  "commit": "ca54f944025bfda0c44a1cbd3643fc27978bfa5b",
+-  "description": "ABI 10 library-provider with qualified library names, typeclass-based prelude folds and corrected C-to-tailcc calls.",
+-  "revision": "ca54f944025bfda0c44a1cbd3643fc27978bfa5b",
++  "commit": "719f3dd7208f4b998c848a0b111102a43473425e",
++  "description": "ABI 10 library-provider whose release walk frees its small blocks in one batch.",
++  "revision": "719f3dd7208f4b998c848a0b111102a43473425e",
+   "runtime_abi": 10,
+   "schema": 1,
+-  "source_hash": "ce04265d20cfb743cff4e3ceac2cdc2f518218b7beba4b1d4636adb3befc4931",
+-  "source_sha256": "ce04265d20cfb743cff4e3ceac2cdc2f518218b7beba4b1d4636adb3befc4931"
++  "source_hash": "e9ac3b3c7184466796337110efb0bcd2e41b67657723cf56957546f2043bbaa7",
++  "source_sha256": "e9ac3b3c7184466796337110efb0bcd2e41b67657723cf56957546f2043bbaa7"
+ }
+-- 
+2.53.0
+
