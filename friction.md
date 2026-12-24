@@ -1102,8 +1102,7 @@ the hub for the next one rather than taking a gap.
     the seed's behaviour. So code that one compiler accepts, the other refuses. *Change:* one
     rule on both compilers, after upstream says which is meant.
 
-91. **Stage 3 does not know a type alias imported from the library: `InRange` is an unknown
-    type.** At `078988572`, this program is refused by Stage 3 with "bootstrap.check:3:15:
+91. **Stage 3 does not know the library's `InRange` alias: it is an unknown type.** At `078988572`, this program is refused by Stage 3 with "bootstrap.check:3:15:
     unknown type i.algebra$2farithmetic$2eInRange (unknown type constructor or unbound type
     variable: ...)" and run to exit 0 by the seed (stage0), chatg, 2026-12-24:
 
@@ -1121,10 +1120,25 @@ the hub for the next one rather than taking a gap.
     refused the same way. The same alias declared in the program (`type Within (lo: Int) (hi:
     Int) a = { x: a | lo <= x && x <= hi }`) builds on both. So every library module that
     states a result with `InRange` cannot be compiled from source by Stage 3:
-    `data/time/weekday` (reached through `text/time/duration`) stops at its line 72. Not yet
-    known: whether a plain imported alias (`data/sql/kernel`'s `TxKernelPod = U32`) or an alias
-    exported by a module of the program fails too. *Change:* Stage 3 resolves an imported
-    type alias as the seed does.
+    `data/time/weekday` (reached through `text/time/duration`) stops at its line 72.
+
+    How far it reaches, on cincha, 2026-12-24 (each case run to exit 0 by the seed):
+    - a. An alias exported by a module of the program resolves. `type Count = U32` and the
+      same `Within` as above, exported from `units/count` and imported plainly, both build
+      and run on Stage 3.
+    - b. The library's plain alias resolves. A program naming `data/sql/kernel`'s
+      `TxKernelPod = U32`, bare or qualified, passes the check. It then stops at
+      "bootstrap.object: source and provider symbols collide" while compiling
+      `data/sql/kernel`, and a program that imports the module without naming the alias
+      stops there too. That is a separate fault, not this one.
+    - c. The library's `NonZero a` (the same module, no `Int` parameters) resolves as a type.
+      `three: Int -> NonZero I64` is refused later, at `==`, with "no instance for Eq refine
+      (r :: I64) with NonZero integer-index r". `Within` from the program passes the same
+      comparison, so this is a second difference from the seed, not yet reduced.
+
+    So the unknown type is the library alias with `Int` parameters. `InRange` is the only
+    one in the library. *Change:* Stage 3 resolves an imported type alias with value
+    parameters as it resolves one declared in the program.
 
 93. **`export module X` re-exports only the names of X its own module imported.** At
     `078988572`, module `p/m` has `import p/x (foo)` and `export module p/x`, and `p/x` exports
