@@ -25,7 +25,7 @@ type mismatch: expected Int, found I64
 ill-sorted proof predicate
 ```
 
-This reproduces on `078988572`. The signature reader behind the plain case,
+This reproduces on `dd48b4847`. The signature reader behind the plain case,
 `lookup-bv-index-sig`, reads only a plain arrow whose parameters are words or records of words,
 so it declines `len`'s quantified type, and the call falls through to a general index read at the
 predicate's `Int` sort, where `len`'s `I64` result does not fit. The seed accepts the
@@ -44,13 +44,10 @@ is not read by the new path. The application's head names the function alone, no
 instantiation, so `len b` is one term whatever region `b` lives in. That is sound because the
 instantiation is erased: the same function applied to the same arguments gives the same word.
 
-Nothing in the repository changes behaviour: no declaration in the tree calls a quantified function
-in a precondition, since Stage 3 refuses one today.
+The new path is reached only where today's reading of the call has already reported an error, so a
+declaration that checks today is read as before. A list measure such as `length-nat xs`, itself a
+quantified function, is one of those.
 
 Tests: `seed/tests/cinch/quantified_precondition_calls/`, two cases: the quantified declaration
-above and the plain one before it, both checking on the seed and on Stage 3. On plain `078988572`
+above and the plain one before it, both checking on the seed and on Stage 3. On plain `dd48b4847`
 the quantified one checks on the seed and is refused on Stage 3; the plain one checks on both.
-
-Checked on `078988572`: `tooling/bootstrap.sh --seed-stage3 auto check` as AGENTS.md gives it, with
-plain `078988572`'s Stage 3 named as the seed in place of `auto` (its stages, fixed point, smokes and
-interface self-check), and the two cases on the seed and on Stage 3, all passing.
