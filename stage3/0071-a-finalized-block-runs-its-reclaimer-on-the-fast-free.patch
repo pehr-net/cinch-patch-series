@@ -1,4 +1,4 @@
-From c7301af1bc926ea93e2628acbc7000e353ee3d6b Mon Sep 17 00:00:00 2001
+From b0717b1753cd55ef22ef1080007e833586bdd1ac Mon Sep 17 00:00:00 2001
 From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 10:00:00 +0000
 Subject: [PATCH] Run a finalized block's reclaimer when the small heap frees
@@ -18,27 +18,28 @@ is returned to its page without finalizing: its reclaimer never runs, and
 the reclaimer closure and the payload stay live. A program that wraps a
 file or a foreign handle in `Managed` never releases it.
 
-A program shows it: a `Managed` value whose reclaimer sets a byte the
-program reads after the value is gone reads 0, and under
-`CINCH_LEAK_CHECK=1` the run reports the reclaimer and payload as leaked.
-With `CINCH_RC_DEBUG=1`, which turns the fast free off, it reads 1 and
-leaks nothing.
+With `CINCH_LEAK_CHECK=1` a program built against this runtime reports the
+reclaimer closure and payload as leaked; with `CINCH_RC_DEBUG=1`, which
+turns the fast free off, the reclaimer runs.
 
 Both fast paths now leave a finalized block to `dispose`, as they already
 leave an escaped one. Nothing else changes: other kinds keep the fast
 free, and a finalized block's release is the one `dispose` already does.
 
-The existing stress test, published_finalizer_and_payload_survive_concurrent_last_drops,
-runs in the library's test process, where any test that installs an
-arena, pool or allocator hook switches the fast free off for the whole
-process, so whether its releases reach the fast path depends on which
-tests ran before it. In a full `cargo test --lib` it passes; run on its
-own (`cargo test --lib published_finalizer`) it fails its reclaimer
-count without this change. The new test, finalized_fast_free.rs, runs in a process
-of its own, as small_heap.rs does, so the fast free is on, and checks the
-reclaimer and the live block count for a finalized block released as a
-root, as a constructor's field and through `cinch_free`. It fails without
-the change.
+The existing stress test,
+`published_finalizer_and_payload_survive_concurrent_last_drops`, runs in
+the library's test process. The first arena, pool or allocator hook any
+test installs turns the fast free off for the rest of that process, so in
+a full `cargo test --lib` the stress test's releases take the slow path
+and it passes. Run alone (`cargo test --lib published_finalizer`), it
+reaches the fast free and fails its reclaimer count without this change.
+
+The new test, finalized_fast_free.rs, runs in a process of its own, as
+small_heap.rs does, so the fast free is on, and checks the reclaimer and
+the live block count for a finalized block released as a root, as a
+constructor's field and through `cinch_free`. It fails without the change.
+Run it with `cargo test --manifest-path seed/runtime/Cargo.toml --test
+finalized_fast_free`.
 
 Programs that Stage 3 builds link the runtime of the pinned library
 provider, so they reclaim a finalized block on this path once that pin
