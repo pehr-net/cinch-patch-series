@@ -204,7 +204,7 @@ def seed(stage3, stack, rev):
 # a suite file may already fail tests on the base revision, and an item that touches it reruns the
 # whole file. A suite passes when the item fails no test the base passes; a test the base lacks
 # (one the item adds, or every test of a suite it adds) must pass, and a suite that does not run
-# fails. Base results are kept per base revision in {WORK}/pr-base-suites/BASE-own/KIND-SUITE.failed
+# fails. Base results are kept per base revision in {WORK}/pr-base-suites/BASE-own/KIND-SUITE.fails
 # (KIND seed or stage3; a cache: the failing test names, one per line, written whole by rename),
 # built only when the item's run has a failure, from a worktree of the base beside the check's
 # tree with a target directory of its own, TREE-base-target. cargo takes two checkouts in one
@@ -214,10 +214,25 @@ def seed(stage3, stack, rev):
 # 14 days are removed. The tests failing on both are reported by name. Each suite's whole output
 # is kept in {LOGS}/suite-KIND-SUITE.log, the Stage 3 one copied out of the build tree the check
 # removes, so a failing test's own lines can be read after the check ends; a check replaces the
-# logs of the suites it runs.
+# logs of the suites it runs. A corpus case a test lists as failing counts beside the test, by its
+# SUITE/CASE.cinch, so a case newly broken shows behind one the base fails.
 SUITES_GATE = """BASES={WORK}/pr-base-suites
+failed_cases() {{
+  grep -oE '^[^/ :]+/[^ :]+[.]cinch: ' "$1" | sed 's/: $//' | LC_ALL=C sort -u
+}}
 failed_tests() {{
-  grep -E '^test .+ \\.\\.\\. FAILED$' "$1" | sed -E 's/^test (.+) \\.\\.\\. FAILED$/\\1/' | LC_ALL=C sort -u
+  {{ grep -E '^test .+ \\.\\.\\. FAILED$' "$1" | sed -E 's/^test (.+) \\.\\.\\. FAILED$/\\1/' || true
+    failed_cases "$1"; }} | LC_ALL=C sort -u
+}}
+# unnamed LOG: says so, and holds, when the corpus test counts more failing cases than it names, or
+# fails counting none.
+unnamed() {{
+  local said
+  said=$(sed -nE 's/^([0-9]+) of [0-9]+ corpus cases failed.*/\\1/p' $1 | head -n 1)
+  if [ "$(failed_cases $1 | wc -l)" -lt "${{said:-0}}" ] \\
+    || {{ [ -z "$said" ] && grep -qE '^( +|test )corpus_cases_hold_under_the_selected_frontend( [.]{{3}} FAILED)?$' $1; }}; then
+    tail -n 40 $1; echo "the corpus failed otherwise than by the cases it lists"
+  else return 1; fi
 }}
 ran() {{
   [ -f "$1" ] && grep -q '^test result: ' "$1"
@@ -233,7 +248,7 @@ base_run_stage3() {{
   rm -f $2.runner
 }}
 base_failed() {{
-  f=$BASES/$BASE-own/$1-$2.failed
+  f=$BASES/$BASE-own/$1-$2.fails
   [ -f "$f" ] && return 0
   mkdir -p $BASES/$BASE-own
   find $BASES -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {{}} + 2>/dev/null || true
@@ -251,11 +266,12 @@ judge() {{
   if ! ran $3; then
     [ -f $3 ] && tail -n 40 $3; echo "suite $2 did not run ($1)"; return 1
   fi
+  if unnamed $3; then return 1; fi
   failed_tests $3 > $3.failed
   if [ -s $3.failed ]; then
     base_failed $1 $2 || return 1
-    both=$(LC_ALL=C comm -12 $3.failed $BASES/$BASE-own/$1-$2.failed | tr '\\n' ' ')
-    new=$(LC_ALL=C comm -23 $3.failed $BASES/$BASE-own/$1-$2.failed | tr '\\n' ' ')
+    both=$(LC_ALL=C comm -12 $3.failed $BASES/$BASE-own/$1-$2.fails | tr '\\n' ' ')
+    new=$(LC_ALL=C comm -23 $3.failed $BASES/$BASE-own/$1-$2.fails | tr '\\n' ' ')
     [ -z "$both" ] || echo "suite $2 ($1): failing on the base too: $both"
     if [ -n "$new" ]; then echo "suite $2 ($1): failing with the item, not on the base: $new"; return 1; fi
   fi
@@ -268,9 +284,6 @@ judge() {{
 # run that fails without naming as many cases as it counts, or by another test, fails the gate;
 # one_corpus_case does not count, since the Stage 3 runner runs it (--include-ignored) without the
 # case it needs.
-failed_cases() {{
-  grep -oE '^[^ :]+[.]cinch: ' "$1" | sed 's/: $//' | LC_ALL=C sort -u
-}}
 base_corpus_failed() {{
   f=$BASES/$BASE-own/$1-corpus.failed
   [ -f "$f" ] && return 0
@@ -288,12 +301,9 @@ judge_corpus() {{
     [ -f $2 ] && tail -n 40 $2; echo "the corpus did not run ($1)"; return 1
   fi
   failed_cases $2 > $2.failed
-  said=$(sed -nE 's/^([0-9]+) of [0-9]+ corpus cases failed.*/\\1/p' $2 | head -n 1)
-  other=$(failed_tests $2 | grep -vxE 'corpus_cases_hold_under_the_selected_frontend|one_corpus_case' | tr '\\n' ' ' || true)
-  if [ -n "$other" ] || [ "$(wc -l < $2.failed)" -lt "${{said:-0}}" ] \\
-    || {{ [ -z "$said" ] && grep -qE '^( +|test )corpus_cases_hold_under_the_selected_frontend( [.]{{3}} FAILED)?$' $2; }}; then
-    tail -n 40 $2; echo "corpus ($1): failed otherwise than by the cases it lists: $other"; return 1
-  fi
+  if unnamed $2; then return 1; fi
+  other=$(failed_tests $2 | LC_ALL=C comm -23 - $2.failed | grep -vxE 'corpus_cases_hold_under_the_selected_frontend|one_corpus_case' | tr '\\n' ' ' || true)
+  [ -z "$other" ] || {{ tail -n 40 $2; echo "corpus ($1): failing outside the corpus: $other"; return 1; }}
   if [ -s $2.failed ]; then
     base_corpus_failed $1 || return 1
     both=$(LC_ALL=C comm -12 $2.failed $BASES/$BASE-own/$1-corpus.failed | wc -l)

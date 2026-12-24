@@ -392,7 +392,7 @@ class SuitesAgainstTheBase(unittest.TestCase):
             with self.subTest(log=log):
                 done = self.judge_corpus('seed', log, one)
                 self.assertEqual(done.returncode, 1, done.stdout)
-                self.assertIn('failed otherwise than by the cases it lists', done.stdout)
+                self.assertRegex(done.stdout, 'otherwise than by the cases it lists|failing outside the corpus: expectation')
 
     def test_the_ignored_case_test_the_stage3_runner_includes_does_not_count(self):
         log = corpus(4000).replace('test result: ok. 1 passed', 'test one_corpus_case ... FAILED\n\nfailures:\n'
@@ -405,6 +405,14 @@ class SuitesAgainstTheBase(unittest.TestCase):
         done = self.judge_corpus('seed', 'error: could not compile `cinch`\n')
         self.assertEqual(done.returncode, 1)
         self.assertIn('the corpus did not run (seed)', done.stdout)
+
+    def test_a_corpus_case_the_base_passes_shows_in_any_suite(self):
+        for step in ('suites', 'suites3'):
+            two, one = corpus(9, 'lattice/a.cinch', 'lattice/b.cinch'), corpus(9, 'lattice/a.cinch')
+            done = self.run_suites('ffi', two, one, step=step)
+            self.assertEqual(done.returncode, 1, done.stdout)
+            self.assertIn('failing with the item, not on the base: lattice/b.cinch', done.stdout)
+            self.assertEqual(self.run_suites('ffi', one, one, step=step).returncode, 0)
 
     def test_a_suite_that_passes_whole_needs_no_base(self):
         done = self.run_suites('ffi', results(a=True, b=True))
