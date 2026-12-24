@@ -965,10 +965,15 @@ the hub for the next one rather than taking a gap.
     Every port migrated to plain imports meets it, since the migration turns an import list of
     old names into a plain import of the module (entry 86): cinch-postgres's kernels did, and
     Arrow's gold stopped on `data/string` beside `data/bytes`, `data/bytes/build` and `data/nat`.
-    *Workaround:* `import data/string hiding (compare, concat, ...)` on the second import, as
-    upstream's own modules do (`crypto/ml-dsa`, `compiler/cinch/ownership`,
-    `compiler/cinch/parse/retired`). *Change:* a clash reported where an unqualified use is
-    ambiguous, not where the imports meet, so a file that names them qualified builds.
+    *Workaround:* import a module the file reaches only through its qualifier as an alias,
+    `import data/string as string`, which opens no bare names (Stage 3's resolve/scope.cinch:
+    "Qualified-only aliases add no bare names"), so `string/concat` still resolves and nothing
+    clashes; Arrow needed no other change. Where some of a module's names are wanted bare,
+    `import data/string hiding (compare, concat, ...)` on the second import, as upstream's own
+    modules do (`crypto/ml-dsa` pairs the two, `compiler/cinch/ownership`,
+    `compiler/cinch/parse/retired`); a hidden name is gone under the qualifier too. *Change:*
+    none needed now the alias form is known; a clash reported at an ambiguous bare use rather
+    than at the imports would spare the files that never use the name bare.
 
 ## To recheck on Stage 3
 

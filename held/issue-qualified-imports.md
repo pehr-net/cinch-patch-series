@@ -1,6 +1,13 @@
 # Draft issue: whole-module imports after the qualified library names
 
-A draft for upstream, not sent; Pehr decides whether and when it goes. The text between the rules
+A draft for upstream, not sent; Pehr decides whether and when it goes.
+
+**Correction before any use (2026-12-24):** option a already exists. `import X as x` with no
+selection list opens no bare names (compiler/cinch/resolve/scope.cinch, `bare-imports`:
+"Qualified-only aliases add no bare names"), and crypto/ml-dsa uses it beside its hiding
+lists. Arrow cleared every clash with it. The Sources line below saying an alias still opens
+the names bare is wrong; the issue, if it goes at all, would ask only about option b or about
+which form upstream means programs to use. The text between the rules
 is the issue as it would be posted. The figures under "Sources" stay here.
 
 ---
