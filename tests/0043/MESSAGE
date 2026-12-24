@@ -1,0 +1,8 @@
+tests: ML-DSA's keys and signatures are unchanged by the branch-free helpers
+
+For each parameter set, SHA3-256 over the public key, private key, a
+deterministic and a hedged signature from the zero seed equals the digest the
+stdlib gave before 0043, whose deterministic signatures equal RustCrypto's
+ml-dsa 0.1.3. ACVP (1335 cases) and the absence of secret-dependent jumps at
+--opt 0 and --opt 2 are checked in cinch-ml-dsa (ct/branches.py). Exit 0 on
+the seed and on Stage 3.

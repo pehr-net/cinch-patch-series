@@ -13,33 +13,33 @@ import data/result
 import data/string
 import text/sha3
 
-same: Result MlDsaError Bytes -> Result MlDsaError Bytes -> Bool
+same: Result ml-dsa/Error Bytes -> Result ml-dsa/Error Bytes -> Bool
 same x y = case x of
   Ok a -> (case y of
-    Ok b -> bytes-content-eq a b
+    Ok b -> bytes/content-eq a b
     Err _ -> False)
   Err _ -> False
 
-check: MlDsaParameters -> Int -> Int
-check p code = case mldsa-key-from-seed p (bytes-new 32) of
+check: ml-dsa/Parameters -> Int -> Int
+check p code = case mldsa-key-from-seed p (bytes/new 32) of
   Err _ -> code
   Ok sk ->
     let
       pk = mldsa-public-key-of sk
-      msg = string-to-bytes "the message"
-      ctx = string-to-bytes "ctx"
-      m-prime = bytes-concat [bytes-from-list [0, 3], ctx, msg]
+      msg = string/to-bytes "the message"
+      ctx = string/to-bytes "ctx"
+      m-prime = build/concat [bytes/from-list [0, 3], ctx, msg]
       mu = mldsa-message-representative pk m-prime
-      rnd = bytes-new 32
+      rnd = bytes/new 32
       pure = mldsa-sign-deterministic sk msg ctx
       internal = mldsa-sign-internal sk m-prime rnd
       from-mu = mldsa-sign-mu sk mu rnd
-      ph = sha3-sum512 msg
+      ph = sha3/sum512 msg
       hashed = mldsa-hash-sign-deterministic sk ph ctx MlDsaPreHashSha3x512
-      short-ph = case mldsa-hash-sign-deterministic sk (bytes-new 63) ctx MlDsaPreHashSha3x512 of
+      short-ph = case mldsa-hash-sign-deterministic sk (bytes/new 63) ctx MlDsaPreHashSha3x512 of
         Err (MlDsaInvalidDigestSize n) -> n == 63
         _ -> False
-      short-mu = case mldsa-sign-mu sk (bytes-new 63) rnd of
+      short-mu = case mldsa-sign-mu sk (bytes/new 63) rnd of
         Err (MlDsaInvalidMuSize n) -> n == 63
         _ -> False
     in if not (same pure internal) then code + 1
@@ -48,14 +48,14 @@ check p code = case mldsa-key-from-seed p (bytes-new 32) of
       Err _ -> code + 3
       Ok sig ->
         if not (mldsa-verify pk msg ctx sig && mldsa-verify-internal pk m-prime sig && mldsa-verify-mu pk mu sig) then code + 4
-        else if mldsa-verify-mu pk (bytes-new 63) sig then code + 5
+        else if mldsa-verify-mu pk (bytes/new 63) sig then code + 5
         else if not short-mu then code + 6
         else case hashed of
           Err _ -> code + 7
           Ok hsig ->
             if not (mldsa-hash-verify pk ph ctx MlDsaPreHashSha3x512 hsig) then code + 8
             else if mldsa-hash-verify pk ph ctx MlDsaPreHashSha512 hsig then code + 9
-            else if mldsa-hash-verify pk ph (string-to-bytes "other") MlDsaPreHashSha3x512 hsig then code + 10
+            else if mldsa-hash-verify pk ph (string/to-bytes "other") MlDsaPreHashSha3x512 hsig then code + 10
             else if mldsa-verify pk msg ctx hsig then code + 11
             else if not short-ph then code + 12
             else 0
