@@ -27,7 +27,7 @@ index d6d4e9a68..c3758469f 100644
  -- thousands of dead `.object-closure`, `.app`, and `.lent` stubs for
 --- module-private helpers.
 +-- module-private helpers. When the contexts name this compile's modules, a
-+-- definition of any other module (an imported body a proof unfolds) is not a
++-- definition of any other module (an imported body a proof names) is not a
 +-- root: its own module's object provides it. With no contexts every
 +-- definition is a candidate.
  context-field: String -> Json -> Json

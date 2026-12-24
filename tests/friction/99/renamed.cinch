@@ -1,0 +1,5 @@
+import m/x as mx
+import n/x (f)
+
+main: Int
+main = if f 1 == 11 && mx/h 1 == 3 then 0 else 1

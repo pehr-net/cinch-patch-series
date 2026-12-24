@@ -1,4 +1,5 @@
 -- expect: run 0
+-- passes on base: the helpers change how the arithmetic runs, not what it computes, so the base gives these digests too; this holds them unchanged under the branch-free forms, and ct/branches in cinch-ml-dsa is what fails without the change.
 -- Keys and signatures are unchanged by the branch-free modular helpers: for each
 -- parameter set, SHA3-256 of pk || sk || deterministic signature || hedged signature
 -- (randomness SHA3-256 of "rnd") for the key from the zero seed equals the digest the
@@ -33,7 +34,7 @@ digest p = case mldsa-key-from-seed p (bytes/new 32) of
     in sha3/sum256 (build/concat [mldsa-public-key-bytes (mldsa-public-key-of sk), mldsa-private-key-bytes sk, det, hedged])
 
 check: ml-dsa/Parameters -> String -> Int -> Int
-check p want code = if string-eq (hex/encode (digest p)) want then 0 else code
+check p want code = if hex/encode (digest p) == want then 0 else code
 
 main: [IO] Int
 main =
@@ -41,4 +42,4 @@ main =
     a = check MlDsa44 "beb4f5e41238a59489bd3a387a7a368d4de4a31be633ad58ad47a09766692672" 1
     b = check MlDsa65 "d50dd316a508ec9d66cec9718d1205aa94e898e336d3432d19a9a77f7a1e2071" 2
     c = check MlDsa87 "b44f276d5645c13392ec687e7d6d80eba7035511586f8ea3ffa695deee3836fc" 3
-  in if a != 0 then a else if b != 0 then b else c
+  in if a == 0 then (if b == 0 then c else b) else a
