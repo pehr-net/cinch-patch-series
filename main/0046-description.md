@@ -23,7 +23,12 @@ Measured with the two reads written this way in a loop that sums the u16 fields 
 buffer, at `--opt 2` on `078988572` (callgrind, x86-64): 26 instructions a field, against
 31 for two separately guarded `get-u8-at` reads, the loop's own counter included in both.
 
-CHECKS
+Checked on main `078988572` (x86-64 Linux):
+- `tooling/bootstrap.sh --seed-stage3 check`, with a base artifact built from this branch
+  (`tooling/build_base_artifact.sh`, passed as `--library-artifact`), since the change is in
+  `packages/stdlib`;
+- both cases through `cargo test --test cinch_corpus` on the seed;
+- both cases on Stage 3 through `tooling/run-stage-targets.sh --stage 3` with the same artifact.
 
 A question for review: should this be a runtime access of its own, like `bytesLoadLe32At`?
 That would make it one 16-bit load, about three instructions fewer than the two byte loads
