@@ -30,7 +30,8 @@ the hub for the next one rather than taking a gap.
 - l. 82 and 83: the cinch-ports kit's effects check (the interface it reads).
 - m. 86: upstream's codemod outside upstream's tree (cinch-parquet).
 - n. 87: a `prim`'s row does not cover its `uses` rows (the effects audit).
-- o. 88 onward: free; the hub gives the next.
+- o. 88: two imports exporting one short name, refused at the import line (cinch-postgres).
+- p. 89 onward: free; the hub gives the next.
 
 1. **`process/args` documents a call shape its type refuses.** Its doc comment in
     `packages/stdlib/effect/process.cinch` and the generated library page say "call it
@@ -953,6 +954,21 @@ the hub for the next one rather than taking a gap.
     and checks with a build and `portkit/oldnames.py --code`. *Change:* the codemod run against
     the new library from a manifest of old names (or from the interfaces), and qualifying or
     adding `hiding` where its renames meet, so a program it writes builds.
+
+88. **Two imported modules that export one short name are refused at the import line, used or
+    not.** At `078988572` `data/bytes` and `data/bytes-builder` both export `len` and `new`, and
+    `data/string` exports names that `data/bytes`, `data/bytes/build`, `data/bytes-builder` and
+    `data/nat` export too (`compare`, `concat`, `find-byte-from`, `from-i64`, `get-u8-at`,
+    `load-le64-at`, `Sink` and more). A file importing both unqualified fails "the name `len` is
+    imported from both data/bytes and data/bytes-builder", once per name, though it calls every
+    one qualified (`bytes/len`) or not at all (cinch-postgres's kernels, chatg, 2026-12-24).
+    Every port migrated to plain imports meets it, since the migration turns an import list of
+    old names into a plain import of the module (entry 86): cinch-postgres's kernels did, and
+    Arrow's gold stopped on `data/string` beside `data/bytes`, `data/bytes/build` and `data/nat`.
+    *Workaround:* `import data/string hiding (compare, concat, ...)` on the second import, as
+    upstream's own modules do (`crypto/ml-dsa`, `compiler/cinch/ownership`,
+    `compiler/cinch/parse/retired`). *Change:* a clash reported where an unqualified use is
+    ambiguous, not where the imports meet, so a file that names them qualified builds.
 
 ## To recheck on Stage 3
 
