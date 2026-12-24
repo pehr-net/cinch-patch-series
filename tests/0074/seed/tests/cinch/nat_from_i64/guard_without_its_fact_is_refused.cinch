@@ -1,4 +1,5 @@
 -- expect: refuse "the obligation `0 <= "
+-- passes on base: the precondition was enforced before; in-place tagging is exact only because no negative I64 reaches the conversion, which this holds.
 -- Without `0 <= j` in scope, `from-i64 j` has no evidence for its
 -- precondition, so a negative `j` never reaches the conversion.
 import data/nat (from-i64)

@@ -1,4 +1,5 @@
 -- expect: run 0
+-- passes on base: the conversion was exact before through the runtime call; this holds it exact now that a 64-bit target tags every non-negative I64 in place, at 2^62 - 1, 2^62 and 2^63 - 1.
 -- The guard form `from-i64 j <= from-i64 n - 4` under `0 <= j && 4 <= n`
 -- decides exactly the bound `j + 4 <= n`, at the smallest and largest
 -- lengths, and `from-i64` keeps the value across the whole `I64` range,
