@@ -1,8 +1,7 @@
-From 6d6c8d06357bf18cb5f31715184207eef579d6d2 Mon Sep 17 00:00:00 2001
+From ae0eb34f234b04fbf104cb41558534c3943bae87 Mon Sep 17 00:00:00 2001
 From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 15:43:24 -0600
-Subject: [PATCH 3/3] pkg: `install --locked` refuses a lock that does not
- match
+Subject: [PATCH] pkg: `install --locked` refuses a lock that does not match
 
 Reference 29 says `cinch pkg install --locked` "refuses any lockfile
 modification, failing cleanly when a path dependency's content hash has
@@ -13,12 +12,15 @@ installed nothing, comparing the lock with neither package.toml nor any
 source. It now checks, before writing anything, that every dependency
 package.toml declares has a lock entry naming the same source, and that
 each path or git source has the content identity the lock records, then
-installs; a mismatch is refused in the seed's words. A git source's lock
-entry is compared before anything is fetched, and its identity is read
-from the checkout `git-checkout` (the store's git cache, so this patch
-applies on 0038) gives. tooling/tests/test_stage3_pkg_locked.rs covers a
-matching lock, a missing lock, an unlocked dependency, a changed path,
-changed content, and a changed git rev with the remote gone.
+installs; a mismatch is refused in the seed's words. A vendored copy
+that differs from the lock is not refused: the install rewrites
+`vendor/` from the checked source, as the seed's does, and `cinch pkg
+verify` is what refuses that drift. A git source's lock entry is
+compared before anything is fetched, and its identity is read from the
+checkout `git-checkout` (the store's git cache, so this patch applies on
+0038) gives. tooling/tests/test_stage3_pkg_locked.rs covers a matching
+lock, a missing lock, an unlocked dependency, a changed path, changed
+content, and a changed git rev with the remote gone.
 
 Reproduction (before: "locked lockfile OK (1 package(s))", exit 0;
 after: "--locked: path dependency is dirty: .cinchlock records

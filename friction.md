@@ -540,6 +540,31 @@ this one only once they reproduce on Stage 3.
     Addressed by the cinch-compression port, not by a patch to the stdlib; reported
     upstream as a problem only if Pehr sends it (`reports/`).
 
+52. **`cinch pkg` resolves a path dependency against the working directory, not the manifest.**
+    Reference 29 says a path source's "Directory resolved relative to the declaring manifest",
+    and the seed does so (`resolve_dependency_dir` on the manifest's directory); Stage 3 hands
+    the path to `install-local-dir` as written, so it is read against wherever `cinch pkg` runs.
+    With `app/package.toml` declaring `"acme/greet" = { path = "../greet" }` and `greet/` beside
+    `app/`, `cinch pkg install --project app` run from their parent refuses with "path package
+    ../greet has no package.toml manifest"; run from `app/` it installs. Stage 3 with 0037 to
+    0039 on main e90a92023, cincha, 2026-12-23. Does not touch cinch-arrow's dependency on
+    cinch-flatbuffers, a git source, so no patch is proposed for now.
+53. **`cinch pkg install` installs a project's own dependencies and none of theirs.** Reference
+    29's `cinch pkg` "resolves closures", and the seed's `plan_packages` walks each package's own
+    dependencies; Stage 3 installs only the entries of the project's manifest. With `app` on
+    `{ path = "../mid" }` and `mid` on `{ path = "../leaf" }`, `cinch pkg install` in `app/` prints
+    "installed acme/mid 0.1.0" and vendors `mid` alone; `leaf` is neither vendored nor locked, and
+    a build importing `mid` cannot find `leaf`'s modules. Same build and date as 52.
+    cinch-flatbuffers declares no dependencies, so cinch-arrow does not meet it; no patch for now.
+54. **A registry dependency is reported installed and nothing is written.** Stage 3's
+    `install-registry` fetches the release's metadata and prints "installed NAME VERSION" with an
+    identity, but downloads no bundle and writes neither `vendor/` nor `.cinchlock`, where the
+    seed downloads the release and vendors it. With `"acme/greet" = "0.1.0"` and a registry on
+    loopback serving `/api/v1/packages/acme/greet/0.1.0` (`python3 -m http.server` over one
+    metadata file, `CINCH_REGISTRY=http://127.0.0.1:8787`), `cinch pkg install` prints
+    "installed acme/greet 0.1.0", exits 0, and leaves no `vendor/` and no lock. Same build and
+    date as 52. cinch-arrow has no registry dependency; no patch for now.
+
 ## To recheck on Stage 3
 
 What the seed's parser and checker accepted or reported, which Stage 3 decides with its
