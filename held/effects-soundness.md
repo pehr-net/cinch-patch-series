@@ -54,7 +54,7 @@ it holds for `foreign import ccall` of an external symbol and fails for runtime 
 |---|---|---|---|
 | c1. A `foreign import` omitting its effect | refused, built | refused, built | none needed |
 | c2. A runtime intrinsic (`cinch.runtime.*`) redeclared under its pure contract | **admitted, built and run**: `main: Int` reads `PATH`, opens `/etc/hostname`, draws different random bytes from one pure function | **admitted, built** | 81, patch 0066 |
-| c3. A `prim` whose row is pure, calling an effectful foreign function through `uses` | **admitted, built and run**: a pure function reads the monotonic clock through `uses (time: I64 -> [IO] I64)` | **admitted, built** with the `[IO]` entry (a `[Foreign Lib]` entry it refuses as not monomorphic) | needs a number |
+| c3. A `prim` whose row is pure, calling an effectful foreign function through `uses` | **admitted, built and run**: a pure function reads the monotonic clock through `uses (time: I64 -> [IO] I64)` | **admitted, built** with the `[IO]` entry (a `[Foreign Lib]` entry it refuses as not monomorphic) | 87 |
 | c4. A handler that discharges `IO` (the unsafePerformIO path) | refused, built: "handler needs its actual checked effect declaration"; the kernel label cannot be spelled in source | refused, built | none |
 | c5. The `cinch_` prefix (friction 71) | not an effect escape: a `cinch_*` symbol is an ordinary external and needs its row (the stdlib's clock is declared `[IO]`) | same | 71 is about refined results |
 | c6. An assumed `prim` body (friction 72) | read from the code: the LLVM text of an assumed body is not checked against the prim's row, so it may call anything the linker resolves; not built | same | 72 |
@@ -129,7 +129,7 @@ that played its part.
   but no standard-library module uses them: environment, files, sockets, processes, the clock
   and entropy are all `[IO]`. A type can prove "no I/O"; it cannot prove "no network but
   files".
-- d2. **Authority is reached by name.** `env-get: String -> [IO] ...`, `now: [IO] Timestamp`,
+- d2. **Authority is reached by name.** `effect/env`'s `get: String -> [IO] ...`, `now: [IO] Timestamp`,
   file opens by `Path`, TCP connects by host and port: any `[IO]` function may reach any of
   them. Sockets, files and children are handles once opened, but nothing hands out the right
   to open one. So a2 and a4 cannot be claimed by types today; they would need either the
@@ -149,7 +149,7 @@ that played its part.
 ## f. Gaps, in order
 
 - f1. Runtime intrinsics redeclared pure (c2): friction 81, patch 0066.
-- f2. A `prim`'s row not covering its `uses` (c3): a friction number, and a fix in 0066's
+- f2. A `prim`'s row not covering its `uses` (c3): friction 87, and a fix in 0066's
   family.
 - f3. Assumed `prim` bodies are unchecked against their rows (c6, friction 72); a verified
   body's row is checked only as far as its translation validation reads calls.

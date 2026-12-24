@@ -3,6 +3,8 @@
 -- returned from a function that is not inlined and destructured at once, in
 -- tail position and out of it, with a wildcard field. Every field must reach
 -- the caller as built; a wrong field or a freed Bytes changes the sum.
+import data/bytes as bytes
+
 data Step = { value: I64, next: I64 }
 
 #[noinline]
@@ -33,7 +35,7 @@ triples n p acc = if n == 0 then acc else
 
 #[decreases(n)]
 helds: Nat -> Bytes -> I64 -> I64 -> I64
-helds n b p acc = if n == 0 then wrapping-add-i64 acc (bytes-len-i64 b) else
+helds n b p acc = if n == 0 then wrapping-add-i64 acc (bytes/len-i64 b) else
   let (q, c) = held b p in helds (n - 1) c q (wrapping-add-i64 acc q)
 
 #[decreases(n)]
@@ -52,7 +54,7 @@ main: Int
 main =
   let s1 = pairs 25 0 0 in
   let s2 = triples 25 0 0 in
-  let s3 = helds 25 (bytes-new 5) 0 0 in
+  let s3 = helds 25 (bytes/new 5) 0 0 in
   let s4 = records 25 0 0 in
   let s5 = apart 4 in
   if eq-i64 s1 s4 && eq-i64 s1 93 && eq-i64 s2 272 && eq-i64 s3 121 && eq-i64 s5 20 then 0 else 1

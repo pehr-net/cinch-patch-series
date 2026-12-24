@@ -1,0 +1,6 @@
+-- expect: run 0
+-- An intrinsic that does not reach the operating system keeps its pure contract.
+foreign import ccall "cinch.runtime.bytesEq" same: Bytes -> Bytes -> Bool
+
+main: Int
+main = if same (string-to-bytes "a") (string-to-bytes "a") then 0 else 1

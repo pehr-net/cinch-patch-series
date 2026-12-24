@@ -1,0 +1,7 @@
+-- expect: refuse "runtime intrinsic cinch.runtime.randomBytes reaches the operating system" "[IO]"
+-- Drawing entropy, declared without its effect, would give a pure function that effect.
+import data/result
+foreign import ccall "cinch.runtime.randomBytes" draw: Nat -> Bytes
+
+main: Int
+main = 0
