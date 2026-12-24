@@ -235,8 +235,13 @@ export CINCH_SHARED_CACHE={CACHE} CINCH_HEAP_LIMIT=2G CINCH_CARGO_JOBS=3 CARGO_N
 # they take a fraction of the disk.
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
 # The shared build cache is a cache: upstream's own gc keeps it under 6 GiB, whole entries,
-# least recently used first, active pins kept.
-tooling/bootstrap.sh cache gc --max-gb 6 | tail -n 1
+# least recently used first, active pins kept. It runs only while no Stage 3 build or other
+# check holds the cache (an entry it evicts, a PGO profile, may be in use); the check then
+# holds the cache shared until it ends.
+exec 9>{CACHE}.lock
+if flock -x -n 9; then tooling/bootstrap.sh cache gc --max-gb 6 | tail -n 1
+else echo "cache gc left to a later run: a build is using {CACHE}"; fi
+flock -s 9
 free=$(df --output=avail -BG {WORK} | tail -1 | tr -dc 0-9)
 [ "${{free:-0}}" -ge 12 ] || {{ echo "FAIL disk: {WORK} has ${{free:-no}} GB free, a check needs 12"; exit 1; }}
 mkdir -p {LOGS}

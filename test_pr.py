@@ -423,3 +423,44 @@ class LibraryArtifact(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+@unittest.skipUnless(shutil.which('flock'), 'needs flock')
+class CacheSweep(unittest.TestCase):
+    """A check sweeps the shared cache only while no build holds it, then holds it shared."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        tooling = self.root / 'tooling'
+        tooling.mkdir()
+        (tooling / 'bootstrap.sh').write_text('#!/bin/sh\necho "gc ran"\n')
+        (tooling / 'bootstrap.sh').chmod(0o755)
+        self.lock = self.root / 'cache.lock'
+        start = pr.CHECK.index('exec 9>{CACHE}.lock')
+        end = pr.CHECK.index('flock -s 9\n', start) + len('flock -s 9\n')
+        self.script = (pr.CHECK[start:end].replace('{CACHE}', str(self.root / 'cache'))
+                       + f'flock -n -x {self.lock} true && echo "lock free" || echo "lock held"\n')
+
+    def tearDown(self):
+        shutil.rmtree(self.root)
+
+    def run_check(self):
+        return subprocess.run(['bash', '-c', self.script], cwd=self.root, capture_output=True,
+                              text=True, check=True).stdout
+
+    def test_sweeps_when_alone_and_then_holds_the_cache(self):
+        out = self.run_check()
+        self.assertIn('gc ran', out)
+        self.assertIn('lock held', out)
+
+    def test_leaves_the_sweep_while_a_build_holds_the_cache(self):
+        build = subprocess.Popen(['flock', '-s', str(self.lock), 'sleep', '5'])
+        try:
+            subprocess.run(['bash', '-c', f'until ! flock -n -x {self.lock} true; do sleep 0.1; done'],
+                           check=True, timeout=5)
+            out = self.run_check()
+        finally:
+            build.kill()
+            build.wait()
+        self.assertNotIn('gc ran', out)
+        self.assertIn('left to a later run', out)
