@@ -94,6 +94,7 @@ import socket
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 from pathlib import Path
 
@@ -785,6 +786,57 @@ def pack(patches, tests):
     return buf.getvalue()
 
 
+# A reason line, read by the new-tests gate from the item's own files and no part of a pull request.
+REASON = re.compile(rb'^[ \t]*(--|//)[ \t]*passes on base:.*\n?', re.M)
+
+
+def without_reasons(repo, checked, base):
+    """`checked`, a commit of `repo` above `base`, with the reason lines left out of every file the
+    item adds or changes, in commits otherwise the same; the new tip. Exits unless the two trees
+    differ by those lines alone."""
+    def git(*args, data=None, env=None):
+        return subprocess.run(['git', '-C', str(repo), *args], input=data, env={**os.environ, **(env or {})},
+                              capture_output=True, check=True).stdout
+    def text(*args, **kw):
+        return git(*args, **kw).decode().strip()
+    def files(a, b):
+        return [f.decode() for f in git('diff', '--name-only', '-z', '--no-renames', '--diff-filter=AM', a, b).split(b'\0') if f]
+    tip = base
+    with tempfile.TemporaryDirectory() as tmp:
+        index = {'GIT_INDEX_FILE': f'{tmp}/index'}
+        for commit in text('rev-list', '--reverse', f'{base}..{checked}').split():
+            git('read-tree', commit, env=index)
+            for path in files(base, commit):
+                body = git('cat-file', 'blob', f'{commit}:{path}')
+                if REASON.search(body):
+                    mode = text('ls-tree', commit, '--', path).split()[0]
+                    blob = text('hash-object', '-w', '--stdin', data=REASON.sub(b'', body))
+                    git('update-index', '--cacheinfo', f'{mode},{blob},{path}', env=index)
+            who = text('log', '-1', '--format=%an%n%ae%n%aI%n%cn%n%ce%n%cI', commit).split('\n')
+            keys = [f'GIT_{r}_{k}' for r in ('AUTHOR', 'COMMITTER') for k in ('NAME', 'EMAIL', 'DATE')]
+            tip = text('commit-tree', text('write-tree', env=index), '-p', tip, data=git('log', '-1', '--format=%B', commit).rstrip(b'\n') + b'\n',
+                       env=dict(zip(keys, who, strict=True)))
+    only_reasons_differ(repo, checked, tip)
+    return tip
+
+
+def only_reasons_differ(repo, checked, taken):
+    """Prints the lines `checked` has and `taken` has not, each a reason line, or exits at any other
+    difference."""
+    diff = subprocess.run(['git', '-C', str(repo), 'diff', '--no-renames', '-U0', checked, taken], capture_output=True, check=True).stdout
+    gone, other = [], []
+    for line in diff.split(b'\n'):
+        if not line or line.startswith((b'diff --git ', b'index ', b'--- a/', b'+++ b/', b'@@ ')):
+            continue
+        (gone if line[:1] == b'-' and REASON.fullmatch(line[1:]) else other).append(line.decode(errors='replace'))
+    if other:
+        sys.exit('the branch would differ from what was checked by more than its reason lines:\n  ' + '\n  '.join(other[:20]))
+    print(f'left out {len(gone)} reason lines, and nothing else differs from the checked tree' if gone
+          else 'the same tree as checked: no reason line in it')
+    for line in gone:
+        print('  ' + line)
+
+
 def main():
     runner()
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
@@ -829,9 +881,15 @@ def main():
                 sys.exit(f'no bundle for {n} on {stack}: run check first')
         git = ['git', '-C', fork]
         subprocess.run([*git, 'bundle', 'verify', '-q', str(local)], check=True)
-        subprocess.run([*git, 'fetch', '-q', str(local), f'+pr/{n}:refs/heads/pr/{n}'], check=True)
+        # The bundle's own line says what it stands on, whatever this copy's main is.
+        base = re.search(rb'^-([0-9a-f]{40})', local.read_bytes(), re.M).group(1).decode()
+        subprocess.run([*git, 'fetch', '-q', str(local), f'+pr/{n}:refs/checked/{n}'], check=True)
         local.unlink()
-        subprocess.run([*git, 'log', '--format=%h %an <%ae> %s', f'main..pr/{n}'], check=True)
+        checked = subprocess.run([*git, 'rev-parse', f'refs/checked/{n}'], capture_output=True, text=True, check=True).stdout.strip()
+        taken = without_reasons(fork, checked, base)
+        subprocess.run([*git, 'update-ref', f'refs/heads/pr/{n}', taken], check=True)
+        subprocess.run([*git, 'log', '--format=%h %an <%ae> %s', f'{base}..pr/{n}'], check=True)
+        print(f'checked {checked} (refs/checked/{n}), taken {taken}')
         print(f'pr/{n} is in {fork}, not pushed')
         return
     if args.step == 'base':

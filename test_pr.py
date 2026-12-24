@@ -1,4 +1,5 @@
 """Which patches pr.py takes for an item: `python3 -m unittest test_pr` from this checkout."""
+import io
 import json
 import os
 import shutil
@@ -965,6 +966,60 @@ class TheBaseBuildsApart(unittest.TestCase):
                            env=env, capture_output=True, check=True)
             self.assertEqual(Path(f'{log}.failed').read_text().split(), ['fixed'], log.read_text())
             subprocess.run(item, env=env, capture_output=True, check=True)
+
+
+@unittest.skipUnless(shutil.which('git'), 'needs git')
+class Take(unittest.TestCase):
+    """The branch take makes: the checked commits without the reason lines."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name)
+        self.git('init', '-q')
+        self.base = self.commit('base', {'src.rs': 'fn a() {}\n', 'old.cinch': '-- passes on base: upstream\'s own\nmain = 0\n'})
+
+    def git(self, *args):
+        return subprocess.run(['git', '-C', str(self.repo), '-c', 'user.name=t', '-c', 'user.email=t@t', *args],
+                              capture_output=True, text=True, check=True).stdout.strip()
+
+    def commit(self, message, files):
+        for name, text in files.items():
+            (self.repo / name).write_text(text)
+        self.git('add', '-A')
+        self.git('commit', '-q', '-m', message)
+        return self.git('rev-parse', 'HEAD')
+
+    def take(self, checked):
+        out = io.StringIO()
+        with mock.patch('sys.stdout', out):
+            return pr.without_reasons(self.repo, checked, self.base), out.getvalue()
+
+    def test_only_the_reason_lines_go_and_the_commits_stay_as_they_were(self):
+        self.commit('fix\n\nwhy', {'src.rs': 'fn a() { b() }\n'})
+        checked = self.commit('tests', {
+            'x.cinch': '-- expect: run 0\n-- passes on base: the control\n-- What it holds.\nmain = 0\n',
+            't.rs': '    // passes on base: same\n    #[test]\n    fn t() { /* passes on base: no */ }\n'})
+        taken, said = self.take(checked)
+        self.assertEqual(self.git('show', f'{taken}:x.cinch'), '-- expect: run 0\n-- What it holds.\nmain = 0')
+        self.assertIn('passes on base: no', self.git('show', f'{taken}:t.rs'))
+        self.assertIn('upstream\'s own', self.git('show', f'{taken}:old.cinch'))
+        form = '--format=%an %ae %aI %cI%n%B'
+        self.assertEqual(self.git('log', form, f'{self.base}..{taken}'), self.git('log', form, f'{self.base}..{checked}'))
+        self.assertIn('left out 2 reason lines', said)
+
+    def test_an_item_without_them_is_taken_as_checked(self):
+        checked = self.commit('fix', {'src.rs': 'fn a() { b() }\n'})
+        taken, said = self.take(checked)
+        self.assertEqual(taken, checked)
+        self.assertIn('the same tree as checked', said)
+
+    def test_any_other_difference_is_refused(self):
+        checked = self.commit('fix', {'x.cinch': '-- passes on base: r\nmain = 0\n'})
+        other = self.commit('more', {'x.cinch': 'main = 1\n'})
+        with self.assertRaises(SystemExit) as e:
+            pr.only_reasons_differ(self.repo, checked, other)
+        self.assertIn('main = 1', str(e.exception))
 
 
 if __name__ == '__main__':

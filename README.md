@@ -36,6 +36,9 @@ What `pr.py` asks of a runner, so that you can write one for your own machines:
   each side, failures print as they land, and `--first SUITE` puts a suite early.
 - r5. **The record**: a check that passes leaves `N.bundle`, the branch, and `N.json`: the item, its
   commit, the base, the compiler and the commit that compiler was built from.
+- r7. **Taking a branch**: `pr.py take N` leaves the `passes on base: REASON` comment lines, which the
+  gates read, out of the commits it makes as `pr/N`. It lists them, and refuses if anything else
+  would differ from the tree that was checked, which stays as `refs/checked/N`.
 
 **The compiler patches are parked** (Pehr, 2026-12-20) in `parked-seed/`. Each changes the
 Rust seed (`seed/`, Stage 0), which bootstraps Cinch; the compiler users install is Stage
