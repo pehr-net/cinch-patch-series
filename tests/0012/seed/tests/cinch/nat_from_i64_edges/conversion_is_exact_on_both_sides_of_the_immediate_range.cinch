@@ -1,8 +1,10 @@
 -- expect: run 0
--- `nat-from-i64` tags a value up to 2^62 - 1 inline and calls the runtime
+-- `from-i64` tags a value up to 2^62 - 1 inline and calls the runtime
 -- above it; both give the same number.
+import data/nat (from-i64)
+
 same: I64 -> Nat -> Bool
-same x n = if 0 <= x then nat-from-i64 x == n else False
+same x n = if 0 <= x then from-i64 x == n else False
 
 main: Int
 main =

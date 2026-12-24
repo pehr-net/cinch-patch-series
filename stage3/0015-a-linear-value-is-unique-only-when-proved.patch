@@ -37,12 +37,12 @@ Stage 3 both print 112, and under `CINCH_RC_DEBUG=1` Stage 3 stops with
     #[noinline]
     total: B %1 -> I64
     total b = case b of
-      B { buf = buf, head = h, tag = t } -> wrapping-add-i64 h (bytes-len-i64 buf)
+      B { buf = buf, head = h, tag = t } -> wrapping-add-i64 h (len-i64 buf)
 
     #[noinline]
     one: Unit -> I64
     one _ =
-      let (b1, _) = step (B { buf = bytes-new 4, head = 0, tag = Some 3 }) in
+      let (b1, _) = step (B { buf = bytes/new 4, head = 0, tag = Some 3 }) in
       total (clear b1)
 
     #[decreases(n)]
@@ -50,7 +50,7 @@ Stage 3 both print 112, and under `CINCH_RC_DEBUG=1` Stage 3 stops with
     loop n acc = if n == 0 then acc else loop (n - 1) (wrapping-add-i64 acc (one ()))
 
     main: Int
-    main = int-from-i64 (bit-and-i64 (loop 1000 0) 255)
+    main = int/from-i64 (bit-and-i64 (loop 1000 0) 255)
 
 `clear` frees its argument's cell after moving the fields out, while
 `one` still holds the tuple whose field it is. Without the debug mode the

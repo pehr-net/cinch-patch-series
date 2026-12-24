@@ -1,14 +1,14 @@
-Subject: [PATCH] nat-from-i64's runtime word takes the immediate fast path
+Subject: [PATCH] nat/from-i64's runtime word takes the immediate fast path
 
-`nat-from-i64` reaches LLVM two ways. A call the ownership pass
+`nat/from-i64` reaches LLVM two ways. A call the ownership pass
 recognises by its stdlib name is written inline (`inline-nat-from-i64`):
 a small non-negative value becomes the immediate word `(x << 1) | 1`
 with no call. A call resolved to the foreign import's runtime word,
 `cinch.runtime.natFromI64`, gets that word's worker, which called
 `cinch_nat_from_i64` every time. The standard library's own bound for an
-`I64` position takes the second way: `bytes-load-le32-at` and
-`bytes-load-le64-at` state `i + 4 <= bytes-len-i64 b`, which only a
-`Nat` comparison discharges (`nat-from-i64 i <= n - 4`, the form
+`I64` position takes the second way: `load-le32-at` and
+`load-le64-at` state `i + 4 <= len-i64 b`, which only a
+`Nat` comparison discharges (`nat/from-i64 i <= n - 4`, the form
 `crypto/ml-dsa` and `crypto/ml-kem` use), so every bounds-checked word
 load in such code paid a runtime call before its one load.
 
@@ -18,7 +18,7 @@ tagged inline, and anything else, a negative value included, still
 calls the runtime, so every result is unchanged. Three lines: the
 helper is exported from `runtime-ir/array` and used in `runtime-ir/prim`.
 
-A loop of `bytes-load-le32-at` reads guarded that way (2M passes of 27
+A loop of `load-le32-at` reads guarded that way (2M passes of 27
 loads, ThinLTO, -O2) called `cinch_nat_from_i64` on every load, 96M of
 3.73G instructions (2.6%); with this change it is not called, and the
 loop's result is unchanged. Stage 3 builds itself with it, and the case

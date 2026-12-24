@@ -1,12 +1,12 @@
 Subject: [PATCH] A wrapping I64 step reads as exact where the facts keep it in range
 
-`bytes-load-le32-at` states its precondition in `I64` terms,
-`i + 4 <= bytes-len-i64 b`, and the obvious guard is `I64` too:
+`load-le32-at` states its precondition in `I64` terms,
+`i + 4 <= len-i64 b`, and the obvious guard is `I64` too:
 `if 0 <= i && i <= wrapping-sub-i64 n 4`. The checker refused it: it
 reads `+` and `-` on `I64` but not the `wrapping-` steps, which are what
 compiles (`+` on `I64` has no `Add` instance), so the guard said nothing
 about `n - 4`. The standard library writes the bound through `Nat`
-instead (`nat-from-i64 i <= n - 4`, as `crypto/ml-dsa` and `data/bytes`
+instead (`nat/from-i64 i <= n - 4`, as `crypto/ml-dsa` and `data/bytes`
 do), which costs a tag, a conversion and a `Nat` compare on every load.
 
 `ordinary-arithmetic` now reads `wrapping-add-i64 a k` as `a + k` and
@@ -29,7 +29,7 @@ n 3`, off by one; `i <= wrapping-sub-i64 n (-9223372036854775807)`,
 which wraps; the bound without `0 <= i`. A bound held in a `let` is
 not read through (`let lim = wrapping-sub-i64 n 4`).
 
-A loop of `bytes-load-le32-at` reads (2M passes of 27 loads, ThinLTO,
+A loop of `load-le32-at` reads (2M passes of 27 loads, ThinLTO,
 -O2) with its bound moved from `Nat` to `I64`: 2.21G instructions to
 1.68G (24%), 0.06 s to 0.05 s. Stage 3 builds itself with it.
 ---
