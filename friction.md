@@ -1088,6 +1088,8 @@ the hub for the next one rather than taking a gap.
     assumptions, labelled so, and conformance tests them on every zlib and gzip stream.
     *Change:* `ring` over `wrapping-add-i64` and `wrapping-mul-i64` as the ring Z/2^64, or a
     `bv_decide` whose certificate covers a few dozen additions.
+    *On 078988572, 2026-12-24:* also refuses Adler-32's lane form, a 64-bit multiply by a
+    constant of four 16-bit lanes, whole (cinch-compression 8c607d3).
 
 90. **Under `import X as Y`, the seed refuses X's full path as a qualifier, and Stage 3
     accepts it.** With `import data/bytes as bytes`, writing `data/bytes/len-i64 (data/bytes/new
