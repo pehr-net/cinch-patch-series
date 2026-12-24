@@ -384,6 +384,23 @@ class SuitesAgainstTheBase(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout)
         self.assertEqual(self.base_runs(), 1)
 
+    def test_a_failure_the_listed_cases_do_not_account_for_fails(self):
+        one = corpus(4000, 'a/one.cinch')
+        for log in ('test corpus_cases_hold_under_the_selected_frontend ... FAILED\ntest result: FAILED. 0 passed; 1 failed\n',
+                    one.replace('1 of 4000', '2 of 4000'),
+                    'test expectation_directives_parse ... FAILED\n' + one):
+            with self.subTest(log=log):
+                done = self.judge_corpus('seed', log, one)
+                self.assertEqual(done.returncode, 1, done.stdout)
+                self.assertIn('failed otherwise than by the cases it lists', done.stdout)
+
+    def test_the_ignored_case_test_the_stage3_runner_includes_does_not_count(self):
+        log = corpus(4000).replace('test result: ok. 1 passed', 'test one_corpus_case ... FAILED\n\nfailures:\n'
+                                   '    one_corpus_case\n\ntest result: FAILED. 1 passed; 1 failed')
+        done = self.judge_corpus('stage3', log)
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn('every case held', done.stdout)
+
     def test_a_corpus_that_did_not_run_fails(self):
         done = self.judge_corpus('seed', 'error: could not compile `cinch`\n')
         self.assertEqual(done.returncode, 1)

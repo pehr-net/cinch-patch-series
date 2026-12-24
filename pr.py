@@ -264,7 +264,10 @@ judge() {{
 # The whole corpus is judged as a suite is, by case: cinch_corpus' full run fails once, listing
 # each failing case as `suite/case.cinch: outcome`, and the cases failing with the item that
 # plain upstream passes fail the gate. The base's failing cases are kept in
-# BASES/BASE-own/KIND-corpus.failed, so the base's full runs are paid once per base revision.
+# BASES/BASE-own/KIND-corpus.failed, so the base's full runs are paid once per base revision. A
+# run that fails without naming as many cases as it counts, or by another test, fails the gate;
+# one_corpus_case does not count, since the Stage 3 runner runs it (--include-ignored) without the
+# case it needs.
 failed_cases() {{
   grep -oE '^[^ :]+[.]cinch: ' "$1" | sed 's/: $//' | LC_ALL=C sort -u
 }}
@@ -285,6 +288,12 @@ judge_corpus() {{
     [ -f $2 ] && tail -n 40 $2; echo "the corpus did not run ($1)"; return 1
   fi
   failed_cases $2 > $2.failed
+  said=$(sed -nE 's/^([0-9]+) of [0-9]+ corpus cases failed.*/\\1/p' $2 | head -n 1)
+  other=$(failed_tests $2 | grep -vxE 'corpus_cases_hold_under_the_selected_frontend|one_corpus_case' | tr '\\n' ' ' || true)
+  if [ -n "$other" ] || [ "$(wc -l < $2.failed)" -lt "${{said:-0}}" ] \\
+    || {{ [ -z "$said" ] && grep -qE '^( +|test )corpus_cases_hold_under_the_selected_frontend( [.]{{3}} FAILED)?$' $2; }}; then
+    tail -n 40 $2; echo "corpus ($1): failed otherwise than by the cases it lists: $other"; return 1
+  fi
   if [ -s $2.failed ]; then
     base_corpus_failed $1 || return 1
     both=$(LC_ALL=C comm -12 $2.failed $BASES/$BASE-own/$1-corpus.failed | wc -l)
