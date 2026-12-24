@@ -603,6 +603,14 @@ this one only once they reproduce on Stage 3.
     The cell version still pays a load and a store of the position per varint, which a
     register would not. Same build as 55. *Change:* return a pair of words unboxed (in two
     registers, or by `sret` into the caller's frame) where the caller destructures it at once.
+
+    Met again by cinch-flatbuffers' verifier (fbverify/work ef2707d), where it shaped the walk:
+    a check cannot return the bytes looked at and the position it found without a cell, so
+    each returns one word, the size after it or a code below 0 naming the test that failed;
+    the caller recomputes the position after the check passes and rebuilds the error from
+    the code. It costs nothing at run time (162,555 to 8,482 instructions a verification
+    with the per-step records gone), but it is an encoding that a two-word return would make
+    unnecessary.
 60. **A byte intrinsic declared again without its bound compiles, and its calls need no proof.**
     `data/bytes` declares each byte access with its bound as a precondition
     (`bytes-load-le32-at: (0 <= i, i + 4 <= bytes-len-i64 b) => ...`), so a program that
@@ -626,6 +634,45 @@ this one only once they reproduce on Stage 3.
     3 at e5cec2255 with the series, `--opt 2`, on cincha (cinch-flatbuffers'
     `bench/gather-unproved.cinch`). The proofs pilot's held/0044, which lowers byte accesses
     without that test, refuses such a declaration in its own build.
+
+62. **The stdlib's range UTF-8 validator is not exported.** `data/bytes/utf8`'s `invalid-from
+    bs end at` validates a range in place, with 16-byte SIMD ASCII blocks, but the module
+    exports only `utf8-valid` (a whole `Bytes`) and `utf8-first-invalid` (from 0), and
+    `data/string` only `utf8-valid-from` (to the end). So a string inside a larger buffer, as
+    every FlatBuffers string is, is copied out before it is validated
+    (`string-from-bytes-range`, one allocation a string; cinch-flatbuffers' verifier copied
+    each one), or validated by the port's own scalar loop, which the verifier now does
+    (`utf8-valid-range`, Unicode table 3-7). Met by cinch-flatbuffers' verifier rewrite,
+    Stage 3 at e5cec2255 with the series. *Change:* export `utf8-valid-between: Bytes -> Nat
+    -> Nat -> Bool` over `invalid-from`.
+63. **`#[decreases(end - i)]` refuses a step of `wrapping-add-i64 i w` for a small positive `w`.**
+    A UTF-8 validator advances by the sequence's width, 1 to 4:
+
+    ```
+    #[decreases(end - i)]
+    utf8-valid-range: Bytes -> I64 -> I64 -> Bool
+    utf8-valid-range b i end = if i < end then
+        let w = utf8-width b i end in
+        if w <= 0 then False else utf8-valid-range b (wrapping-add-i64 i w) end
+      else True
+    ```
+
+    The seed refuses it: "the recursive argument ... is a truncating step whose exactness
+    (`i + w <= 9223372036854775807`) is not proved in this branch". `i < end` gives that
+    exactness for a step of 1 only, and nothing states `w <= 4` across the call. The way out
+    is a second measure, a `Nat` count of the bytes left; the stdlib's own validator
+    (`invalid-from-tail`) takes `#[diverges]` instead. Met by cinch-flatbuffers' verifier
+    rewrite, the seed with the series. *Change:* let a branch fact `w <= end - i` (or a
+    result refinement on `utf8-width`) discharge the exactness, or document the `Nat`
+    measure as the form for a variable step.
+64. **`nat-to-i64` needs evidence that a `Nat` fits, for a value that always does.** A schema's
+    table index, a `Nat`, carried in an `I64` word of the verifier's loop, is refused on Stage
+    3 without `t <= 9223372036854775807` in scope ("function precondition is not established
+    at this call"). A guard supplies it (`if t <= 9223372036854775807 then nat-to-i64 t else
+    ...`), and its else branch is unreachable for any list a program can build. Met by
+    cinch-flatbuffers' verifier rewrite, Stage 3 at e5cec2255 with the series. *Change:* a
+    total `nat-to-i64-saturating` in the stdlib, or a refinement that a `Nat` obtained from
+    a list index or length is below 2^63.
 
 ## To recheck on Stage 3
 
