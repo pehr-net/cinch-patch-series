@@ -523,7 +523,7 @@ the hub for the next one rather than taking a gap.
     went from 878.0 M to 22.4 M; every nested form (the load first, last, under `I64` or
     `Nat` fuel, in a call to another function) costs what the let-bound form costs.
     *On 078988572, 2026-12-23:* open, smaller. tests/friction/41 at --opt 2: direct 678,774,954 instructions against let_bound 63,260,130, 10.7 times (41 times at e5cec2255).
-    `stage3/main/0041` is 0041 in main's spellings and passes upstream's gates on 078988572
+    `main/0041` is 0041 in main's spellings and passes upstream's gates on 078988572
     (`pr.py check 0041`, cincha, 2026-12-24); its count on main is not yet measured.
 42. **The standard library's decompressors are many times slower than the Rust crates'.**
     Decompressing every page of cinch-parquet's bench file (about 40 MB out) with Cinch's
