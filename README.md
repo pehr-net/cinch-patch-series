@@ -211,7 +211,7 @@ if one is wanted, is in cinch-bindings' docs/cross-language.md, "The crates and 
 | --- | --- | --- | --- | --- |
 | `stage3/0001-*` | 11 | When a module's generated units cannot be indexed, the refusal names the cause (a unit the library object already provides, a unit emitted twice, a unit with no symbol), the symbol, and the unit row's text fields; before, all three said only "source and provider symbols collide" | The FlatBuffers build went from that sentence to "unit flatbuffers/build.abs-of is already provided by the library object", which led to the reproducer behind 0002 in one run. One new function beside the check; the three call sites print it; no signature changes | A refusal that names nothing cannot be acted on by the person who hits it, and this one fires on ordinary user code (0002) |
 | `stage3/0002-*` | 12 | A module's default library roots exclude definitions of other modules when the compile knows its own (the export contexts name them); with no contexts nothing changes | Eight-line reproducer in the patch (a library module's proof mentions an imported function): refused on Stage 3, exit 7 on the seed and on Stage 3 with 0002. It unblocked cinch-flatbuffers' whole suite. Four lines changed | Any library module that proves something about an imported function cannot be built on Stage 3: the proved style the docs teach fails exactly where code is split into modules |
-| `stage3/0003-*` | 9 | A precondition may call a word-valued function whose signature has quantifiers (`forall {s: Region}.`): `lookup-forall-bv-result` reads the signature past them, and the predicate builds the same `fn:` application it builds for a plain arrow, each argument at its own type. A local or bisimulation function keeps its reading | The friction 9 declaration now checks, and its obligation reads `2 < (fn:len b)` as the plain one does; before, "type mismatch: expected Int, found I64" and "ill-sorted proof predicate". Two earlier attempts (converting at the call's type; teaching the solver an applied index) are gone: the closure check rejected their form | Region-indexed views are how safe buffer code is written; every proved view in a region refused its own declaration |
+| `stage3/0003-*` | 9 | A precondition may call a word-valued function whose signature has quantifiers (`forall {s: Region}.`): `lookup-forall-bv-result` reads the signature past them, and the predicate builds the same `fn:` application it builds for a plain arrow, each argument at its own type. A local or bisimulation function keeps its reading | The friction 9 declaration now checks, and its obligation reads `2 < (fn:len b)` as the plain one does; before, "type mismatch: expected Int, found I64" and "ill-sorted proof predicate". Two earlier attempts (converting at the call's type; teaching the solver an applied index) are gone: the closure check rejected their form | Region-indexed views are how safe buffer code is written; every proved view in a region refused its own declaration At `078988572`, Arrow's buffer views (twelve contracts, `arrow/buf.cinch` 491 onward) are still refused without it, with the same two messages |
 | `stage3/0004-*` | 13 | A declaration that fails to parse and uses a reserved keyword as a name (a keyword token followed by `:` or `=`: a signature, a method, a parameter, a `let` binder) is refused at the keyword, naming it and the reference anchor; a signature member the parser could not model reports the parser's text, not an elaboration message | `own`, `proof` as methods, `own` at top level, `let own` (3:12), the parameter `spec` (2:5) each say "`own` is a reserved keyword and cannot be used as a name (every reserved word: reference/02-lexical-structure.md#identifiers-and-keywords)"; before, a declaration's slice or "source signature member needs checked default or declaration elaboration". Only declarations that already fail to parse are touched | The reader looks for a syntax error that is not there, and the reserved set holds ordinary words (`own`, `proof`, `spec`, `try`) |
 | `stage3/0006-*` | 13 | The retired-form refusal for `target` needs the `rewrite` its message names, as `implicit instance` beside it does | A function named `target` compiles; `target rewrite foo: Int` still gets "`target rewrite` is retired". Before, the function got that message | `target` is not reserved; the refusal named a form the program did not use |
 | `stage3/0007-*` | 14 | Every compile of a source file (`run-source`) appends `(in file:line:col)` to each `rung:line:col:` line of its refusal, with the path as given; the rung and the rest of the line are unchanged | `bootstrap.check:3:12: type mismatch: expected Int, found Bool (in single.cinch:3:12)`. One function in the CLI module, one wrapper in the program | An exact `path:line:col` opens in an editor or terminal and lets an agent act without searching a tree; it is the form a labelled bundle already gets |
@@ -267,11 +267,30 @@ measured, callgrind on cincha, 2026-12-23, so the figures for the runtime main n
   still 19.8% of the run.
 - **Arrow's gold files:** 91 of 91, as before.
 
-## The least of the series that runs Arrow: 0003 and 0009
+## The least of the series that runs Arrow: 0002, 0003, 0009 and 0013
 
-Stage 3 at the pin, `e5cec2255`, with no patches does not build cinch-arrow. With `stage3/0003`
-and `stage3/0009` alone it builds all of it, and its gold files pass. Nothing else in `stage3/`
-is needed for Arrow to build and give the right answers. The rest of the series is still
+Stage 3 at the pin, `078988572`, with no patches does not build cinch-arrow. With `stage3/0002`,
+`0003`, `0009` and `0013` it builds all of it, cinch-flatbuffers 0.1.1 included, and its 91 gold
+files pass. 0003 and 0009 are Arrow's own; 0002 and 0013 are for the cinch-flatbuffers modules
+Arrow ships:
+
+- **0003**: bare Stage 3 stops at Arrow's buffer views (`arrow/buf.cinch` 491 onward) with
+  0003's two messages, "type mismatch: expected Int, found I64" and "ill-sorted proof
+  predicate".
+- **0013**: cinch-flatbuffers' `u32` load (`flatbuffers/build.cinch` line 129) states its bound
+  as `i <= wrapping-sub-i64 n 4`, which only 0013 reads as exact.
+- **0002**: with 0003, 0009 and 0013, `flatbuffers/read` is refused with "source and provider
+  symbols collide"; 0001's message names the unit, `flatbuffers/build.abs-of`, already provided
+  by the library object, which `read.cinch`'s proof at line 212 names. That is 0002's case.
+
+At `078988572` (cincha, 2026-12-24), cinch-arrow `25c13fc` with cinch-flatbuffers `0bc0018`
+(0.1.1): gold 91/91 with 0001, 0002, 0003, 0009 and 0013 (0001 changes only a message), and
+91/91 with the whole series. The rest of this section is the same question at the previous pin,
+`e5cec2255`, where cinch-flatbuffers 0.1.0 needed neither 0002 nor 0013.
+
+At `e5cec2255` with no patches Stage 3 did not build cinch-arrow either. With `stage3/0003`
+and `stage3/0009` alone it built all of it, and its gold files passed. Nothing else in `stage3/`
+was needed there for Arrow to build and give the right answers. The rest of the series is still
 offered, for other ports (0002, 0006, 0013, 0015 came from cinch-flatbuffers), for messages
 (0001, 0004, 0007, 0008) or for speed (0011, 0036, 0041, 0042, 0074). What leaving the speed patches out
 costs is cinch-arrow's "Stage 3, needed only" column, beside the whole series, in its README.
@@ -306,7 +325,7 @@ or chatg, 2026-12-23; a build takes 9 to 20 minutes, gold under one):
 | without 0015 | gold 91/91; 91/91 under the reference-count checker |
 | 0003, 0009 | gold 91/91, also under the checker; `main` runs, `bench`, `compare` and the wheel build |
 
-Why the others are not needed for Arrow, checked rather than assumed:
+Why the others were not needed for Arrow at `e5cec2255`, checked rather than assumed:
 
 - **0006** admits a function named `target`; no Arrow module defines one.
 - **0013** reads a wrapping step as exact in a guard; every Arrow program builds without it,
