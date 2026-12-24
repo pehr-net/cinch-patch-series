@@ -126,7 +126,7 @@ main `e90a92023` and the pin, `git apply --check`, 2026-12-23). The seed already
 so none has a seed half.
 
 **A number names one change, across every directory.** `compiler/0004` and `stage3/0004` are
-one fix made in each compiler, `tests/0014` is `compiler/0014`'s test, and so on, so a new
+one fix made in each compiler, `tests/0004` is `compiler/0004`'s test, and so on, so a new
 change takes the next number unused in all of this repository, whichever compiler it is for.
 0015 is the first Stage 3 change with no seed half. The rule covers the fork's branches too,
 whoever writes them: a revision of a patch is a different patch and takes its own number
@@ -287,6 +287,12 @@ pinned compiler, and the patched chapters' examples otherwise behave as before (
 | `docs/0009-*` | 16 | `Data.String`: which argument of `string-substring-index` is the needle |
 | `docs/0010-*` | 13 (Stage 3) | Learn 03, where a reader first writes definitions: why keywords are reserved wherever a name stands (no `def`), which ordinary words are among them, a link to the table, the message; learn 00 tells Haskell readers the reserved set is larger. Quotes `stage3/0004`'s message |
 
+## Merged upstream (`merged/`)
+
+A patch upstream has merged leaves the directory that applies it once the pin holds it, and
+keeps its patch, description and tests here, applied by nothing, as the record of what was
+sent and taken. `merged/0014` is iand675/cinch#351, held by the pin `078988572`.
+
 ## Seed halves (`compiler/`)
 
 A checker change that admits a form our code writes has a seed half here, so the code
@@ -299,7 +305,7 @@ cinch-flatbuffers' `infra/run.py --patched` build with that seed.
 | `compiler/0013-*` | `stage3/0013` | A comparison's operand that is the base `wrapping-add-i64` or `wrapping-sub-i64` by an integer literal reads as the exact sum or difference where `facts_prove` shows the operand keeps it in range (the condition stated on the operand, since the seed's difference reader gives a machine-sorted sum its carrier's range); a comparison against such a difference is stated with the literal added on the other side, the form a precondition states | The same eight cases give the same answers as on Stage 3: the `I64` load guard with or without `4 <= n` and the bounded sum accepted, each refused before; the open sum, the off-by-one, the wrapping subtraction and the missing lower bound refused; a bound held in a `let` refused on both. cinch-flatbuffers 51/51 at -O0 and -O2; every Arrow check step passes, gold 91/91 | As for its pair: the guard a reader of `bytes-load-le32-at`'s signature writes first is refused today |
 | `compiler/0004-*` | `stage3/0004` | A keyword token where the parser expects a name, or a keyword followed by `:` as a signature member, is refused at its line and column as a reserved keyword, in the words Stage 3's 0004 uses and with the reference anchor; before, "expected a name, found Own", and for `proof` as a method a complaint about modifiers | Compiles (`cargo check`); the shared cases in `tests/0004` (a function and a signature method named `own`, a method named `proof`, a record field named `own` still accepted) expect one message from both compilers, run by `pr.py check 0004` | Upstream's definition of done counts diagnostics among what both compilers must share; with it, one test covers both |
 
-## The seed proves a false bound (`compiler/0014`)
+## The seed proves a false bound (`merged/0014`)
 
 The seed proves `i + 4 <= 9223372036854775807` for any `I64` `i`, with no fact about `i`;
 the bound is false at `i = 2^63 - 1`. Stage 3 refuses it. Found 2026-12-21 on main
@@ -325,7 +331,7 @@ the termination reader's `wrapping-sub-i64`; in a precondition the same `Bin` is
 arithmetic (`has_arith`: "index arithmetic is mathematical"), and the fact is false. The
 `Nat` arm beside it already refuses a difference (`!has_sub`).
 
-*Merged upstream as iand675/cinch#351, 2026-12-24 01:10 UTC, through the #358 train:* `e2506dfcb` is `compiler/0014`'s code hunk for hunk, and `a242bc770` the pull request's ten `machine_arithmetic_range` cases and `machine_arithmetic_range.rs`; both are on main at `078988572`. `compiler/0014` leaves this directory when the pin moves past it. Two rules, in one commit. A bounded sort's
+*Merged upstream as iand675/cinch#351, 2026-12-24 01:10 UTC, through the #358 train:* `e2506dfcb` is `merged/0014`'s code hunk for hunk, and `a242bc770` the pull request's ten `machine_arithmetic_range` cases and `machine_arithmetic_range.rs`; both are on main at `078988572`, the pin since 2026-12-24, so the patch, its description and its tests are kept in `merged/` (`merged/0014-tests`), applied by nothing. Two rules, in one commit. A bounded sort's
 range is stated only of a term that is not arithmetic, in `sort_domain` and omega's
 `sort_domain_rows` alike, which refuses the three false bounds. That alone also refused a
 true bound Stage 3 accepts, `i + 4 <= 2^63 - 1` under `if i <= 100`, so the guarded step is
@@ -340,7 +346,7 @@ check, all ten `machine_arithmetic_range` cases with the same answers on the see
 `range_facts`, `grind_omega`, `tactic_omega` and `machine_clauses`, each giving the same
 results as on main. The longer-term fix, separating the two meanings one machine-sorted
 `Bin` carries, stays upstream's design (`09c43893d`); the pull request asks about it. Its
-description: `compiler/0014-description.md`.
+description: `merged/0014-description.md`.
 
 Three of the seed's own test files fail one test each on main `e5cec2255`, with or without
 any patch: `range_facts` (`a_cps_call_drops_its_argument_fact`, "clause for poke has too
