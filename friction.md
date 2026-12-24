@@ -22,8 +22,8 @@ the hub for the next one rather than taking a gap.
 - g. 67: SIMD lanes (ML-DSA).
 - h. 68 and 69: `cinch pkg` (Stage 3's cinch-project does not search `vendor/`; the seed
   expects compiled package objects).
-- i. 70 to 79: the trust-base session's block; 70 to 74 written (the trust base,
-  held/trust-base.md).
+- i. 70 to 79: the trust-base session's block; 70 to 75 written (the trust base,
+  held/trust-base.md, and 75 from 70's tests).
 - j. 80: reserved.
 - k. 81: a redeclared runtime intrinsic does I/O with no effect in any type (the effects
   audit).
@@ -885,9 +885,14 @@ the hub for the next one rather than taking a gap.
     `seed/src/check_terms.rs`). On chatg, Stage 3 at e5cec2255 with the series, 2026-12-23,
     index 4 of a four-element `fixedArrayRepeat` compiles and reads past the stack array; the
     run happened to stop at exit 71, which a write would not. Memory unsafe, and the two
-    compilers disagree. Case: `refuse/fixed_array/`. *Change:* Stage 3 proves `i < n` as the
-    seed does (patch 0057).
-    *On 078988572, 2026-12-23:* open. [refuse/fixed_array/index_without_a_bound_is_refused.cinch](refuse/fixed_array/index_without_a_bound_is_refused.cinch) compiles; its bounded control is accepted.
+    compilers disagree. Unchanged on upstream main 078988572 (2026-12-24, after #358): read at
+    index 4 returns another stack word, which valgrind reports as uninitialised, and a write at
+    index 4 or 16 lands outside the array with nothing reporting it. Stage 3 never had the
+    obligation: FixedArray came to both compilers in `66089ed2f` (2026-11-26) with the seed's
+    proof and Stage 3's literal check. Case: `refuse/fixed_array/`; write-up
+    `reports/friction-70-fixed-array-index.md`. *Change:* Stage 3 proves `i < n` as the seed
+    does (patch 0057, which also accepts a branch fact the seed does not read).
+    *On 078988572, 2026-12-24:* open; 0057 written against it, with its tests in `tests/0057`.
 71. **A `cinch_` symbol skips the rule that a refined foreign result needs
     `#[trust-contract]`.** `compiler/cinch/foreign.cinch` exempts any symbol beginning
     `cinch_`, so neither the manifest nor the JPL profile sees the assumption. Importing
@@ -913,6 +918,14 @@ the hub for the next one rather than taking a gap.
     `check-proof` (`proof.cinch`) and `check-goal` (`bit-vector-proof.cinch`) are not.
     *Change:* the same forged-certificate tests, run against Stage 3.
     *On 078988572, 2026-12-23:* open, partly present upstream: `check-proof` and `check-equality` have forged-certificate tests; `check-goal` and the CI wiring do not.
+75. **Stage 3 refuses any `fixedArrayRef` or `fixedArrayMut` on a `withLocal` buffer.**
+    `withLocal (fixedArrayRepeat 4 (5: U64)) (\buf -> copyOut (fixedArrayRef buf i))`, guarded
+    or not, and the `fixedArrayMut` form written through `let m = ...; refSet m 9`, stop at
+    "independent Core typing disagrees with the declaration or term" on Stage 3, at e5cec2255
+    with the series and at 078988572 bare (chatg, 2026-12-23 and 24). Get and set on the same
+    buffer compile, and upstream has no test that borrows an element. *Change:* Stage 3's Core
+    re-typing gives the two element borrows the type inference gives them; offered apart from
+    0057. Case: `refuse/fixed_array/borrows_bounded_by_a_branch_check` (`-- needs: friction-75`).
 81. **A redeclared runtime intrinsic does I/O with no effect in any type.** A `foreign
     import` of a `cinch.runtime.*` symbol is matched against the intrinsic's canonical contract
     rather than by the rule that a foreign import declares its effects, any module may declare
