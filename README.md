@@ -42,7 +42,10 @@ What `pr.py` asks of a runner, so that you can write one for your own machines:
 - r8. **Upstream's builds test a merge**, the branch with the main of that moment, so a check's
   first gate is that merge too: with the newest upstream main fetched, through their own quick steps
   (`ci/run.sh layout diagnostics`) and the tests of the tool crates that need no built compiler. A
-  conflict fails it. `pr.py merge N` (`--branch pr/N` for a taken branch, `--base REV` for the
+  conflict fails it, and so does a change to a main-only file, since upstream's integration train
+  leaves such a branch out (the list is read from its script). It also shows the item's last whole
+  check on that machine: whether it was of the same change, how far main has moved since, and which
+  files both changed. `pr.py merge N` (`--branch pr/N` for a taken branch, `--base REV` for the
   revision an item's patches stand on) runs that gate alone in a minute or two, beside any running
   check: before a long check starts, and again just before the branch is posted, since main moves.
   Not covered here: the ladder from upstream's pinned stage 0 (a check starts from a built Stage 3),
