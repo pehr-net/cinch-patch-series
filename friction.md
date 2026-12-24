@@ -605,7 +605,7 @@ the hub for the next one rather than taking a gap.
     Block_Maximum_Size). A correctness fault: data written by Cinch cannot be read by anyone
     else. Reproduction: cinch-compression `python3 infra/run.py --zstd-reduce xml 3`
     (`triage/zstd-frame.cinch`, `triage/zstd_reduce.py`).
-    *On 078988572, 2026-12-23:* not probed here; the cinch-compression session reruns its triage.
+    *On 078988572, 2026-12-24:* open. `text/zstd` compressing all of Silesia's xml at level 3 writes a frame `zstd -t` refuses (cinch-compression triage/repro-zstd.cinch, bare Stage 3).
 50. **The standard library's zlib inflater exhausts the stack on large input.** `text/zlib`'s
     inflate, which `text/gzip`'s gzip/decode also uses, exits "cinch: exhausted: stack" on
     Silesia's dickens (10,192,446 bytes, a zlib level-6 stream from Python); `text/flate`'s
@@ -617,7 +617,7 @@ the hub for the next one rather than taking a gap.
     upstream as a problem only if Pehr sends it (`reports/`).
     Addressed by the cinch-compression port, not by a patch to the stdlib; reported
     upstream as a problem only if Pehr sends it (`reports/`).
-    *On 078988572, 2026-12-23:* superseded by the cinch-compression port. Not probed.
+    *On 078988572, 2026-12-24:* superseded by the cinch-compression port; the stdlib's failure still reproduces: inflating dickens (zlib level 6) ends "cinch: exhausted: stack", exit 73 (triage/repro-zlib.cinch, bare Stage 3).
 
 52. **`cinch pkg` resolves a path dependency against the working directory, not the manifest.**
     Reference 29 says a path source's "Directory resolved relative to the declaring manifest",
@@ -749,7 +749,7 @@ the hub for the next one rather than taking a gap.
     passes it and nothing grows (`zlib-decompress-sized`, gzip's ISIZE); conformance runs in
     batches of 32 MB. *Change:* release the replaced value where the rebuilt record drops
     its last use; the rc session owns borrow inference and stores.
-    *On 078988572, 2026-12-23:* not probed here; the reproducer is cinch-compression's `run.py leak`.
+    *On 078988572, 2026-12-24:* fixed upstream by #358 (c64a11ac4). Silesia's xml, 20 calls, bare Stage 3 (cinch-compression comp/new-base 602c5c5): growth from 1 MiB peaks at 29 MB with 0 leaked (237 MB and 120 leaked on the old pin), hint-1m at 9 MB with 0 leaked (250 MB and 120), exact-size at 14 MB with 0 leaked.
 62. **The stdlib's range UTF-8 validator is not exported.** `data/bytes/utf8`'s `invalid-from
     bs end at` validates a range in place, with 16-byte SIMD ASCII blocks, but the module
     exports only `utf8/valid` (a whole `Bytes`) and `utf8/first-invalid` (from 0), and
