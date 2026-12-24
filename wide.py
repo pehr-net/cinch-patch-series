@@ -11,6 +11,10 @@ cases (`suite/case.cinch: outcome` lines) is compared case by case, so a case th
 although the test already failed. Each suite with something new runs once more alone, and only what
 fails again counts: suites run several at a time, and some fail under load.
 
+Suites go in chunks: each chunk's test binaries, which carry the whole compiler, are built, run and
+removed, so the disk holds one chunk. The corpus goes first, then the suites that name what the item
+changes, and each chunk prints its rate and what fails anew. A stopped base run resumes.
+
 RESULTS/SIDE/results.json: {commit, compiler, seconds, suites: {SUITE: {ran, passed, failed, cases}}},
 with each suite's whole output in RESULTS/SIDE/SUITE.log."""
 import argparse
@@ -27,6 +31,7 @@ from pathlib import Path
 
 # One suite may not hold a worker for ever.
 SUITE_S = 45 * 60
+CHUNK = 40
 # The Stage 3 runner includes ignored tests, and this one needs a case only its parent test gives.
 NEEDS_A_PARENT = 'one_corpus_case'
 CASE = re.compile(r'^((?!/)[^\s:]+\.cinch): ')
@@ -94,15 +99,14 @@ def held(path):
     return f
 
 
-def build(tree, target, jobs):
-    """Every suite's test binary, built from seed/ so that its .cargo/config.toml applies, once for
-    both sides. A suite that does not compile is left for its own run to report."""
-    with held(Path(f'{target}.wide-lock')):
-        done = subprocess.run(['cargo', 'test', '--offline', '--no-run', '--keep-going', '--test', '*', '-j', str(jobs),
-                               '--target-dir', str(target)], cwd=f'{tree}/seed', env=cargo_env(),
-                              capture_output=True, text=True, check=False)
-    if done.returncode:
-        print('some suites did not build:', *re.findall(r'^error: could not compile .*', done.stderr, re.M)[:20], sep='\n  ', flush=True)
+def build(suites, tree, target, jobs):
+    """The test binaries of `suites`, built from seed/ so that its .cargo/config.toml applies; their
+    paths. A suite that does not compile is left for its own run to report."""
+    done = subprocess.run(['cargo', 'test', '--offline', '--no-run', '--keep-going', '--message-format', 'json', '-j', str(jobs),
+                           '--target-dir', str(target), *(a for s in suites for a in ('--test', s))], cwd=f'{tree}/seed',
+                          env=cargo_env(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False)
+    found = [json.loads(line) for line in done.stdout.splitlines() if line.startswith('{')]
+    return [Path(m['executable']) for m in found if m.get('executable') and 'test' in m.get('target', {}).get('kind', [])]
 
 
 def run_seed(suites, tree, target, logs, jobs, **_):
@@ -135,11 +139,54 @@ def run_stage3(suites, tree, target, logs, jobs, compiler='', library=''):
 
 
 def run(side, suites, logs, tree, target, jobs, **kw):
-    """{suite: result} of `suites`, their logs in `logs`."""
+    """{suite: result} of `suites`, one chunk of them, their logs in `logs`; their binaries removed."""
     logs.mkdir(parents=True, exist_ok=True)
+    made = build(suites, tree, target, jobs)
     (run_seed if side == 'seed' else run_stage3)(suites, tree, target, logs, jobs, **kw)
+    for exe in made:
+        exe.unlink(missing_ok=True)
     shutil.rmtree(logs / 'tmp', ignore_errors=True)
     return {s: read_log((logs / f'{s}.log').read_text(errors='replace') if (logs / f'{s}.log').exists() else '') for s in suites}
+
+
+def ordered(suites, first=(), words=(), tree=None):
+    """`suites` with the corpus first, then `first`, then those whose source names one of `words`, by
+    how many it names, then the rest."""
+    lead = [s for s in ('cinch_corpus', *first) if s in suites]
+    def names(suite):
+        text = (Path(tree) / f'seed/tests/{suite}.rs').read_text(errors='replace') if words else ''
+        return sum(bool(re.search(rf'\b{re.escape(w)}\b', text)) for w in words)
+    return [*dict.fromkeys(lead), *sorted((s for s in suites if s not in lead), key=lambda s: (-names(s), s))]
+
+
+def run_all(side, suites, logs, tree, target, jobs, base=None, **kw):
+    """`suites` chunk by chunk, resuming from logs/partial.json; each chunk's rate and, against `base`,
+    what fails anew, printed as it ends. The first chunk is small, so there is an early rate."""
+    partial = logs / 'partial.json'
+    got = json.loads(partial.read_text()) if partial.exists() else {}
+    todo = [s for s in suites if s not in got]
+    start, done = time.time(), 0
+    while todo:
+        n = CHUNK if done else CHUNK // 4
+        chunk, todo = todo[:n], todo[n:]
+        new = run(side, chunk, logs, tree, target, jobs, **kw)
+        got |= new
+        done += len(chunk)
+        partial.write_text(json.dumps(got))
+        spent = time.time() - start
+        print(f'{time.strftime("%H:%M")} {side}: {len(got)} of {len(suites)} suites, {spent / done:.1f} s each, '
+              f'about {spent / done * len(todo) / 60:.0f} min left', flush=True)
+        for s, r in new.items() if base is not None else ():
+            if bad := new_failures(r, base.get(s)):
+                print(f'  {side} {s}: fails, to be run again alone: {" ".join(bad)}', flush=True)
+    partial.unlink(missing_ok=True)
+    return got
+
+
+def touched(tree, base):
+    """The module names of what the item changes in the compilers, the library and the runtime."""
+    files = git('-C', tree, 'diff', '--name-only', base, '--', 'compiler', 'seed/src', 'seed/runtime/src', 'packages').splitlines()
+    return sorted({w for f in files for w in (Path(f).stem, Path(f).stem.replace('-', '_')) if w not in ('mod', 'lib', 'main')})
 
 
 def record(folder, **what):
@@ -158,23 +205,23 @@ def base_results(args):
             if args.side == 'stage3' and args.compiler_commit != args.base:
                 sys.exit(f'the Stage 3 base results need a plain Stage 3 at the base {args.base[:9]}; '
                          f'{args.compiler} is at {args.compiler_commit[:9]}')
-            start, tree, target = time.time(), top / 'tree', top / 'target'
+            start, tree, target = time.time(), top / 'tree', top / f'target-{args.side}'
             with held(top / 'tree.lock'):
                 if not tree.exists():
                     git('clone', '-q', '--shared', '--no-checkout', args.watch, str(tree) + '.new')
                     git('-C', str(tree) + '.new', 'checkout', '-q', '--detach', args.base)
                     Path(str(tree) + '.new').rename(tree)
-            build(tree, target, args.jobs)
-            suites = suites_of(tree)
-            print(f'base {args.base[:9]} {args.side}: {len(suites)} suites built, {time.time() - start:.0f} s', flush=True)
-            got = run(args.side, suites, folder, tree, target, args.jobs, **({'compiler': args.compiler} if args.side == 'stage3' else {}))
+            suites = ordered(suites_of(tree), args.first)
+            print(f'base {args.base[:9]} {args.side}: {len(suites)} suites', flush=True)
+            got = run_all(args.side, suites, folder, tree, target, args.jobs,
+                          **({'compiler': args.compiler} if args.side == 'stage3' else {}))
             record(folder, commit=args.base, compiler=args.compiler if args.side == 'stage3' else 'seed',
                    seconds=round(time.time() - start), suites=got)
             describe(f'base {args.base[:9]} {args.side}', got, time.time() - start)
+            shutil.rmtree(target, ignore_errors=True)
             with held(top / 'tree.lock'):
                 if all((top / s / 'results.json').exists() for s in ('seed', 'stage3')):
                     shutil.rmtree(tree, ignore_errors=True)
-                    shutil.rmtree(target, ignore_errors=True)
     return json.loads(whole.read_text())['suites']
 
 
@@ -188,10 +235,11 @@ def describe(who, got, seconds):
 def item(args, base):
     start, logs = time.time(), Path(args.logs) / f'wide-{args.side}'
     shutil.rmtree(logs, ignore_errors=True)
-    target = Path(args.item) / 'seed/target'
-    build(args.item, target, args.jobs)
+    # A directory for each side, since each removes the binaries it has run.
+    target = Path(args.item) / f'build/wide-target-{args.side}'
     kw = {'library': args.library} if args.side == 'stage3' else {}
-    got = run(args.side, suites_of(args.item), logs, args.item, target, args.jobs, **kw)
+    suites = ordered(suites_of(args.item), args.first, touched(args.item, args.base), args.item)
+    got = run_all(args.side, suites, logs, args.item, target, args.jobs, base, **kw)
     first = {s: new for s, r in got.items() if (new := new_failures(r, base.get(s)))}
     if first:
         # Alone, one at a time, so load is not what they fail by.
@@ -201,6 +249,7 @@ def item(args, base):
             for name in sorted(set(new) - set(still)):
                 print(f'{args.side} {s}: {name} failed once and passed alone')
             first[s] = still
+    shutil.rmtree(target, ignore_errors=True)
     record(logs, commit=git('-C', args.item, 'rev-parse', 'HEAD'), seconds=round(time.time() - start), suites=got)
     describe(f'item {args.side}', got, time.time() - start)
     for s, r in sorted(got.items()):
@@ -226,6 +275,7 @@ def main():
     ap.add_argument('--library', default='', metavar='ARTIFACT', help="stage3: the item's own base artifact, when it has one")
     ap.add_argument('--logs', default='', metavar='DIR', help="where the item's logs go, under wide-SIDE")
     ap.add_argument('--jobs', type=int, default=3)
+    ap.add_argument('--first', action='append', default=[], metavar='SUITE', help='run this suite right after the corpus (repeatable)')
     args = ap.parse_args()
     base = base_results(args)
     sys.exit(item(args, base) if args.item else 0)

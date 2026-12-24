@@ -77,6 +77,14 @@ class Seed(unittest.TestCase):
     """The seed side end to end on a toy crate: a base made once, then an item that breaks a suite it
     does not touch."""
 
+    def test_the_corpus_goes_first_then_what_the_item_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / 'seed/tests').mkdir(parents=True)
+            for name, text in (('a', ''), ('b', 'nominal'), ('c', 'nominal unify'), ('d', 'nominally'), ('cinch_corpus', '')):
+                (Path(tmp) / f'seed/tests/{name}.rs').write_text(text)
+            self.assertEqual(wide.ordered(wide.suites_of(tmp), ['d'], ['nominal', 'unify'], tmp),
+                             ['cinch_corpus', 'd', 'c', 'b', 'a'])
+
     def test_an_item_that_breaks_an_untouched_suite_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
             top = Path(tmp)
@@ -106,7 +114,16 @@ class Seed(unittest.TestCase):
             broken = subprocess.run(line, env=env, capture_output=True, text=True, check=False)
             self.assertEqual(broken.returncode, 1, broken.stdout + broken.stderr)
             self.assertIn('seed holds: failing with the item, not on the base: one', broken.stdout)
-            self.assertNotIn('suites built', broken.stdout)
+            self.assertIn('seed holds: fails, to be run again alone: one', broken.stdout)
+            self.assertNotIn(f'base {base[:9]}', broken.stdout)
+            self.assertEqual(list((top / 'item/build').glob('wide-target*')), [])
+            # A base run stopped part way goes on from what it has.
+            results = top / 'results/seed/results.json'
+            (results.parent / 'partial.json').write_text(json.dumps({'known': json.loads(results.read_text())['suites']['known']}))
+            results.unlink()
+            again = subprocess.run(line[:line.index('--item')], env=env, capture_output=True, text=True, check=False)
+            self.assertIn('2 of 2 suites', again.stdout)
+            self.assertEqual(sorted(json.loads(results.read_text())['suites']), ['holds', 'known'])
 
 
 if __name__ == '__main__':

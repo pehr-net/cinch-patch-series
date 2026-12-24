@@ -592,19 +592,19 @@ fi
 wide_side() {{
   python3 {INPUT}/wide.py $1 --base $BASE --results {WORK}/pr-base-suites/$BASE-own/wide --watch {WATCH} \\
     --compiler {SEED} --compiler-commit "$($G rev-parse "$PIN^{{commit}}")" --item {TREE} --library "$LIBART" \\
-    --logs {LOGS} --jobs $JOBS
+    --logs {LOGS} --jobs $JOBS $FIRST
 }}
 wide() {{
   local a=0 b=0 p q
-  wide_side seed > {LOGS}/wide-seed.txt 2>&1 & p=$!
-  wide_side stage3 > {LOGS}/wide-stage3.txt 2>&1 & q=$!
+  wide_side seed 2>&1 & p=$!
+  wide_side stage3 2>&1 & q=$!
   wait $p || a=1; wait $q || b=1
-  cat {LOGS}/wide-seed.txt {LOGS}/wide-stage3.txt
   [ $a = 0 ] && [ $b = 0 ]
 }}
 if [ "$PHASE" = wide ]; then
-  gate wide wide
-  cat {LOGS}/wide.log
+  # Unbuffered by a gate, so each failure is seen as it lands.
+  wide || {{ echo "FAIL wide"; exit 1; }}
+  echo "PASS wide"
   exit 0
 fi
 # Every corpus case, the item's and the rest, on each compiler: an item that changes how every
@@ -657,8 +657,8 @@ for t in $SEEDTESTS; do gate seed-test-$t cargo test --offline --release --manif
 $G diff --quiet $BASE -- tools/cinch-bootstrap || gate crate-lib cargo test --offline --manifest-path tools/cinch-bootstrap/Cargo.toml --lib
 # An item that changes a compiler can break a suite it never touches.
 if $G diff --quiet $BASE -- compiler seed/src; then :
-elif [ "$WIDE" = 1 ]; then gate wide wide; cat {LOGS}/wide.log
-else echo "NOT RUN wide: this item changes a compiler, so --phase wide is owed before it goes upstream"; fi
+elif [ "$WIDE" = 0 ]; then echo "wide run owed: this item changes a compiler, so it needs --wide, alone or combined with others, before it is posted"; fi
+[ "$WIDE" = 0 ] || {{ gate wide wide; cat {LOGS}/wide.log; }}
 fi
 mkdir -p {BUNDLES}
 $G bundle create -q {BUNDLES}/$N.bundle $BASE..pr/$N
@@ -675,7 +675,7 @@ export CINCH_SHARED_CACHE={CACHE} CINCH_HEAP_LIMIT=2G CINCH_CARGO_JOBS=$JOBS CAR
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
 @TAKE@
 python3 {INPUT}/wide.py $SIDE --base $BASE_REV --results {WORK}/pr-base-suites/$BASE_REV-own/wide --watch {WATCH} \\
-  --compiler {SEED} --compiler-commit "$(git -c safe.directory=* -C {WATCH} rev-parse "$PIN^{{commit}}")" --jobs $JOBS
+  --compiler {SEED} --compiler-commit "$(git -c safe.directory=* -C {WATCH} rev-parse "$PIN^{{commit}}")" --jobs $JOBS $FIRST
 """
 
 
@@ -797,8 +797,11 @@ def main():
                     help='check: build stops after bootstrap-check and keeps the tree (takes a build slot); test runs '
                          'the remaining gates on that kept tree without a slot and removes it; both does all in one unit; wide runs every upstream suite '
                          'on the kept tree, seed and Stage 3 at once (--jobs each), and keeps it')
-    ap.add_argument('--no-wide', action='store_true',
-                    help="check: leave the wide gate out for an item that changes a compiler, and say it is owed")
+    ap.add_argument('--wide', action='store_true',
+                    help='check: also run every upstream suite with the item applied (hours); without it, an item that '
+                         'changes a compiler is reported as owing that run')
+    ap.add_argument('--first', action='append', default=[], metavar='SUITE',
+                    help='the wide run and base: run this suite right after the corpus (repeatable)')
     ap.add_argument('--jobs', type=int, default=3, metavar='N', help='check: cargo and bootstrap jobs of the build (default 3)')
     hosts.add_argument(ap)
     args = ap.parse_args()
@@ -854,7 +857,7 @@ def main():
                           CACHE_GB=stage3.CACHE_GB, TREE=TREE, WATCH=stage3.WATCH, INPUT=INPUT, CACHE=stage3.CACHE, LOGS=f'{sandbox.TARGET}/pr-logs{sandbox.LANE}',
                           BUNDLES=BUNDLES, WORK=sandbox.WORK, SEED=compiler)
     head = (f'N={n}\nSEEDTESTS={shlex.quote(" ".join(args.seed_test))}\nLIB={int(args.lib)}\nDOCS={int(n.startswith("d"))}\nAUTHOR={shlex.quote(author)}\nEMAIL={shlex.quote(email)}\nBRANCH={shlex.quote(branch)}\nDATE={shlex.quote(date)}\nPIN={shlex.quote(base if own else conf.CINCH['commit'])}\n'
-            f'BASE_REV={base}\nPHASE={args.phase}\nJOBS={args.jobs}\nWIDE={int(not args.no_wide)}\nSIDE={shlex.quote(args.n)}\n')
+            f'BASE_REV={base}\nPHASE={args.phase}\nJOBS={args.jobs}\nWIDE={int(args.wide)}\nFIRST={shlex.quote(' '.join(f'--first {f}' for f in args.first))}\nSIDE={shlex.quote(args.n)}\n')
     holder = (f'pr.py check {n} from {socket.gethostname()}:{REPO}, pid {os.getpid()}, '
               f'since {time.strftime("%Y-%m-%d %H:%M:%S %Z")}')
     line = check_line(sandbox.unit, inbox, holder, head + script, reads=[f'{own}.lock'] if own else [],
