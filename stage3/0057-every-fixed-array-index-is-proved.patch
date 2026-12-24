@@ -7,8 +7,7 @@ emits `getelementptr inbounds` and a load or store with no test, so an
 index the program had not bounded read or wrote past a stack array: on
 Stage 3, index 4 of a four-element `fixedArrayRepeat` compiled and read
 past it. The seed proves `i < n` for every index
-(`check_fixed_array_index`), so the two compilers disagreed, and these
-are the only accesses with no runtime check behind their proof.
+(`check_fixed_array_index`), so the two compilers disagreed.
 
 `check-fixed-array-index` now proves a non-literal index below the
 length from the facts in scope, through the checker's own operation
@@ -16,11 +15,10 @@ obligations: `operation-goal` gains an internal `#index-below`, read as
 `index < length` over the index's checked value, and
 `scoped-prove-index` proves it as subtraction and division are proved.
 A precondition such as `(i < 4) =>` supplies the fact, and so does a
-branch such as `if i < 4`, as the seed's branch facts do for any other
-obligation; an index with no fact, or only `i <= 4`, is refused with the
-seed's wording. A literal index is checked as before. The proof decides
-the access and is not recorded in Core: an index is not an operation
-`refresh-certificates` re-proves.
+branch such as `if i < 4`; an index with no fact, or only `i <= 4`, is
+refused with the seed's wording. A literal index is checked as before.
+The proof decides the access and is not recorded in Core: an index is
+not an operation `refresh-certificates` re-proves.
 ---
  compiler/cinch/core/bytes.cinch  |  5 ++++-
  compiler/cinch/core/reduce.cinch |  4 ++++
