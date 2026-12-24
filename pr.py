@@ -41,7 +41,9 @@ build outputs are removed (working state, several gigabytes); upstream's `cache 
 the shared build cache under 6 GiB; and it refuses to start with less than 12 GB free.
 A check holds its lane's lock (work/pr-input-LANE.lock) from before it sends the item until
 the bundle is written; a second check in the same lane refuses at once, naming the holder, and
-exits 75. Gate logs are the lane's own, in target/pr-logs-LANE.
+exits 75. Gate logs are the lane's own, in target/pr-logs-LANE. The check runs as the
+lane's own unit, so the runner's infra/stop.py lists and stops it, and the
+lock ends with it.
 
 --branch REF checks a branch someone else wrote, as it stands: REF names a ref of the fork's
 push-only copy (`fork/pr/0014` after `git fetch fork`), its commits from main shipped as a
@@ -325,7 +327,7 @@ def main():
     head = f'N={n}\nSEEDTESTS={shlex.quote(" ".join(args.seed_test))}\nLIB={int(args.lib)}\nDOCS={int(n.startswith("d"))}\nAUTHOR={shlex.quote(author)}\nEMAIL={shlex.quote(email)}\nBRANCH={shlex.quote(branch)}\n'
     holder = (f'pr.py check {n} from {socket.gethostname()}:{REPO}, pid {os.getpid()}, '
               f'since {time.strftime("%Y-%m-%d %H:%M:%S %Z")}')
-    line = guarded(f'{INPUT}.lock', holder, put, sandbox.unit(sandbox.BUILD, head + script))
+    line = guarded(f'{INPUT}.lock', holder, put, sandbox.unit(sandbox.BUILD, head + script, owned=True))
     code = hosts.ssh(stack, 'sudo bash -c ' + shlex.quote(line), input=payload).returncode
     sys.exit(code)
 
