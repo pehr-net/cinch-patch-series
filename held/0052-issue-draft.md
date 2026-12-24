@@ -27,7 +27,11 @@ program that checks never reaches that trap, not memory safety.
   and test that case. The description must not say both compilers accept the same declarations.
 - b. The library guards other words this change leaves out: `natToU128`, `intToNat`, `intToI64`,
   `intToI128`, `processArg`, and the four divisions through `NonZero`. The seed erases those guards
-  the same way; Stage 3 is not traced. Include them, or say why not.
+  the same way. On Stage 3, by reading: of the last three branches of
+  `register-other-monomorphic-intrinsic`, only the exact one compares guards.
+  `checked-runtime-builtin-scheme` skips a `=>` guard (`runtime-telescope`), and the last branch
+  erases it. Which branch each word takes, and what it does at run time, is not tested. Include
+  them, or say why not.
 - c. `bytesGet` has its own comparison on Stage 3 and no test: add one refused without its guard and
   one accepted with it.
 - d. The description and the Stage 3 commit message both say only `data/bytes` and `data/nat`
@@ -56,4 +60,7 @@ declaration of those match the library's guard.
 Several test fixtures declare the accesses with no bound, `bootstrap_codegen_parity/parity.cinch`
 for one, so this may be intended as the raw form. If it is not, I have a change that gives twenty
 symbols the rule `bytes/copy-range` has, on both compilers: the byte accesses, `natSub` and
-`natToI64`. Those fixtures would then need their bounds stated.
+`natToI64`. Those fixtures would then need their bounds stated. The change does not cover the other
+words the library guards (`natToU128`, `intToNat`, `intToI64`, `intToI128`, `processArg`, and the
+divisions through `NonZero`), and on `natToI64` the seed still accepts a weaker true result, such as
+`{ x: I64 | x <= n }`, that Stage 3 refuses.
