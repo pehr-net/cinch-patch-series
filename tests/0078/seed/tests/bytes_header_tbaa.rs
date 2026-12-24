@@ -18,6 +18,39 @@ fn body_of(ir: &str, unit: &str) -> String {
     panic!("{unit}: no body in {ir}")
 }
 
+/// The `!tbaa` tags on the header-word loads of every define but those whose name holds
+/// `except`: in each define, the loads from a register that define computes as the word before an
+/// object (a getelementptr of -8). Registers are local to a define, so each is read in its own.
+fn header_load_tags<'a>(ir: &'a str, except: &str) -> Vec<&'a str> {
+    let mut tags = Vec::new();
+    let mut lines = ir.lines();
+    while let Some(l) = lines.next() {
+        if !l.starts_with("define ") {
+            continue;
+        }
+        let body: Vec<&str> = lines.by_ref().take_while(|l| *l != "}").collect();
+        if l.split('(').next().is_some_and(|head| head.contains(except)) {
+            continue;
+        }
+        let addresses: Vec<&str> = body
+            .iter()
+            .filter(|l| l.contains("getelementptr") && l.trim_end().ends_with(", i64 -8"))
+            .filter_map(|l| l.split_whitespace().next())
+            .collect();
+        tags.extend(
+            body.iter()
+                .filter(|l| {
+                    l.contains(" load ")
+                        && addresses
+                            .iter()
+                            .any(|a| l.contains(&format!("ptr {a},")) || l.contains(&format!("ptr {a} ")))
+                })
+                .filter_map(|l| tbaa_of(l)),
+        );
+    }
+    tags
+}
+
 /// The `!tbaa` reference on `line`, if it carries one.
 fn tbaa_of(line: &str) -> Option<&str> {
     let rest = line.split("!tbaa ").nth(1)?;
@@ -60,20 +93,6 @@ fn a_bytes_store_does_not_alias_its_kind_check() {
     assert_ne!(header_tag, store_tag, "{body}");
     // Where the module tags its other header-word loads (the reference count's), the kind check
     // uses the same tag: a tag of its own would not alias their stores either.
-    let header_ptrs: Vec<&str> = ir
-        .lines()
-        .filter(|l| l.contains("getelementptr") && l.trim_end().ends_with(", i64 -8"))
-        .filter_map(|l| l.split_whitespace().next())
-        .collect();
-    let others: Vec<&str> = ir
-        .lines()
-        .filter(|l| {
-            l.contains(" load ")
-                && header_ptrs
-                    .iter()
-                    .any(|p| l.contains(&format!("ptr {p},")) || l.contains(&format!("ptr {p} ")))
-        })
-        .filter_map(tbaa_of)
-        .collect();
+    let others = header_load_tags(&ir, "bytesStoreLe64At");
     assert!(others.is_empty() || others.contains(&header_tag), "{header_tag} is not among {others:?}");
 }
