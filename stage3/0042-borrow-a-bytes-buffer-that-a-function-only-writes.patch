@@ -1,0 +1,150 @@
+Subject: [PATCH] Borrow a Bytes buffer that a function only writes
+
+Borrow inference infers which parameters a function only borrows. A
+parameter passed to a runtime builtin named in `readonly-builtin` is not an
+owned use there. The list names the `Bytes` reads and none of the writes, so
+a function that only stores into its `Bytes` parameter is inferred to own it:
+every caller increments the buffer's count before the call, and the callee
+decrements it after.
+
+Code generation already lowers every `Bytes` write through a borrow of the
+buffer (`builtin-borrow-mask` in `runtime-ir/ownership.cinch`). The write
+changes the buffer in place and makes no copy, whoever else holds it. So the
+owned parameter buys nothing, and the pair of count operations is the whole
+difference. The list now names the writes, including both buffers of
+`bytesCopy`. The seed's `prim_consumes` already treats these writes as
+non-consuming, so this brings Stage 3 into line with it.
+
+A loop that stores 1,048,576 words through such a helper,
+
+    put b j v = ... store-le32-at b j (wrapping-i64-to-u32 v) ...
+    copy dst j fuel = if fuel == 0 then 0 else
+      let _ = put dst j j in copy dst (wrapping-add-i64 j 4) (fuel - 1)
+
+went from 101.0 M instructions to 70.6 M (callgrind, opt 2), with no count
+operations left. `bytes_store_borrow.rs` checks the Stage 3 IR of the same
+shape: neither the helper nor its caller counts the buffer.
+---
+diff --git a/compiler/cinch/borrow.cinch b/compiler/cinch/borrow.cinch
+index 5653694..4c6fd76 100644
+--- a/compiler/cinch/borrow.cinch
++++ b/compiler/cinch/borrow.cinch
+@@ -150,7 +150,9 @@ borrow-call-args term acc = case term of
+   CErasedApply sp ty row f x -> borrow-call-args f acc
+   other -> acc
+ 
+--- Known non-consuming runtime builtins whose arguments are read-only.
++-- Known runtime builtins that consume none of their arguments: reads, and
++-- the `Bytes` writes, which change the buffer in place and are lowered
++-- through a borrow of it (`builtin-borrow-mask`), as the reads are.
+ readonly-builtin: String -> Bool
+ readonly-builtin name =
+   name == "cinch.runtime.bytesLen"
+@@ -164,6 +166,16 @@ readonly-builtin name =
+   || name == "cinch.runtime.bytesLoadLe64At"
+   || name == "cinch.runtime.bytesLoadU128"
+   || name == "cinch.runtime.bytesLoadU128At"
++  || name == "cinch.runtime.bytesSet"
++  || name == "cinch.runtime.bytesSetU8"
++  || name == "cinch.runtime.bytesSetU8At"
++  || name == "cinch.runtime.bytesStoreLe32"
++  || name == "cinch.runtime.bytesStoreLe32At"
++  || name == "cinch.runtime.bytesStoreLe64"
++  || name == "cinch.runtime.bytesStoreLe64At"
++  || name == "cinch.runtime.bytesStoreU128"
++  || name == "cinch.runtime.bytesStoreU128At"
++  || name == "cinch.runtime.bytesCopy"
+   || name == "cinch.runtime.bytesCompare"
+   || name == "cinch.runtime.bytesEq"
+   || name == "cinch.runtime.bytesData"
+diff --git a/seed/tests/bytes_store_borrow.rs b/seed/tests/bytes_store_borrow.rs
+new file mode 100644
+index 0000000..eb8057d
+--- /dev/null
++++ b/seed/tests/bytes_store_borrow.rs
+@@ -0,0 +1,38 @@
++//! A function that only writes into its `Bytes` parameter borrows it, so
++//! neither it nor its caller counts the buffer.
++mod common;
++
++use cinch::core::TargetProfile;
++
++fn worker<'a>(ir: &'a str, name: &str) -> &'a str {
++    ir.split("\ndefine ")
++        .find(|f| f.lines().next().unwrap_or("").contains(name))
++        .unwrap_or_else(|| panic!("missing {name}"))
++        .split("\n}")
++        .next()
++        .unwrap()
++}
++
++fn touches(body: &str, word: &str) -> bool {
++    body.lines().any(|line| line.contains(".rc.") && line.contains(&format!("(i64 {word})")))
++}
++
++#[test]
++fn a_store_helper_and_its_caller_leave_the_buffer_uncounted() {
++    if std::env::var_os("CINCH_TEST_COMPILER").is_none() {
++        return;
++    }
++    let source = common::cinch_corpus::source(
++        "borrow_inference",
++        "store_through_a_borrowed_buffer_reaches_its_caller",
++    );
++    let ir =
++        common::source_frontend::emit_project_source_ir_profile(source, &TargetProfile::native())
++            .expect("emit store IR");
++    // `put` stores one word into its buffer and does nothing else with it.
++    let put = worker(&ir, "Main.put#b");
++    assert!(!touches(put, "%arg0"), "{put}");
++    // `copy` hands its destination to `put` on every pass.
++    let copy = worker(&ir, "Main.copy#b");
++    assert!(!touches(copy, "%arg1"), "{copy}");
++}
+diff --git a/seed/tests/cinch/borrow_inference/store_through_a_borrowed_buffer_reaches_its_caller.cinch b/seed/tests/cinch/borrow_inference/store_through_a_borrowed_buffer_reaches_its_caller.cinch
+new file mode 100644
+index 0000000..ed5fcf6
+--- /dev/null
++++ b/seed/tests/cinch/borrow_inference/store_through_a_borrowed_buffer_reaches_its_caller.cinch
+@@ -0,0 +1,41 @@
++-- expect: run 0
++-- A function that only stores into its `Bytes` argument changes the
++-- caller's buffer in place, the one every other holder of it sees,
++-- whether the buffer is used again after the call or not.
++import data/bytes as bytes
++import data/nat (from-i64)
++
++put: Bytes -> I64 -> I64 -> Unit
++put b j v =
++  let n = len-i64 b in
++  if 0 <= j && 4 <= n then
++    (if from-i64 j <= from-i64 n - 4 then store-le32-at b j (wrapping-i64-to-u32 v) else ())
++  else ()
++
++put-byte: Bytes -> I64 -> U8 -> Unit
++put-byte b j v = if 0 <= j && j < len-i64 b then set-u8-at b j v else ()
++
++word: Bytes -> I64 -> I64
++word b j =
++  let n = len-i64 b in
++  if 0 <= j && 4 <= n then
++    (if from-i64 j <= from-i64 n - 4 then u32-to-i64 (load-le32-at b j) else 0)
++  else 0
++
++copy: Bytes -> Bytes -> I64 -> Nat -> Unit
++copy src dst j fuel =
++  if fuel == 0 then ()
++    else
++      let _ = put dst j (word src j) in
++      copy src dst (wrapping-add-i64 j 4) (fuel - 1)
++
++main: Int
++main =
++  let src = bytes/new 64 in
++  let dst = bytes/new 64 in
++  let alias = (dst, 7) in
++  let _ = put src 8 305419896 in
++  let _ = put-byte src 60 200 in
++  let _ = copy src dst 0 16 in
++  case alias of
++    (held, n) -> if eq-i64 (word held 8) 305419896 && eq-i64 (word dst 60) 200 && eq-i64 (word dst 4) 0 && n == 7 then 0 else 1

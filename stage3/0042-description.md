@@ -1,4 +1,4 @@
-Stage 3: borrow inference reads a `Bytes` store as it reads a load
+Stage 3: borrow a `Bytes` buffer that a function only writes
 
 **Where the problem comes from.** Borrow inference (`compiler/cinch/borrow.cinch`) starts every
 counted parameter borrowed and makes it owned at an owned use. A call to a runtime builtin is an
@@ -14,6 +14,9 @@ buffers of `bytesCopy` through a borrow of the buffer, and the write changes it 
 else holds it. So the owned parameter bought nothing, and the pair of count operations was the
 whole difference. The patch adds the writes to `readonly-builtin`, with a comment that says why
 they belong there.
+
+The seed's `prim_consumes` (`seed/src/codegen.rs`) already lets these writes fall to its
+non-consuming default, so the change brings Stage 3 into line with the seed.
 
 **How far it reaches.** Any helper that writes into a buffer it is given: a store of a
 little-endian word, a byte, a copy between buffers, and a cursor kept as an eight-byte buffer
@@ -39,9 +42,13 @@ Before it, the stores were the only ones missing. The other non-consuming entrie
 list (array reads, `mvar` reads, the atomics, channel and select operations) have no write the
 lowering borrows that the list leaves out.
 
-**Tests that show the problem.** `tests/friction/43/local.cinch` and `imported.cinch` in this
-repository: the counts above. Without the patch both programs make one `rc.dup.obj` and one
-`rc.drop.obj` call per store.
+**Tests that show the problem.** `seed/tests/bytes_store_borrow.rs`, in the patch's one
+commit, emits the Stage 3 IR of the edge case below and asserts that the store helper is a
+borrowed worker (`Main.put#b`) with no count operation on its buffer, and that the copy loop
+calling it (`Main.copy#b`) has none on its destination. On `078988572` the helper is `Main.put`,
+which drops `%arg0`, and the loop dups and drops `%arg1` on every pass, so the test fails there.
+The figures above come from `tests/friction/43/local.cinch` and `imported.cinch` in this
+repository.
 
 **Tests that mark the edge.** `seed/tests/cinch/borrow_inference/store_through_a_borrowed_buffer_reaches_its_caller.cinch`
 (`run 0`): a buffer stored into through a borrowed parameter is changed in place for every holder
