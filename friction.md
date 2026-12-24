@@ -790,7 +790,7 @@ the hub for the next one rather than taking a gap.
     cinch-flatbuffers' verifier rewrite, Stage 3 at e5cec2255 with the series. *Change:* a
     total `nat-to-i64-saturating` in the stdlib, or a refinement that a `Nat` obtained from
     a list index or length is below 2^63.
-<<<<<<< HEAD
+    *On 078988572, 2026-12-23:* open. tests/friction/64 is refused "no evidence for `(data/list.length-nat xs) <= 9223372036854775807`".
 65. **A refinement alias indexed by `Nat` does not check in its own module.**
     `type In4 (n: Nat) = { p: Nat | p + 4 <= n }`, a position inside a buffer of `n` bytes in
     the shape of reference 06's `type InRange (lo: Int) (hi: Int) a = { x: a | lo <= x && x <=
@@ -804,9 +804,6 @@ the hub for the next one rather than taking a gap.
     x < n }` alone.
     *Change:* check a Nat-indexed refinement alias as the documented form says, or have the
     reference state the index sorts an alias accepts.
-=======
-    *On 078988572, 2026-12-23:* open. tests/friction/64 is refused "no evidence for `(data/list.length-nat xs) <= 9223372036854775807`".
->>>>>>> origin/main
 66. **A decode table's invariants cannot be stated, so a Huffman decoder's loop has no measure.**
     DEFLATE's inflate decodes with packed lookup tables in a `Bytes` (libdeflate's layout):
     each entry holds a code length, extra bits, a kind and a value. `build` writes them, and
@@ -906,7 +903,7 @@ the hub for the next one rather than taking a gap.
     effects/bounded-writes key reports "unanswered". *Change:* the interface records, per
     export, which `Bytes` parameters it may write (a `mutates` list beside the scheme, or a
     borrow mode in the type), as foreign parameters already record a role.
-<<<<<<< HEAD
+    *On 078988572, 2026-12-23:* not probed; design question.
 84. **A fact a tail-recursive loop proves cannot leave it.** cinch-flatbuffers' `verify`
     walks a buffer in one tail-recursive loop (`run`, `#[decreases(fuel)]`), checking each
     table, vtable, string and vector it reaches against the buffer's length. Inside the loop
@@ -925,6 +922,7 @@ the hub for the next one rather than taking a gap.
     p in reachable b r. extent-ok b p`), or a proof-carrying result type a loop builds as it
     checks, which the caller holds as evidence. A validator in any format that a reader
     follows (FlatBuffers, Cap'n Proto, protobuf's lazy views) meets the same wall.
+    *On 078988572, 2026-12-23:* not probed; design question, as 66.
 85. **A `case decide` in one match arm breaks the arms after it.** In a function that matches
     on an ordinary data type, an arm whose body is `case decide (p + k <= bytes/len b) of
     Yes _ -> ...; No _ -> ...` makes the arms after it fail to check: a complete `Option`
@@ -940,9 +938,6 @@ the hub for the next one rather than taking a gap.
     program (dl0 to dl2) check and build on plain 078988572 (Stage 3, chatg), the later
     arm's binder no longer coming out as `$gadt_N`; the FlatBuffers session's own candidate
     (`decide-leak.cinch`) builds there too.
-=======
-    *On 078988572, 2026-12-23:* not probed; design question.
->>>>>>> origin/main
 
 86. **Upstream's codemod renames only inside upstream's own tree, and leaves a program the build
     refuses.** #352's `cinch fix codemod tooling/codemod/renames.json` is how a program moves to
