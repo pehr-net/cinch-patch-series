@@ -19,7 +19,7 @@ committed with the message in its `MESSAGE` file. A documentation item, `dN`, is
 Runs from this checkout, with the private runner's scripts and conf (this repository's conf.INFRA).
 
 check runs in the build sandbox, with no network: it clones upstream main from the --watch
-clone into work/cinch-pr (working state, replaced by the next check), commits the item on
+clone into work/cinch-pr-LANE (working state, replaced by the lane's next check; one check per lane at a time), commits the item on
 branch pr/N, and runs the gates upstream's AGENTS.md asks of a lane: `tooling/bootstrap.sh
 --seed-stage3 SEED check` (stages 2 and 3 from an earlier Stage 3, their fixed point, smokes
 and the interface self-check). SEED is plain main's Stage 3 from the private runner's `infra/stage3.py build`, in
@@ -73,9 +73,11 @@ import hosts  # noqa: E402
 import sandbox  # noqa: E402
 import stage3  # noqa: E402
 
-TREE = f'{sandbox.WORK}/cinch-pr'
-INPUT = f'{sandbox.WORK}/pr-input'
-BUNDLES = f'{sandbox.TARGET}/pr-bundles'
+# One tree, input and bundle folder per lane (the the private runner checkout pr.py runs through), so
+# checks from different lanes on one VM never share files. Two checks from one lane still do.
+TREE = f'{sandbox.WORK}/cinch-pr{sandbox.LANE}'
+INPUT = f'{sandbox.WORK}/pr-input{sandbox.LANE}'
+BUNDLES = f'{sandbox.TARGET}/pr-bundles{sandbox.LANE}'
 
 CHECK = """set -e
 G="git -c safe.directory=*"
@@ -232,7 +234,7 @@ def pack(patches, tests):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    ap.add_argument('step', choices=('check', 'take'), help='check writes work/cinch-pr and a bundle on the VM; take fetches it here')
+    ap.add_argument('step', choices=('check', 'take'), help='check writes work/cinch-pr-LANE and a bundle on the VM; take fetches it here')
     ap.add_argument('n', help='the item number, as in the patch file names (0013)')
     ap.add_argument('--lib', action='store_true', help="check: also run the seed's cargo test --lib, in release")
     ap.add_argument('--branch', metavar='REF',
