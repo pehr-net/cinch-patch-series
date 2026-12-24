@@ -1,4 +1,4 @@
-From 3e27df5bb2696ebb7f9155d90b8f75a9b5a8ce4f Mon Sep 17 00:00:00 2001
+From cda0f34562cb57fe0b0bc4adec0a68ae8e0031a4 Mon Sep 17 00:00:00 2001
 From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 02:49:10 -0600
 Subject: [PATCH] Run a finalized block's reclaimer when the small heap frees
@@ -14,9 +14,10 @@ not escaped, and `kind_has_shape` includes `KIND_FINALIZED`, which
 `cinch_finalized_new` allocates shaped. So when the fast free is available
 (the default, with no allocator hook installed and without
 `CINCH_RC_DEBUG`), a finalized block goes back to its page without
-finalizing: its reclaimer never runs, and the reclaimer closure and the
-payload stay live. A program that wraps a file or a foreign handle in
-`Managed` never releases it. Both fast paths came with 54af62faa.
+finalizing, whichever thread drops the last reference: its reclaimer never
+runs, and the reclaimer closure and the payload stay live. A program that
+wraps a file or a foreign handle in `Managed` never releases it. Both fast
+paths came with 54af62faa.
 
 Neither fast path takes a finalized block now, as neither takes an
 escaped one. `dispose_fast` hands it to `dispose`, and `cinch_free` goes
@@ -30,6 +31,11 @@ process of its own, as small_heap.rs does: the first arena, pool or
 allocator hook any test installs turns the fast free off for the rest of
 that process. Run it with `cargo test --manifest-path
 seed/runtime/Cargo.toml --test finalized_fast_free`.
+
+The existing stress test,
+`published_finalizer_and_payload_survive_concurrent_last_drops`, shows it
+too when run alone (`cargo test --lib published_finalizer`): it fails its
+reclaimer count without this change and passes with it.
 
 A corpus case that observes the reclaimer from a program needs the
 library provider pin to move past this change, so it is left for that

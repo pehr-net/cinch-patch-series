@@ -8,8 +8,9 @@ The runtime has to run the reclaimer (`finalize_block`) before it frees a finali
 paths try the small heap's fast free first: `dispose_fast` in rc.rs, and `cinch_free` in abi.rs.
 Both take it for any shaped kind whose shape has not escaped. `cinch_finalized_new` allocates its
 block shaped, so a finalized block qualifies, and its memory goes back to the page with the
-reclaimer not run. Both fast paths came with 54af62faa. With the fast free off
-(`CINCH_RC_DEBUG=1`, or an allocator hook installed) the reclaimer runs.
+reclaimer not run, whichever thread drops the last reference. Both fast paths came with
+54af62faa. With the fast free off (`CINCH_RC_DEBUG=1`, or an allocator hook installed) the
+reclaimer runs.
 
 With this branch neither path fast-frees a finalized block. `dispose_fast` hands it to `dispose`,
 and `cinch_free` goes on to its own slow path; each already runs the reclaimer first. Every other
@@ -18,7 +19,10 @@ kind keeps the fast free.
 The test is `seed/runtime/tests/finalized_fast_free.rs`. It drops a finalized block as a root, as
 a constructor's field and through `cinch_free`, and checks that the reclaimer ran each time and
 that no block is left live. It is a file of its own, as `small_heap.rs` is, because a hook that
-another test installs turns the fast free off for the whole process.
+another test installs turns the fast free off for the whole process. The existing
+`published_finalizer_and_payload_survive_concurrent_last_drops` shows it too when run alone
+(`cargo test --lib published_finalizer`): it fails its reclaimer count without this change and
+passes with it.
 
 There is no corpus case, because a program links the runtime of the pinned library provider,
 which predates this change.
