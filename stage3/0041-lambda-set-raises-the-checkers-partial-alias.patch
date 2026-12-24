@@ -14,7 +14,7 @@ runtime lowering could no longer fuse it.
 A self tail call whose argument nests a load meets both limits:
 
     f b j acc fuel = ... f b (wrapping-add-i64 j 4)
-      (wrapping-add-i64 acc (u32-to-i64 (bytes-load-le32-at b j))) (fuel - 1)
+      (wrapping-add-i64 acc (u32-to-i64 (bytes/load-le32-at b j))) (fuel - 1)
 
 The checker binds `f b (wrapping-add-i64 j 4)`, a function of this
 program, and `wrapping-add-i64 acc`, applied inside an argument of that
@@ -27,9 +27,9 @@ argument of a call or under an evidence wrapper. The other limits stay:
 exactly one use, never under an alternative, lambda or handler, and the
 prefix arguments are still evaluated where the alias was.
 
-Over 1,048,576 passes that loop went from 878.0 M instructions to 22.4 M
-(callgrind, opt 2, ThinLTO), the cost of the same loop with the load bound
-by a `let` first.
+Over 1,048,576 passes that loop went from 678.8 M instructions to 63.3 M
+(callgrind, opt 2), the cost of the same loop with the load bound by a
+`let` first, which this change leaves as it was.
 diff --git a/compiler/cinch/lambda-set/prefix.cinch b/compiler/cinch/lambda-set/prefix.cinch
 index b2e0daf..94d582b 100644
 --- a/compiler/cinch/lambda-set/prefix.cinch
