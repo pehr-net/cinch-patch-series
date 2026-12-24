@@ -1,4 +1,5 @@
 -- expect: run 0
+-- passes on base: the comparison is up to the parameters' names: renaming them keeps an exact declaration accepted
 -- `nat/sub` declared again with its precondition under other parameter names checks: the names do not matter.
 import data/core
 
