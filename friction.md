@@ -9,6 +9,21 @@ the documentation, website and standard-library ones are carried here, since the
 whichever compiler runs, each with its seed-log number. The seed log's compiler items join
 this one only once they reproduce on Stage 3.
 
+**Numbers taken.** A number is taken when the hub gives it, before its entry is written; ask
+the hub for the next one rather than taking a gap.
+
+- a. 57 to 59: held items.
+- b. 60: committed (a redeclared intrinsic).
+- c. 61: inflate's grow leak (compression).
+- d. 62 to 64: the verifier's (the UTF-8 validator not exported, `decreases` refusing an
+  `i + w` step, `nat-to-i64` evidence).
+- e. 65: reserved for the FlatBuffers proof session.
+- f. 66: table invariants as refinements (DEFLATE).
+- g. 67: SIMD lanes (ML-DSA).
+- h. 68 and 69: `cinch pkg` (Stage 3's cinch-project does not search `vendor/`; the seed
+  expects compiled package objects).
+- i. 70 to 79: the trust-base session's block.
+
 1. **`process-args` documents a call shape its type refuses.** Its doc comment in
     `packages/stdlib/effect/process.cinch` and the generated library page say "call it
     as `process-args ()`", but its type is `[IO] Result ProcessError (List String)`, a
