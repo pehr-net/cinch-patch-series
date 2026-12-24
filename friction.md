@@ -24,7 +24,11 @@ the hub for the next one rather than taking a gap.
   expects compiled package objects).
 - i. 70 to 79: the trust-base session's block; 70 to 74 written (the trust base,
   held/trust-base.md).
-- j. 82 and 83: the cinch-ports kit's effects check (the interface it reads).
+- j. 80: reserved.
+- k. 81: a redeclared runtime intrinsic does I/O with no effect in any type (the effects
+  audit).
+- l. 82 and 83: the cinch-ports kit's effects check (the interface it reads).
+- m. 84 onward: free; the hub gives the next.
 
 1. **`process-args` documents a call shape its type refuses.** Its doc comment in
     `packages/stdlib/effect/process.cinch` and the generated library page say "call it
