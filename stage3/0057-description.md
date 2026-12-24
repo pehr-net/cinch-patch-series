@@ -95,23 +95,19 @@ use: `operation-goal` gains `#index-below`, `scoped-prove-index` proves it, and
 `check-fixed-array-index` refuses with the seed's message when it cannot. There is no seed
 change.
 
-The proof decides the access and is not kept in Core as a certificate, as a subtraction's is:
-the index is not a primitive operation that `refresh-certificates` re-proves. If it should be
-recorded, I'd follow your preferred form.
+The proof decides the access and is not recorded in Core as a certificate, as a
+subtraction's is: an index is not an operation `refresh-certificates` re-proves.
 
-The tests are eight cases in `seed/tests/cinch/fixed_array_index`. Each accessor with an
+An index bounded by a branch (`if i < 4 then fixedArrayGet a i else 0`) is accepted, since the
+branch's fact is in scope. That is the seed's rule for every operation obligation, and the
+seed takes the branch for a `Nat` index. For a `Usize` index the seed refuses the same branch,
+though its comparison facts cover machine integers (`fact_numeric`); that is a gap in the
+seed, outside this change, so the branch case uses a `Nat` index.
+
+The tests are nine cases in `seed/tests/cinch/fixed_array_index`. Each accessor with an
 unbounded index is refused, as is a read under `i <= 4` on a four-element array. Literals 0
-and 3 run, literal 4 is refused, and an index bounded by the caller's precondition
-`(i < 4) =>` runs at 3. Each case holds on the seed and on Stage 3.
+and 3 run, literal 4 is refused, an index bounded by the caller's precondition `(i < 4) =>`
+runs at 3, and so does a `Nat` index under `if i < 4`. Each case holds on the seed and on
+Stage 3.
 
-Checked on this branch, on x86-64 Linux: `tooling/bootstrap.sh check -j 3`
-passes, and each of the eight cases holds on the seed (`cargo test --test cinch_corpus`) and
-on Stage 3 (`tooling/run-stage-targets.sh --stage 3`). On the base, five of the cases fail
-on Stage 3, which compiles the unbounded accesses or refuses the borrows with other wording;
-the other three, the two literal indexes and the index under a precondition, pass there as
-they should, since they hold what was accepted or refused before.
-
-Stage 3 with this change also accepts an index bounded by a branch
-(`if i < 4 then fixedArrayGet a i else 0`), since the branch's fact is in scope. The seed
-accepts only a literal or a precondition, so the tests use only those. Should Stage 3 refuse
-the branch form, or should the seed accept it?
+CHECKS
