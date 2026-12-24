@@ -37,7 +37,9 @@ the hub for the next one rather than taking a gap.
 - s. 90: under `import X as Y`, the seed refuses X's full path as a qualifier and Stage 3
   accepts it (workspace imports).
 - t. 91: an imported indexed type alias (`InRange`) is unknown to Stage 3 (workspace imports).
-- u. 92 onward: free; the hub gives the next.
+- u. 94: a store into a Bytes in a loop re-checks the object's header each pass (compression's
+  inflate).
+- v. 95 onward: free; the hub gives the next.
 
 1. **`process/args` documents a call shape its type refuses.** Its doc comment in
     `packages/stdlib/effect/process.cinch` and the generated library page say "call it
@@ -1154,6 +1156,21 @@ the hub for the next one rather than taking a gap.
     `slh-dsa/dsa` re-exports `slh-dsa/params`, so a caller selects the parameter sets from
     `slh-dsa/params`. *Change:* `export module X` re-exports X's whole surface, as the reference
     says, or the reference says it re-exports what its module imported.
+94. **A store into a `Bytes` in a loop re-checks the object's header and reloads its data
+    pointer on every pass.** At `078988572` + 0011, 0074, 0041 and 0042, a loop of
+    `store-le64-at b i v` over one `Bytes` compiles to ten instructions a store where the store
+    and the loop's bound and counter take five: each pass loads the object's header
+    (`-0x8(b)`), masks it with `0xf800000000`, compares it with `0x4000000000` and branches to
+    `cinch_bytes_set`'s slow path, then reloads the data pointer (`0x8(b)`) before storing. `b`
+    and its header do not change in the loop, but both loads stay in it, presumably because
+    nothing tells LLVM the data store cannot alias the header. tests/friction/94: store.cinch's
+    8,192,000 stores take 82.3 M instructions at `--opt 2`, 10.1 a store; load.cinch, the same
+    loop loading each word and mixing it in by a multiply, takes 49.6 M, 6.1 a load (cincha,
+    2026-12-24). It costs cinch-compression's inflate about 14 M instructions a dickens inflate
+    (2.35 M stores: literals and match-copy words), about 4% of the decoder.
+    *Workaround:* none in the language; a program cannot hoist the check.
+    *Change:* check the header once before the loop, or mark the payload as not aliasing the
+    object (TBAA or `noalias` on the data pointer), so LLVM hoists both loads.
 
 96. **Latent: two of Stage 3's in-place `Nat` taggings have no word-size gate.** `inline-known-unary`
     "NatFromI64" (`runtime-ir/ownership.cinch:805`, through `inline-nat-from-i64`) writes

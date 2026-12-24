@@ -15,7 +15,7 @@ echo "== package manager"
 bash "$here/pkg/check.sh" "$stage/cinch" "$seed"
 echo "== measured pairs (instructions, callgrind, --opt 2)"
 M=$PORT_CACHE/friction-measure; rm -rf "$M"; mkdir -p "$M"
-for pair in 41:direct:let_bound 43:imported:local 55:array_list:list 56:pair:cell; do
+for pair in 41:direct:let_bound 43:imported:local 55:array_list:list 56:pair:cell 94:store:load; do
   IFS=: read -r n slow fast <<< "$pair"
   line="$n"
   for p in $slow $fast; do

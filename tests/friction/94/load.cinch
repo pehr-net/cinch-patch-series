@@ -1,0 +1,22 @@
+-- expect: run 0
+-- Friction 94, measured: store.cinch's loop with an 8-byte load in place of the store, each
+-- load mixed into a running value by a multiply so the loop stays one load a pass (a plain sum
+-- is vectorized). A load needs no check that the buffer may be written.
+import data/bytes (len-i64, load-le64-at, new)
+import data/nat (from-i64)
+
+sum: Bytes -> I64 -> U64 -> U64
+sum b i acc =
+  let n = len-i64 b in
+  if 0 <= i && 8 <= n && from-i64 i <= from-i64 n - 8 then
+    sum b (wrapping-add-i64 i 8) (wrapping-mul-u64 (bit-xor-u64 acc (load-le64-at b i)) 3)
+  else acc
+
+rounds: Bytes -> I64 -> U64 -> U64
+rounds b k acc = if lt-i64 k 1 then acc else
+  rounds b (wrapping-sub-i64 k 1) (sum b 0 acc)
+
+main: Unit -> Int
+main _ =
+  let b = new 65536 in
+  if eq-i64 (wrapping-u64-to-i64 (rounds b 1000 1)) 0 then 1 else 0
