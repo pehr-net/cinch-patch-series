@@ -181,5 +181,101 @@ class ItemDate(unittest.TestCase):
         self.assertEqual(hashes[0], hashes[1])
 
 
+# A stand-in for cargo: prints the result lines in $FAKE_ITEM, or in $FAKE_BASE for the base's
+# worktree, and counts the base's runs in $FAKE_CALLS.
+FAKE_CARGO = """#!/bin/sh
+case "$*" in
+  *-base/seed/Cargo.toml*) echo base >> "$FAKE_CALLS"; cat "$FAKE_BASE" ;;
+  *) cat "$FAKE_ITEM" ;;
+esac
+grep -q FAILED "$FAKE_ITEM" && exit 101
+exit 0
+"""
+
+
+def results(**tests):
+    """cargo test's lines for `tests` (name=True for ok), with its summary line."""
+    lines = [f'test {name} ... {"ok" if ok else "FAILED"}' for name, ok in tests.items()]
+    return '\n'.join([*lines, 'test result: summary', ''])
+
+
+@unittest.skipUnless(shutil.which('git') and shutil.which('comm'), 'needs git and comm')
+class SuitesAgainstTheBase(unittest.TestCase):
+    """SUITES_SEED run locally: a throwaway tree stands in for the check's, a stub for cargo."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.tree, self.logs, self.work, self.bin = root / 'tree', root / 'logs', root / 'work', root / 'bin'
+        for d in (self.logs, self.work, self.bin, self.tree / 'seed/tests'):
+            d.mkdir(parents=True)
+        (self.tree / 'seed/tests/ffi.rs').write_text('')
+        (self.tree / 'seed/Cargo.toml').write_text('')
+        git = ['git', '-C', str(self.tree), '-c', 'user.name=t', '-c', 'user.email=t@t']
+        subprocess.run(['git', 'init', '-q', str(self.tree)], check=True)
+        subprocess.run([*git, 'add', '-A'], check=True)
+        subprocess.run([*git, 'commit', '-q', '-m', 'base'], check=True)
+        self.base = subprocess.run([*git, 'rev-parse', 'HEAD'], capture_output=True, text=True, check=True).stdout.strip()
+        cargo = self.bin / 'cargo'
+        cargo.write_text(FAKE_CARGO)
+        cargo.chmod(0o755)
+        self.calls = root / 'calls'
+        self.calls.write_text('')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_suites(self, suites, item, base=''):
+        (self.logs / 'item.txt').write_text(item)
+        (self.logs / 'base.txt').write_text(base)
+        funcs = pr.SUITES_SEED.format(TREE=self.tree, LOGS=self.logs, WORK=self.work)
+        script = f'G="git -C {self.tree}"\nBASE={self.base}\nSUITES="{suites}"\ncd {self.tree}\n{funcs}suites\n'
+        env = {**os.environ, 'PATH': f'{self.bin}:{os.environ["PATH"]}', 'FAKE_ITEM': str(self.logs / 'item.txt'),
+               'FAKE_BASE': str(self.logs / 'base.txt'), 'FAKE_CALLS': str(self.calls)}
+        return subprocess.run(['bash', '-c', script], capture_output=True, text=True, env=env, check=False)
+
+    def base_runs(self):
+        return len(self.calls.read_text().split())
+
+    def test_tests_failing_on_the_base_too_pass_and_are_named(self):
+        done = self.run_suites('ffi', results(a=False, b=False, c=True), results(a=False, b=False, c=True))
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn('suite ffi: failing on the base too: a b', done.stdout)
+
+    def test_a_test_the_base_passes_fails_the_suite_by_name(self):
+        done = self.run_suites('ffi', results(a=False, c=False), results(a=False, c=True))
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('failing with the item, not on the base: c', done.stdout)
+
+    def test_a_test_the_item_adds_must_pass(self):
+        done = self.run_suites('ffi', results(a=False, added=False), results(a=False))
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('not on the base: added', done.stdout)
+
+    def test_a_suite_the_base_lacks_must_pass_whole_and_builds_no_base(self):
+        (self.tree / 'seed/tests/fresh.rs').write_text('')
+        done = self.run_suites('fresh', results(x=True, y=False))
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('not on the base: y', done.stdout)
+        self.assertEqual(self.base_runs(), 0)
+
+    def test_the_base_runs_once_per_revision(self):
+        self.run_suites('ffi', results(a=False), results(a=False))
+        done = self.run_suites('ffi', results(a=False), results(a=True))
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertEqual(self.base_runs(), 1)
+
+    def test_a_suite_that_passes_whole_needs_no_base(self):
+        done = self.run_suites('ffi', results(a=True, b=True))
+        self.assertEqual(done.returncode, 0)
+        self.assertIn('suite ffi: 2 passed', done.stdout)
+        self.assertEqual(self.base_runs(), 0)
+
+    def test_a_suite_that_does_not_build_fails(self):
+        done = self.run_suites('ffi', 'error[E0425]: cannot find value\n')
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('suite ffi did not run', done.stdout)
+
+
 if __name__ == '__main__':
     unittest.main()
