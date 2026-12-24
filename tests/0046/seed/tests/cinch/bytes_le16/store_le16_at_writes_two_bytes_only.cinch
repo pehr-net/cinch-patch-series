@@ -1,0 +1,17 @@
+-- expect: run 0
+-- `store-le16-at b i x` writes the low half of `x` at `i` and the high half
+-- at `i + 1`, and nothing else: the bytes either side keep their values,
+-- and `load-le16-at` reads the value back.
+import data/bytes
+
+main: [IO] Int
+main =
+  let b = new 4 in
+  let _ = set-u8-at b 0 17 in
+  let _ = set-u8-at b 3 34 in
+  let _ = store-le16-at b 1 48879 in
+  let lo = u8-to-i64 (get-u8-at b 1) in
+  let hi = u8-to-i64 (get-u8-at b 2) in
+  let back = u16-to-i64 (load-le16-at b 1) in
+  let edges = eq-i64 (u8-to-i64 (get-u8-at b 0)) 17 && eq-i64 (u8-to-i64 (get-u8-at b 3)) 34 in
+  if eq-i64 lo 239 && eq-i64 hi 190 && eq-i64 back 48879 && edges then 0 else 1

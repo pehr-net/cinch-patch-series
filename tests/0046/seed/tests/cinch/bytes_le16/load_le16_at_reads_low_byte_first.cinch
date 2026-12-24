@@ -1,0 +1,16 @@
+-- expect: run 0
+-- `load-le16-at b i` reads the byte at `i` as the low half and the byte
+-- after it as the high half, at an even offset and at an odd one.
+import data/bytes
+
+main: [IO] Int
+main =
+  let b = new 4 in
+  let _ = set-u8-at b 0 52 in
+  let _ = set-u8-at b 1 18 in
+  let _ = set-u8-at b 2 205 in
+  let _ = set-u8-at b 3 171 in
+  let even = u16-to-i64 (load-le16-at b 0) in
+  let odd = u16-to-i64 (load-le16-at b 1) in
+  let last = u16-to-i64 (load-le16-at b 2) in
+  if eq-i64 even 4660 && eq-i64 odd 52498 && eq-i64 last 43981 then 0 else 1
