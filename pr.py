@@ -497,7 +497,8 @@ KEEP=0
 BUILT={TREE}/.pr-built
 trap 'sweep_cache || true; [ "$KEEP" = 1 ] || rm -rf {TREE}/build {TREE}/seed/target {TREE}/tools/*/target {TREE}-base {TREE}-base-target $BUILT' EXIT
 BASE=$($G -C {WATCH} rev-parse --verify "$BASE_REV^{{commit}}")
-if [ "$PHASE" = test ]; then
+if [ "$PHASE" = wide ]; then KEEP=1; fi
+if [ "$PHASE" = test ] || [ "$PHASE" = wide ]; then
   cd {TREE}
   [ -f $BUILT ] && [ "$(sed -n 1p $BUILT)" = "$BASE" ] \
     || {{ echo "FAIL tree: {TREE} holds no build of $N on $($G log -1 --format=%h $BASE): run --phase build first"; exit 1; }}
@@ -542,7 +543,7 @@ export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
 # it ends when it is over its cap, taking its turn at the cache's gate.
 @TAKE@
 free=$(df --output=avail -BG {WORK} | tail -1 | tr -dc 0-9)
-[ "$PHASE" = test ] || [ "${{free:-0}}" -ge 12 ] || {{ echo "FAIL disk: {WORK} has ${{free:-no}} GB free, a check needs 12"; exit 1; }}
+[ "$PHASE" = test ] || [ "$PHASE" = wide ] || [ "${{free:-0}}" -ge 12 ] || {{ echo "FAIL disk: {WORK} has ${{free:-no}} GB free, a check needs 12"; exit 1; }}
 mkdir -p {LOGS}
 gate() {{
   name=$1; shift
@@ -558,7 +559,7 @@ else
 # lane do (the pinned library provider is main's). The builder compiles the base with the
 # seed, which it builds in release into seed/target, and prints the receipt as its last line.
 LIBART=
-if [ "$PHASE" = test ]; then
+if [ "$PHASE" = test ] || [ "$PHASE" = wide ]; then
   LIBART=$(sed -n 2p $BUILT)
 else
 if ! $G diff --quiet $BASE -- packages/stdlib seed/runtime; then
@@ -584,6 +585,26 @@ if [ "$PHASE" = build ]; then
   printf '%s\\n%s\\n' "$BASE" "$LIBART" > $BUILT
   KEEP=1
   echo "built: {TREE} kept for --phase test"
+  exit 0
+fi
+# The wide gate (wide.py): every seed/tests suite on the seed and on Stage 3, both at once, judged
+# against the base's results, kept in {WORK}/pr-base-suites/BASE-own/wide for every item.
+wide_side() {{
+  python3 {INPUT}/wide.py $1 --base $BASE --results {WORK}/pr-base-suites/$BASE-own/wide --watch {WATCH} \\
+    --compiler {SEED} --compiler-commit "$($G rev-parse "$PIN^{{commit}}")" --item {TREE} --library "$LIBART" \\
+    --logs {LOGS} --jobs $JOBS
+}}
+wide() {{
+  local a=0 b=0 p q
+  wide_side seed > {LOGS}/wide-seed.txt 2>&1 & p=$!
+  wide_side stage3 > {LOGS}/wide-stage3.txt 2>&1 & q=$!
+  wait $p || a=1; wait $q || b=1
+  cat {LOGS}/wide-seed.txt {LOGS}/wide-stage3.txt
+  [ $a = 0 ] && [ $b = 0 ]
+}}
+if [ "$PHASE" = wide ]; then
+  gate wide wide
+  cat {LOGS}/wide.log
   exit 0
 fi
 # Every corpus case, the item's and the rest, on each compiler: an item that changes how every
@@ -634,6 +655,10 @@ refuse3() {{
 [ "$LIB" = 1 ] && gate seed-lib cargo test --offline --release --manifest-path seed/Cargo.toml --lib
 for t in $SEEDTESTS; do gate seed-test-$t cargo test --offline --release --manifest-path seed/Cargo.toml --test $t --no-fail-fast; done
 $G diff --quiet $BASE -- tools/cinch-bootstrap || gate crate-lib cargo test --offline --manifest-path tools/cinch-bootstrap/Cargo.toml --lib
+# An item that changes a compiler can break a suite it never touches.
+if $G diff --quiet $BASE -- compiler seed/src; then :
+elif [ "$WIDE" = 1 ]; then gate wide wide; cat {LOGS}/wide.log
+else echo "NOT RUN wide: this item changes a compiler, so --phase wide is owed before it goes upstream"; fi
 fi
 mkdir -p {BUNDLES}
 $G bundle create -q {BUNDLES}/$N.bundle $BASE..pr/$N
@@ -642,6 +667,28 @@ echo "bundle {BUNDLES}/$N.bundle, $(stat -c %s {BUNDLES}/$N.bundle) bytes, $($G 
 printf '{{"item": "%s", "commit": "%s", "base": "%s", "compiler": "%s", "compiler_commit": "%s"}}\\n' \\
   "$N" "$($G rev-parse pr/$N)" "$BASE" "{SEED}" "$($G rev-parse "$PIN^{{commit}}")" > {BUNDLES}/$N.json
 """
+
+
+# The base's side of the wide gate alone, so items find it made.
+WIDE_BASE = """set -e
+export CINCH_SHARED_CACHE={CACHE} CINCH_HEAP_LIMIT=2G CINCH_CARGO_JOBS=$JOBS CARGO_NET_OFFLINE=true
+export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+@TAKE@
+python3 {INPUT}/wide.py $SIDE --base $BASE_REV --results {WORK}/pr-base-suites/$BASE_REV-own/wide --watch {WATCH} \\
+  --compiler {SEED} --compiler-commit "$(git -c safe.directory=* -C {WATCH} rev-parse "$PIN^{{commit}}")" --jobs $JOBS
+"""
+
+
+def with_wide(payload=None):
+    """`payload`, a tar of the item (none for the base alone), with wide.py beside the item."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode='w:gz') as out:
+        if payload:
+            with tarfile.open(fileobj=io.BytesIO(payload)) as tar:
+                for info in tar:
+                    out.addfile(info, tar.extractfile(info) if info.isfile() else None)
+        out.add(REPO / 'wide.py', 'wide.py')
+    return buf.getvalue()
 
 
 def with_trailer(text):
@@ -731,8 +778,10 @@ def pack(patches, tests):
 def main():
     runner()
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    ap.add_argument('step', choices=('check', 'take'), help='check writes work/cinch-pr-LANE and a bundle on the VM; take fetches it here')
-    ap.add_argument('n', help='the item number, as in the patch file names (0013)')
+    ap.add_argument('step', choices=('check', 'take', 'base'),
+                    help='check writes work/cinch-pr-LANE and a bundle on the VM; take fetches it here; base makes the '
+                         "wide gate's results of plain upstream on one side, once per base revision")
+    ap.add_argument('n', help='the item number, as in the patch file names (0013); for base, seed or stage3')
     ap.add_argument('--lib', action='store_true', help="check: also run the seed's cargo test --lib, in release")
     ap.add_argument('--branch', metavar='REF',
                     help="check: the fork copy's REF as it stands, in place of the item's patches")
@@ -744,13 +793,18 @@ def main():
                     help='check: a Cinch tree on the machine, at exactly the base, whose built Stage 3 seeds the check and '
                          'gives the base results; TREE.lock is held shared meanwhile (default $CINCH_SERIES_COMPILER, else '
                          'the runner chooses)')
-    ap.add_argument('--phase', choices=('both', 'build', 'test'), default='both',
+    ap.add_argument('--phase', choices=('both', 'build', 'test', 'wide'), default='both',
                     help='check: build stops after bootstrap-check and keeps the tree (takes a build slot); test runs '
-                         'the remaining gates on that kept tree without a slot and removes it; both does all in one unit')
+                         'the remaining gates on that kept tree without a slot and removes it; both does all in one unit; wide runs every upstream suite '
+                         'on the kept tree, seed and Stage 3 at once (--jobs each), and keeps it')
+    ap.add_argument('--no-wide', action='store_true',
+                    help="check: leave the wide gate out for an item that changes a compiler, and say it is owed")
     ap.add_argument('--jobs', type=int, default=3, metavar='N', help='check: cargo and bootstrap jobs of the build (default 3)')
     hosts.add_argument(ap)
     args = ap.parse_args()
-    n = 'd' + args.n[1:].zfill(4) if args.n.startswith('d') else args.n.zfill(4)
+    if args.step == 'base' and args.n not in ('seed', 'stage3'):
+        sys.exit('base takes a side: seed or stage3')
+    n = args.n if args.step == 'base' else 'd' + args.n[1:].zfill(4) if args.n.startswith('d') else args.n.zfill(4)
     stack = hosts.pick(args.stack)
     if args.phase != 'both' and n.startswith('d'):
         sys.exit('a docs item builds nothing: check it whole, without --phase')
@@ -767,7 +821,9 @@ def main():
         subprocess.run([*git, 'log', '--format=%h %an <%ae> %s', f'main..pr/{n}'], check=True)
         print(f'pr/{n} is in {fork}, not pushed')
         return
-    if args.branch:
+    if args.step == 'base':
+        payload, branch, date = None, '', ''
+    elif args.branch:
         fork = os.path.expanduser(conf.PR['fork'])
         ref = subprocess.run(['git', '-C', fork, 'rev-parse', '--symbolic-full-name', args.branch],
                              capture_output=True, text=True, check=True).stdout.strip()
@@ -794,15 +850,16 @@ def main():
     compiler = f'{own}/build/bootstrap/stage3/cinch' if own else seed(stage3, stack, conf.CINCH['commit'])
     print('base:', base)
     print('seed:', compiler, '(at the base)' if own else '(at the pin)')
-    script = with_cache(CHECK, sandbox, stage3).format(
+    script = with_cache(WIDE_BASE if args.step == 'base' else CHECK, sandbox, stage3).format(
                           CACHE_GB=stage3.CACHE_GB, TREE=TREE, WATCH=stage3.WATCH, INPUT=INPUT, CACHE=stage3.CACHE, LOGS=f'{sandbox.TARGET}/pr-logs{sandbox.LANE}',
                           BUNDLES=BUNDLES, WORK=sandbox.WORK, SEED=compiler)
     head = (f'N={n}\nSEEDTESTS={shlex.quote(" ".join(args.seed_test))}\nLIB={int(args.lib)}\nDOCS={int(n.startswith("d"))}\nAUTHOR={shlex.quote(author)}\nEMAIL={shlex.quote(email)}\nBRANCH={shlex.quote(branch)}\nDATE={shlex.quote(date)}\nPIN={shlex.quote(base if own else conf.CINCH['commit'])}\n'
-            f'BASE_REV={base}\nPHASE={args.phase}\nJOBS={args.jobs}\n')
+            f'BASE_REV={base}\nPHASE={args.phase}\nJOBS={args.jobs}\nWIDE={int(not args.no_wide)}\nSIDE={shlex.quote(args.n)}\n')
     holder = (f'pr.py check {n} from {socket.gethostname()}:{REPO}, pid {os.getpid()}, '
               f'since {time.strftime("%Y-%m-%d %H:%M:%S %Z")}')
     line = check_line(sandbox.unit, inbox, holder, head + script, reads=[f'{own}.lock'] if own else [],
                       slot=False if args.phase == 'test' else None)
+    payload = with_wide(payload)
     code = hosts.ssh(stack, 'sudo bash -c ' + shlex.quote(line), input=payload).returncode
     if code == BUSY:
         hosts.ssh(stack, f'sudo rm -rf {shlex.quote(inbox)}')

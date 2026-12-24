@@ -674,7 +674,7 @@ class PinNote(unittest.TestCase):
             self.revs.append(subprocess.run([*git, 'rev-parse', 'HEAD'], capture_output=True, text=True,
                                             check=True).stdout.strip())
         lines = pr.CHECK.splitlines()
-        start = next(i for i, x in enumerate(lines) if 'PIN^{{commit}}' in x)
+        start = next(i for i, x in enumerate(lines) if x.startswith('if ') and 'PIN^{{commit}}' in x)
         self.note = '\n'.join(lines[start:start + 3]).replace('{{', '{').replace('}}', '}')
 
     def tearDown(self):
@@ -896,7 +896,7 @@ class Phases(unittest.TestCase):
 
     def opening(self):
         lines = pr.CHECK.splitlines()
-        start = next(i for i, x in enumerate(lines) if x.startswith('if [ "$PHASE" = test ]; then'))
+        start = next(i for i, x in enumerate(lines) if x.startswith('if [ "$PHASE" = test ] || [ "$PHASE" = wide ]; then'))
         end = next(i for i in range(start, len(lines)) if lines[i] == 'else')
         return '\n'.join(lines[start:end]).replace('{{', '{').replace('}}', '}') + '\nfi\n'
 
