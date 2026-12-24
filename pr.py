@@ -191,10 +191,12 @@ def seed(stage3, stack, rev):
 # a suite file may already fail tests on the base revision, and an item that touches it reruns the
 # whole file. A suite passes when the item fails no test the base passes; a test the base lacks
 # (one the item adds, or every test of a suite it adds) must pass, and a suite that does not run
-# fails. Base results are kept per base revision in {WORK}/pr-base-suites/BASE/KIND-SUITE.failed
+# fails. Base results are kept per base revision in {WORK}/pr-base-suites/BASE-own/KIND-SUITE.failed
 # (KIND seed or stage3; a cache: the failing test names, one per line, written whole by rename),
 # built only when the item's run has a failure, from a worktree of the base beside the check's
-# tree sharing its target directory: on the seed by cargo test, on Stage 3 by the base's own
+# tree with a target directory of its own, TREE-base-target. cargo takes two checkouts in one
+# target directory for one package and serves either's build to both, so a base run sharing the
+# item's would test the item. On the seed by cargo test, on Stage 3 by the base's own
 # run-stage-targets.sh with the plain Stage 3 SEED as its compiler. Base revisions untouched for
 # 14 days are removed. The tests failing on both are reported by name. Each suite's whole output
 # is kept in {LOGS}/suite-KIND-SUITE.log, the Stage 3 one copied out of the build tree the check
@@ -208,19 +210,19 @@ ran() {{
   [ -f "$1" ] && grep -q '^test result: ' "$1"
 }}
 base_run_seed() {{
-  CARGO_TARGET_DIR={TREE}/seed/target cargo test --offline --manifest-path {TREE}-base/seed/Cargo.toml --test $1 > $2 2>&1 || true
+  CARGO_TARGET_DIR={TREE}-base-target cargo test --offline --manifest-path {TREE}-base/seed/Cargo.toml --test $1 > $2 2>&1 || true
 }}
 base_run_stage3() {{
   out={TREE}-base/build/stage-targets
   rm -rf $out
-  (cd {TREE}-base && tooling/run-stage-targets.sh --allow-dirty --stage 3 --out $out --jobs 3 --compiler {SEED} --cargo-target {TREE}/seed/target $1) > $2.runner 2>&1 || true
+  (cd {TREE}-base && tooling/run-stage-targets.sh --allow-dirty --stage 3 --out $out --jobs 3 --compiler {SEED} --cargo-target {TREE}-base-target $1) > $2.runner 2>&1 || true
   if [ -f $out/$1.log ]; then cp $out/$1.log $2; else cp $2.runner $2; fi
   rm -f $2.runner
 }}
 base_failed() {{
-  f=$BASES/$BASE/$1-$2.failed
+  f=$BASES/$BASE-own/$1-$2.failed
   [ -f "$f" ] && return 0
-  mkdir -p $BASES/$BASE
+  mkdir -p $BASES/$BASE-own
   find $BASES -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {{}} + 2>/dev/null || true
   if ! $G cat-file -e "$BASE:seed/tests/$2.rs" 2>/dev/null; then
     : > $f.$$ && mv $f.$$ $f && return 0
@@ -239,8 +241,8 @@ judge() {{
   failed_tests $3 > $3.failed
   if [ -s $3.failed ]; then
     base_failed $1 $2 || return 1
-    both=$(LC_ALL=C comm -12 $3.failed $BASES/$BASE/$1-$2.failed | tr '\\n' ' ')
-    new=$(LC_ALL=C comm -23 $3.failed $BASES/$BASE/$1-$2.failed | tr '\\n' ' ')
+    both=$(LC_ALL=C comm -12 $3.failed $BASES/$BASE-own/$1-$2.failed | tr '\\n' ' ')
+    new=$(LC_ALL=C comm -23 $3.failed $BASES/$BASE-own/$1-$2.failed | tr '\\n' ' ')
     [ -z "$both" ] || echo "suite $2 ($1): failing on the base too: $both"
     if [ -n "$new" ]; then echo "suite $2 ($1): failing with the item, not on the base: $new"; return 1; fi
   fi
@@ -249,14 +251,14 @@ judge() {{
 # The whole corpus is judged as a suite is, by case: cinch_corpus' full run fails once, listing
 # each failing case as `suite/case.cinch: outcome`, and the cases failing with the item that
 # plain upstream passes fail the gate. The base's failing cases are kept in
-# BASES/BASE/KIND-corpus.failed, so the base's full runs are paid once per base revision.
+# BASES/BASE-own/KIND-corpus.failed, so the base's full runs are paid once per base revision.
 failed_cases() {{
   grep -oE '^[^ :]+[.]cinch: ' "$1" | sed 's/: $//' | LC_ALL=C sort -u
 }}
 base_corpus_failed() {{
-  f=$BASES/$BASE/$1-corpus.failed
+  f=$BASES/$BASE-own/$1-corpus.failed
   [ -f "$f" ] && return 0
-  mkdir -p $BASES/$BASE
+  mkdir -p $BASES/$BASE-own
   find $BASES -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {{}} + 2>/dev/null || true
   [ -d {TREE}-base ] || $G worktree add -q --detach {TREE}-base $BASE
   base_run_$1 cinch_corpus $f.$$.log
@@ -272,9 +274,9 @@ judge_corpus() {{
   failed_cases $2 > $2.failed
   if [ -s $2.failed ]; then
     base_corpus_failed $1 || return 1
-    both=$(LC_ALL=C comm -12 $2.failed $BASES/$BASE/$1-corpus.failed | wc -l)
-    new=$(LC_ALL=C comm -23 $2.failed $BASES/$BASE/$1-corpus.failed | tr '\n' ' ')
-    [ "$both" = 0 ] || echo "corpus ($1): $both cases failing on the base too ($BASES/$BASE/$1-corpus.failed)"
+    both=$(LC_ALL=C comm -12 $2.failed $BASES/$BASE-own/$1-corpus.failed | wc -l)
+    new=$(LC_ALL=C comm -23 $2.failed $BASES/$BASE-own/$1-corpus.failed | tr '\n' ' ')
+    [ "$both" = 0 ] || echo "corpus ($1): $both cases failing on the base too ($BASES/$BASE-own/$1-corpus.failed)"
     if [ -n "$new" ]; then echo "corpus ($1): failing with the item, not on the base: $new"; return 1; fi
   fi
   echo "corpus ($1): $(grep -oE '[0-9]+ of [0-9]+ corpus cases failed' $2 | head -n 1 || true)$([ -s $2.failed ] || echo 'every case held')"
@@ -349,18 +351,18 @@ base_with_tests() {{
 }}
 case_on_base() {{
   local f out v
-  f=$BASES/$BASE/new-$1-$(sha256sum $2 | cut -c1-16)
+  f=$BASES/$BASE-own/new-$1-$(sha256sum $2 | cut -c1-16)
   if [ ! -f $f ]; then
-    mkdir -p $BASES/$BASE
+    mkdir -p $BASES/$BASE-own
     out={TREE}-base/build/stage-targets
     if [ "$1" = seed ]; then
-      CARGO_TARGET_DIR={TREE}/seed/target CINCH_CORPUS_CASE={TREE}-base/$2 cargo test --offline \\
+      CARGO_TARGET_DIR={TREE}-base-target CINCH_CORPUS_CASE={TREE}-base/$2 cargo test --offline \\
         --manifest-path {TREE}-base/seed/Cargo.toml --test cinch_corpus -- --exact one_corpus_case --ignored \\
         --nocapture --test-threads=1 > $f.$$.log 2>&1 && v=pass || v=fail
     else
       rm -rf $out
       (cd {TREE}-base && CINCH_CORPUS_CASE={TREE}-base/$2 tooling/run-stage-targets.sh --allow-dirty --stage 3 \\
-        --out $out --jobs 3 --compiler {SEED} --cargo-target {TREE}/seed/target --filter one_corpus_case cinch_corpus) \\
+        --out $out --jobs 3 --compiler {SEED} --cargo-target {TREE}-base-target --filter one_corpus_case cinch_corpus) \\
         > $f.$$.log 2>&1 && v=pass || v=fail
       [ -f $out/cinch_corpus.log ] && cat $out/cinch_corpus.log >> $f.$$.log
     fi
@@ -373,9 +375,9 @@ case_on_base() {{
 }}
 suite_on_base() {{
   local f
-  f=$BASES/$BASE/new-$1-$2-$($G diff $BASE -- seed/tests | sha256sum | cut -c1-16)
+  f=$BASES/$BASE-own/new-$1-$2-$($G diff $BASE -- seed/tests | sha256sum | cut -c1-16)
   if [ ! -f $f ]; then
-    mkdir -p $BASES/$BASE
+    mkdir -p $BASES/$BASE-own
     base_run_$1 $2 $f.$$.log
     if ran $f.$$.log; then failed_tests $f.$$.log > $f.$$
     elif grep -q 'could not compile' $f.$$.log; then echo unbuilt > $f.$$
@@ -385,10 +387,10 @@ suite_on_base() {{
 }}
 crate_on_base() {{
   local f
-  f=$BASES/$BASE/new-crate-$(echo $1 | tr / _)-$2-$($G diff $BASE -- $1/tests | sha256sum | cut -c1-16)
+  f=$BASES/$BASE-own/new-crate-$(echo $1 | tr / _)-$2-$($G diff $BASE -- $1/tests | sha256sum | cut -c1-16)
   if [ ! -f $f ]; then
-    mkdir -p $BASES/$BASE
-    CARGO_TARGET_DIR={TREE}/seed/target/crates cargo test --offline --release \
+    mkdir -p $BASES/$BASE-own
+    CARGO_TARGET_DIR={TREE}-base-target/crates cargo test --offline --release \
       --manifest-path {TREE}-base/$1/Cargo.toml --test $2 > $f.$$.log 2>&1 || true
     if ran $f.$$.log; then failed_tests $f.$$.log > $f.$$
     elif grep -q 'could not compile' $f.$$.log; then echo unbuilt > $f.$$
@@ -434,7 +436,7 @@ new_tests() {{
     key=$($G diff $BASE -- seed/tests | sha256sum | cut -c1-16)
     while IFS="$(printf '\\t')" read -r name reason; do
       for k in seed stage3; do
-        r=$BASES/$BASE/new-$k-$suite-$key
+        r=$BASES/$BASE-own/new-$k-$suite-$key
         if grep -qx unbuilt $r || grep -qE "(^|::)$name\\$" $r; then eval v_$k=fail; else eval v_$k=pass; fi
       done
       verdict $suite::$name $v_seed $v_stage3 "$reason" || bad=1
@@ -471,7 +473,7 @@ sweep_cache() {{
 # takes no build slot, and removes it.
 KEEP=0
 BUILT={TREE}/.pr-built
-trap 'sweep_cache || true; [ "$KEEP" = 1 ] || rm -rf {TREE}/build {TREE}/seed/target {TREE}/tools/*/target {TREE}-base $BUILT' EXIT
+trap 'sweep_cache || true; [ "$KEEP" = 1 ] || rm -rf {TREE}/build {TREE}/seed/target {TREE}/tools/*/target {TREE}-base {TREE}-base-target $BUILT' EXIT
 BASE=$($G -C {WATCH} rev-parse --verify "$BASE_REV^{{commit}}")
 if [ "$PHASE" = test ]; then
   cd {TREE}
@@ -479,7 +481,7 @@ if [ "$PHASE" = test ]; then
     || {{ echo "FAIL tree: {TREE} holds no build of $N on $($G log -1 --format=%h $BASE): run --phase build first"; exit 1; }}
   echo "base $($G log -1 --format='%h %cs' $BASE), built tree {TREE}"
 else
-rm -rf {TREE}
+rm -rf {TREE} {TREE}-base {TREE}-base-target
 $G clone -q --shared --no-checkout {WATCH} {TREE}
 cd {TREE}
 $G checkout -q -b pr/$N $BASE

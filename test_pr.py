@@ -409,7 +409,6 @@ class SuitesAgainstTheBase(unittest.TestCase):
         self.assertIn('suite ffi did not run (stage3)', done.stdout)
 
 
-
 # Stand-ins for the new-tests gate's base runs. cargo, in the base's worktree: a corpus case
 # fails when its file name is in $FAKE_SEED_FAIL; a suite prints $FAKE_SEED_SUITE. The runner,
 # committed in the base: a case fails when named in $FAKE_S3_FAIL; a suite's log is $FAKE_S3_SUITE.
@@ -532,7 +531,6 @@ class GateTree:
 
     def base_runs(self):
         return len(self.calls.read_text().splitlines())
-
 
 
 @unittest.skipUnless(shutil.which('git') and shutil.which('sha256sum'), 'needs git and sha256sum')
@@ -710,10 +708,6 @@ class LibraryArtifact(unittest.TestCase):
                     self.assertIn('${{LIBART:+--library-artifact $LIBART}}', line)
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-
 class CacheWiring(unittest.TestCase):
     """Where a check takes the shared cache and sweeps it. The take and the sweep are the
     runner's (sandbox.CACHE_TAKE, CACHE_SWEEP, tested there under real flock); stand-ins here
@@ -880,3 +874,37 @@ class Phases(unittest.TestCase):
         self.assertIn("printf '%s\\n%s\\n' \"$BASE\" \"$LIBART\" > $BUILT\n  KEEP=1", pr.CHECK)
         self.assertIn('[ "$KEEP" = 1 ] || rm -rf', pr.CHECK)
         self.assertIn('LIBART=$(sed -n 2p $BUILT)', pr.CHECK)
+
+
+class TheBaseBuildsApart(unittest.TestCase):
+    """A base run never shares the item's cargo target directory."""
+
+    def test_no_run_of_the_base_names_the_item_s_target(self):
+        for line in (pr.SUITES_GATE + pr.NEW_TESTS_GATE).replace('\\\n', ' ').splitlines():
+            if '{TREE}-base/' in line and 'cargo test' in line or '--compiler {SEED}' in line:
+                self.assertIn('{TREE}-base-target', line)
+                self.assertNotIn('{TREE}/seed/target', line)
+
+    @unittest.skipUnless(shutil.which('cargo') and shutil.which('git'), 'needs cargo and git')
+    def test_the_base_fails_a_test_the_item_s_build_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree, log = Path(tmp) / 'tree', Path(tmp) / 'log'
+            for top, value in ((tree, 2), (Path(f'{tree}-base'), 1)):
+                for name, text in (('Cargo.toml', '[package]\nname = "c"\nversion = "0.1.0"\nedition = "2021"\n[workspace]\n'),
+                                   ('src/lib.rs', f'pub fn v() -> i32 {{ {value} }}\n'),
+                                   ('tests/t.rs', '#[test]\nfn fixed() { assert_eq!(c::v(), 2); }\n')):
+                    f = top / 'seed' / name
+                    f.parent.mkdir(parents=True, exist_ok=True)
+                    f.write_text(text)
+            env = {k: v for k, v in os.environ.items() if k != 'CARGO_TARGET_DIR'}
+            item = ['cargo', 'test', '--offline', '--manifest-path', f'{tree}/seed/Cargo.toml', '--test', 't']
+            subprocess.run(item, env=env, capture_output=True, check=True)
+            funcs = pr.SUITES_GATE.format(TREE=tree, LOGS=tmp, WORK=tmp, SEED='/none')
+            subprocess.run(['bash', '-c', f'{funcs}base_run_seed t {log}; failed_tests {log} > {log}.failed'],
+                           env=env, capture_output=True, check=True)
+            self.assertEqual(Path(f'{log}.failed').read_text().split(), ['fixed'], log.read_text())
+            subprocess.run(item, env=env, capture_output=True, check=True)
+
+
+if __name__ == '__main__':
+    unittest.main()
