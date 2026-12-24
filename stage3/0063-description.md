@@ -12,6 +12,11 @@ coming in from C, as an export's argument or an import's result, is therefore ma
 it becomes a word (`foreign-boundary-word`). A `Bool` going out is already 0 or 1. Prims keep
 their own conversion; only the foreign boundary normalises.
 
+This change stands alone on `078988572` as `main/0063`, the form sent upstream. The series'
+forms apply on 0062, which adds beside the same lines of the seed's `codegen.rs` and
+`tests/ffi.rs`. If 0062 lands first, rebasing over it is mechanical: each conflict is two
+additions side by side, resolved by keeping both.
+
 The seed half is `compiler/0063-seed-bool-crosses-the-foreign-boundary-as-c-bool.patch`.
 
 Built: Stage 3 with 0036 to 0039 and 0062 to 0064 builds itself through stage 3 on

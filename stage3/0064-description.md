@@ -13,6 +13,12 @@ a word result to `ptr` and checks that it is not null, so no lowering changes. A
 refused: a `String` is a constructor around private bytes, so an export returns
 `string/to-bytes` of it.
 
+This change stands alone on `078988572` as `main/0064`, the form sent upstream. The series'
+forms apply on 0062, whose `argument-for` sits beside this patch's `result-for` in
+`foreign.cinch`, and whose tests sit beside these in the seed's `tests/ffi.rs`. If 0062 lands
+first, rebasing over it is mechanical: each conflict is two additions side by side, resolved
+by keeping both.
+
 The seed half is `compiler/0064-seed-an-export-returns-bytes-as-an-owned-handle.patch`, which
 admits the same result in `check_decls.rs`.
 
