@@ -137,15 +137,15 @@ number from the same sequence.
 it, before its patch is written; ask the hub for the next one rather than taking a gap, and
 add the line here when it is given. Each line names the change and the workspace writing it.
 
-- a. 0041: ML-DSA's branch-free helpers, first proposal (cinch-ml-dsa's session).
-- b. 0042: borrow inference reads a bytes store as a load (workspace rcfix).
+- a. 0041: the rc session's (P2), with 0042 and 0051.
+- b. 0042: borrow inference reads a bytes store as a load (the rc session, workspace rcfix).
 - c. 0043: ML-DSA's helpers are branch-free (workspace mldsa).
 - d. 0044: held, a proved byte access goes without its range test (the proofs pilot).
 - e. 0045 to 0047: the bytes access codegen (workspace bytecg).
 - f. 0048: a case on `array-get` builds no `Option` (workspace p3).
 - g. 0049: a tuple of two or three words is returned in registers (workspace unbox).
 - h. 0050: the library provider with the stage runtime, re-pinned to `e5cec2255` (workspace relgraph).
-- i. 0051: taken; its owner to be confirmed by the hub.
+- i. 0051: the rc session's (P2).
 - j. 0052: a byte intrinsic's declaration states its bound, friction 60 (workspace prover).
 - k. 0053: a wrapping step reads as exact in a call's argument (workspace prover).
 - l. 0054: the count of obligations discharged and refused, for the kit's prove step (workspace prover).
