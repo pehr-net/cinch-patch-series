@@ -44,8 +44,10 @@ fails the check;
 binary carries the whole compiler unoptimised and runs for most of an hour.
 Each gate prints its wall time. On success the branch is written as a git bundle to
 target/pr-bundles/N.bundle (the product, a few kilobytes). However the check ends, the tree's
-build outputs are removed (working state, several gigabytes); upstream's `cache gc` keeps
-the shared build cache under 6 GiB; and it refuses to start with less than 12 GB free.
+build outputs are removed (working state, several gigabytes), after a check that ends with the
+shared build cache over its cap has swept it with upstream's `cache gc`, taking its turn at the
+cache's gate (the runner's sandbox.CACHE_SWEEP); and it refuses to start with less than 12 GB
+free.
 A check's unit holds its lane's lock (work/pr-input-LANE.lock) from before it touches the
 lane's input until the bundle is written; a second check in the same lane refuses at once,
 naming the holder, and exits 75. The item reaches the VM in an inbox of the run's own
@@ -109,6 +111,13 @@ def runner():
 # of the run's own, which the unit moves into INPUT once it holds the lock. The unit writes to a
 # log its client follows, so a cut ssh session leaves it running, still holding the lock.
 BUSY = 75
+
+
+def with_cache(template, sandbox_, stage3_):
+    """`template` with the runner's cache take and sweep in place of @TAKE@ and @SWEEP@."""
+    sweep = sandbox_.CACHE_SWEEP.replace('{WAIT_S}', str(stage3_.CACHE_WAIT_S)).replace(
+        '{GC}', '(cd {TREE} && tooling/bootstrap.sh cache gc --max-gb {CACHE_GB} | tail -n 1)')
+    return template.replace('@TAKE@', sandbox_.CACHE_TAKE).replace('@SWEEP@', sweep)
 
 
 def sent(inbox):
@@ -207,7 +216,12 @@ suites3() {{
 """
 CHECK = """set -e
 G="git -c safe.directory=*"
-trap 'rm -rf {TREE}/build {TREE}/seed/target {TREE}/tools/*/target {TREE}-base' EXIT
+# The shared build cache's sweep (the runner's sandbox.CACHE_SWEEP), run as the check ends,
+# however it ends, before its tree's build outputs go.
+sweep_cache() {{
+@SWEEP@
+}}
+trap 'sweep_cache || true; rm -rf {TREE}/build {TREE}/seed/target {TREE}/tools/*/target {TREE}-base' EXIT
 BASE=$($G -C {WATCH} rev-parse --verify 'origin/main^{{commit}}')
 rm -rf {TREE}
 $G clone -q --shared --no-checkout {WATCH} {TREE}
@@ -241,14 +255,11 @@ export CINCH_SHARED_CACHE={CACHE} CINCH_HEAP_LIMIT=2G CINCH_CARGO_JOBS=3 CARGO_N
 # The seed's test builds carry the whole compiler: without debug info and incremental state
 # they take a fraction of the disk.
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
-# The shared build cache is a cache: upstream's own gc keeps it under 6 GiB, whole entries,
-# least recently used first, active pins kept. It runs only while no Stage 3 build or other
-# check holds the cache (an entry it evicts, a PGO profile, may be in use); the check then
-# holds the cache shared until it ends.
-exec 9>{CACHE}.lock
-if flock -x -n 9; then tooling/bootstrap.sh cache gc --max-gb 6 | tail -n 1
-else echo "cache gc left to a later run: a build is using {CACHE}"; fi
-flock -s 9
+# The shared build cache is a cache: upstream's own gc keeps it under its cap, whole entries,
+# least recently used first, active pins kept. The check holds it shared until it ends
+# (the runner's sandbox.CACHE_TAKE), so no sweep evicts an entry it may read, and sweeps it as
+# it ends when it is over its cap, taking its turn at the cache's gate.
+@TAKE@
 free=$(df --output=avail -BG {WORK} | tail -1 | tr -dc 0-9)
 [ "${{free:-0}}" -ge 12 ] || {{ echo "FAIL disk: {WORK} has ${{free:-no}} GB free, a check needs 12"; exit 1; }}
 mkdir -p {LOGS}
@@ -457,7 +468,8 @@ def main():
     author, email = conf.PR['author']
     compiler = seed(stage3, stack, conf.CINCH['commit'])
     print('seed:', compiler)
-    script = CHECK.format(TREE=TREE, WATCH=stage3.WATCH, INPUT=INPUT, CACHE=stage3.CACHE, LOGS=f'{sandbox.TARGET}/pr-logs{sandbox.LANE}',
+    script = with_cache(CHECK, sandbox, stage3).format(
+                          CACHE_GB=stage3.CACHE_GB, TREE=TREE, WATCH=stage3.WATCH, INPUT=INPUT, CACHE=stage3.CACHE, LOGS=f'{sandbox.TARGET}/pr-logs{sandbox.LANE}',
                           BUNDLES=BUNDLES, WORK=sandbox.WORK, SEED=compiler)
     head = f'N={n}\nSEEDTESTS={shlex.quote(" ".join(args.seed_test))}\nLIB={int(args.lib)}\nDOCS={int(n.startswith("d"))}\nAUTHOR={shlex.quote(author)}\nEMAIL={shlex.quote(email)}\nBRANCH={shlex.quote(branch)}\nDATE={shlex.quote(date)}\nPIN={shlex.quote(conf.CINCH['commit'])}\n'
     holder = (f'pr.py check {n} from {socket.gethostname()}:{REPO}, pid {os.getpid()}, '
