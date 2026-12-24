@@ -312,10 +312,10 @@ class SuitesAgainstTheBase(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_suites(self, suites, item, base='', step='suites'):
+    def run_suites(self, suites, item, base='', step='suites', seed='/plain/stage3/cinch'):
         (self.logs / 'item.txt').write_text(item)
         (self.logs / 'base.txt').write_text(base)
-        funcs = pr.SUITES_GATE.format(TREE=self.tree, LOGS=self.logs, WORK=self.work, SEED='/plain/stage3/cinch')
+        funcs = pr.SUITES_GATE.format(TREE=self.tree, LOGS=self.logs, WORK=self.work, SEED=seed)
         script = (f'G="git -C {self.tree}"\nBASE={self.base}\nSUITES="{suites}"\nSTO={self.tree}/build/stage-targets\n'
                   f'cd {self.tree}\n{funcs}{step}\n')
         env = {**os.environ, 'PATH': f'{self.bin}:{os.environ["PATH"]}', 'FAKE_ITEM': str(self.logs / 'item.txt'),
@@ -345,6 +345,19 @@ class SuitesAgainstTheBase(unittest.TestCase):
         done = self.run_suites('fresh', results(x=True, y=False))
         self.assertEqual(done.returncode, 1)
         self.assertIn('not on the base: y', done.stdout)
+        self.assertEqual(self.base_runs(), 0)
+
+    def test_a_base_result_another_check_is_making_is_waited_for_not_made_twice(self):
+        own = self.work / 'pr-base-suites' / f'{self.base}-own'
+        own.mkdir(parents=True)
+        other = subprocess.Popen(['flock', '-x', f'{own}/seed-ffi.fails.lock', 'sh', '-c',
+                                  f'echo up; sleep 1; echo a > {own}/seed-ffi.fails'], stdout=subprocess.PIPE)
+        other.stdout.readline()
+        done = self.run_suites('ffi', results(a=False, b=True), results(a=True, b=True))
+        other.communicate()
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn('failing on the base too: a', done.stdout)
+        self.assertIn('waiting for another check', done.stderr)
         self.assertEqual(self.base_runs(), 0)
 
     def test_the_base_runs_once_per_revision(self):

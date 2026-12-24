@@ -257,6 +257,20 @@ unnamed() {{
 ran() {{
   [ -f "$1" ] && grep -q '^test result: ' "$1"
 }}
+# once FILE: holds when a base result FILE is there, else takes its lock, waiting for another check
+# that is making it, and looks again; the caller then makes it, in a subshell whose end frees the lock.
+once() {{
+  local lock
+  [ -f $1 ] && return 0
+  mkdir -p $(dirname $1)
+  exec {{lock}}>>$1.lock
+  flock -n $lock || {{ echo "waiting for another check making $1" >&2; flock $lock; }}
+  [ -f $1 ]
+}}
+# base_tree: the base's worktree, made once.
+base_tree() {{
+  [ -d {TREE}-base ] || $G worktree add -q --detach {TREE}-base $BASE
+}}
 base_run_seed() {{
   CARGO_TARGET_DIR={TREE}-base-target cargo test --offline --manifest-path {TREE}-base/seed/Cargo.toml --test $1 > $2 2>&1 || true
 }}
@@ -267,21 +281,20 @@ base_run_stage3() {{
   if [ -f $out/$1.log ]; then cp $out/$1.log $2; else cp $2.runner $2; fi
   rm -f $2.runner
 }}
-base_failed() {{
+base_failed() (
   f=$BASES/$BASE-own/$1-$2.fails
-  [ -f "$f" ] && return 0
-  mkdir -p $BASES/$BASE-own
+  once $f && return 0
   find $BASES -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {{}} + 2>/dev/null || true
   if ! $G cat-file -e "$BASE:seed/tests/$2.rs" 2>/dev/null; then
     : > $f.$$ && mv $f.$$ $f && return 0
   fi
-  [ -d {TREE}-base ] || $G worktree add -q --detach {TREE}-base $BASE
+  base_tree
   base_run_$1 $2 $f.$$.log
   if ! ran $f.$$.log; then
     echo "suite $2 did not run on the base ($1); last lines:"; tail -n 20 $f.$$.log; rm -f $f.$$.log; return 1
   fi
   failed_tests $f.$$.log > $f.$$ && mv $f.$$ $f && rm -f $f.$$.log
-}}
+)
 judge() {{
   if ! ran $3; then
     [ -f $3 ] && tail -n 40 $3; echo "suite $2 did not run ($1)"; return 1
@@ -304,18 +317,17 @@ judge() {{
 # run that fails without naming as many cases as it counts, or by another test, fails the gate;
 # one_corpus_case does not count, since the Stage 3 runner runs it (--include-ignored) without the
 # case it needs.
-base_corpus_failed() {{
+base_corpus_failed() (
   f=$BASES/$BASE-own/$1-corpus.failed
-  [ -f "$f" ] && return 0
-  mkdir -p $BASES/$BASE-own
+  once $f && return 0
   find $BASES -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {{}} + 2>/dev/null || true
-  [ -d {TREE}-base ] || $G worktree add -q --detach {TREE}-base $BASE
+  base_tree
   base_run_$1 cinch_corpus $f.$$.log
   if ! ran $f.$$.log; then
     echo "the corpus did not run on the base ($1); last lines:"; tail -n 20 $f.$$.log; rm -f $f.$$.log; return 1
   fi
   failed_cases $f.$$.log > $f.$$ && mv $f.$$ $f && rm -f $f.$$.log
-}}
+)
 judge_corpus() {{
   if ! ran $2; then
     [ -f $2 ] && tail -n 40 $2; echo "the corpus did not run ($1)"; return 1
@@ -395,17 +407,16 @@ new_rust() {{
 }}
 base_with_tests() {{
   local f
-  [ -d {TREE}-base ] || $G worktree add -q --detach {TREE}-base $BASE
+  base_tree
   $G -C {TREE}-base reset -q --hard && $G -C {TREE}-base clean -fdq -- seed/tests $CRATE_DIRS
   for f in $($G diff --name-only --diff-filter=AM $BASE -- seed/tests $CRATE_DIRS); do
     mkdir -p {TREE}-base/$(dirname $f) && cp $f {TREE}-base/$f
   done
 }}
-case_on_base() {{
+case_on_base() (
   local f out v
   f=$BASES/$BASE-own/new-$1-$(sha256sum $2 | cut -c1-16)
-  if [ ! -f $f ]; then
-    mkdir -p $BASES/$BASE-own
+  if ! once $f; then
     out={TREE}-base/build/stage-targets
     if [ "$1" = seed ]; then
       CARGO_TARGET_DIR={TREE}-base-target CINCH_CORPUS_CASE={TREE}-base/$2 cargo test --offline \\
@@ -424,24 +435,22 @@ case_on_base() {{
     echo $v > $f.$$ && mv $f.$$ $f && rm -f $f.$$.log
   fi
   cat $f
-}}
-suite_on_base() {{
+)
+suite_on_base() (
   local f
   f=$BASES/$BASE-own/new-$1-$2-$($G diff $BASE -- seed/tests | sha256sum | cut -c1-16)
-  if [ ! -f $f ]; then
-    mkdir -p $BASES/$BASE-own
+  if ! once $f; then
     base_run_$1 $2 $f.$$.log
     if ran $f.$$.log; then failed_tests $f.$$.log > $f.$$
     elif grep -q 'could not compile' $f.$$.log; then echo unbuilt > $f.$$
     else echo "suite $2 did not run on the base ($1); last lines:"; tail -n 20 $f.$$.log; rm -f $f.$$.log; return 1; fi
     mv $f.$$ $f && rm -f $f.$$.log
   fi
-}}
-crate_on_base() {{
+)
+crate_on_base() (
   local f
   f=$BASES/$BASE-own/new-crate-$(echo $1 | tr / _)-$2-$($G diff $BASE -- $1/tests | sha256sum | cut -c1-16)
-  if [ ! -f $f ]; then
-    mkdir -p $BASES/$BASE-own
+  if ! once $f; then
     CARGO_TARGET_DIR={TREE}-base-target/crates cargo test --offline --release \
       --manifest-path {TREE}-base/$1/Cargo.toml --test $2 > $f.$$.log 2>&1 || true
     if ran $f.$$.log; then failed_tests $f.$$.log > $f.$$
@@ -450,7 +459,7 @@ crate_on_base() {{
     mv $f.$$ $f && rm -f $f.$$.log
   fi
   cat $f
-}}
+)
 crate_with_item() {{
   local log={LOGS}/crate-$(echo $1 | tr / _)-$2.log
   CARGO_TARGET_DIR={TREE}/seed/target/crates cargo test --offline --release --manifest-path $1/Cargo.toml \
