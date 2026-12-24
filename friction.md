@@ -1069,7 +1069,10 @@ the hub for the next one rather than taking a gap.
       `TxKernelPod = U32`, bare or qualified, passes the check. It then stops at
       "bootstrap.object: source and provider symbols collide" while compiling
       `data/sql/kernel`, and a program that imports the module without naming the alias
-      stops there too. That is a separate fault, not this one.
+      stops there too. That is a separate fault, not this one, and probably entry 12's,
+      which `stage3/0002` fixes: the module's `by bv_decide` proofs name `gt-u8`, `ne-u8` and
+      `ge-u64`, functions it imports from `data/machine`. Not yet run on a
+      tree carrying 0002.
     - c. The library's `NonZero a` (the same module, no `Int` parameters) resolves as a type.
       `three: Int -> NonZero I64` is refused later, at `==`, with "no instance for Eq refine
       (r :: I64) with NonZero integer-index r". `Within` from the program passes the same
