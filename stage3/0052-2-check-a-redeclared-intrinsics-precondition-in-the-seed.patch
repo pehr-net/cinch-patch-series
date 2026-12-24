@@ -14,8 +14,6 @@ refuses one that differs, as Stage 3 does; it also refuses a natToI64
 that drops the result relation data/nat gives it, as Stage 3's result
 comparison does. Its table mirrors the guards
 in Stage 3's contract rows for the same twenty symbols.
-
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  seed/src/check_decls.rs | 61 +++++++++++++++++++++++++++++++++++++++++
  1 file changed, 61 insertions(+)
