@@ -3,6 +3,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 import pr
 
@@ -53,6 +54,19 @@ class Runner(unittest.TestCase):
         finally:
             if saved is not None:
                 os.environ[pr.RUNNER] = saved
+
+
+class Seed(unittest.TestCase):
+    def test_the_seed_is_in_the_tree_stage3_chooses_at_the_pin(self):
+        asked = []
+        stage3 = SimpleNamespace(TREE='/w/cinch-stage3-lane',
+                                 plain_tree=lambda stack, rev: asked.append((stack, rev)) or '/w/cinch-stage3')
+        self.assertEqual(pr.seed(stage3, 'alpha', 'abc'), '/w/cinch-stage3/build/bootstrap/stage3/cinch')
+        self.assertEqual(asked, [('alpha', 'abc')])
+
+    def test_a_runner_without_the_choice_seeds_from_the_lanes_own_tree(self):
+        stage3 = SimpleNamespace(TREE='/w/cinch-stage3-lane')
+        self.assertEqual(pr.seed(stage3, 'alpha', 'abc'), '/w/cinch-stage3-lane/build/bootstrap/stage3/cinch')
 
 
 if __name__ == '__main__':

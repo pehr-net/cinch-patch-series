@@ -23,8 +23,9 @@ check runs in the build sandbox, with no network: it clones upstream main from t
 clone into work/cinch-pr-LANE (working state, replaced by the lane's next check; one check per lane at a time), commits the item on
 branch pr/N, and runs the gates upstream's AGENTS.md asks of a lane: `tooling/bootstrap.sh
 --seed-stage3 SEED check` (stages 2 and 3 from an earlier Stage 3, their fixed point, smokes
-and the interface self-check). SEED is plain main's Stage 3 from the runner's `infra/stage3.py build`, in
-work/cinch-stage3, standing in for upstream's cached N-1: a cold check never passes here to
+and the interface self-check). SEED is plain main's Stage 3 from the runner's `infra/stage3.py build`: the lane's
+own work/cinch-stage3-LANE when it holds a whole Stage 3, else the main lane's work/cinch-stage3
+when that is whole at the pin, read only (stage3.py's plain_tree; the check prints which), standing in for upstream's cached N-1: a cold check never passes here to
 cache one, since on main `afc1a8f94` its stage 0 smoke fails on Linux. Then every
 case the item adds, through `cargo test --test cinch_corpus` on the seed and again on the
 Stage 3 it built through `tooling/run-stage-targets.sh --stage 3`, the runner AGENTS.md names,
@@ -80,6 +81,15 @@ def runner():
     TREE = f'{sandbox.WORK}/cinch-pr{sandbox.LANE}'
     INPUT = f'{sandbox.WORK}/pr-input{sandbox.LANE}'
     BUNDLES = f'{sandbox.TARGET}/pr-bundles{sandbox.LANE}'
+
+def seed(stage3, stack, rev):
+    """The SEED compiler for a check: the plain Stage 3 tree stage3.py chooses for this lane at
+    `rev` (the lane's own, or the main lane's read only), or the lane's own tree with a runner
+    whose stage3.py has no choice to make."""
+    choose = getattr(stage3, 'plain_tree', None)
+    tree = choose(stack, rev) if choose else stage3.TREE
+    return f'{tree}/build/bootstrap/stage3/cinch'
+
 
 CHECK = """set -e
 G="git -c safe.directory=*"
@@ -282,8 +292,10 @@ def main():
     if hosts.ssh(stack, put, input=payload).returncode:
         sys.exit(f'could not send the item to {stack}')
     author, email = conf.PR['author']
+    compiler = seed(stage3, stack, conf.CINCH['commit'])
+    print('seed:', compiler)
     script = CHECK.format(TREE=TREE, WATCH=stage3.WATCH, INPUT=INPUT, CACHE=stage3.CACHE, LOGS=f'{sandbox.TARGET}/pr-logs',
-                          BUNDLES=BUNDLES, WORK=sandbox.WORK, SEED=f'{stage3.TREE}/build/bootstrap/stage3/cinch')
+                          BUNDLES=BUNDLES, WORK=sandbox.WORK, SEED=compiler)
     head = f'N={n}\nSEEDTESTS={shlex.quote(" ".join(args.seed_test))}\nLIB={int(args.lib)}\nDOCS={int(n.startswith("d"))}\nAUTHOR={shlex.quote(author)}\nEMAIL={shlex.quote(email)}\nBRANCH={shlex.quote(branch)}\n'
     sys.exit(hosts.ssh(stack, sandbox.unit(sandbox.BUILD, head + script)).returncode)
 
