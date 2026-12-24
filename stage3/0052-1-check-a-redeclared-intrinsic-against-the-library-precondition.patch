@@ -1,0 +1,225 @@
+From 91220ab8556e40d2b1e13e45735016223245e80d Mon Sep 17 00:00:00 2001
+From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 02:53:02 -0600
+Subject: [PATCH] Check a redeclared byte or Nat intrinsic against the
+ precondition the library gives it
+
+Every byte access of data/bytes (`bytes/get`, `bytes/load-le32-at`, the
+stores and the rest), and `nat/sub` and `nat/to-i64`, state a precondition,
+so a program compiles only where each call's precondition is proved. A
+module could declare the same intrinsic symbol itself with no
+precondition: the declaration was checked against the symbol's kernel
+shape with its parameter guards erased, so this compiled and nothing
+proved its read:
+
+    foreign import ccall "cinch.runtime.bytesLoadLe32At" raw-load-le32-at: Bytes -> I64 -> U32
+    main = let b = new 16 in
+      if eq-i64 (u32-to-i64 (raw-load-le32-at b 1048576)) 7 then 3 else 0
+
+Such a call reaches the runtime's own test, and a failed test there is a
+compiler-bug trap (exit 71, "cinchruntime: compiler bug: byte-buffer
+index, range or byte value out of range"; for `nat/sub`, "natural
+subtraction below zero"; for `nat/to-i64`, "value does not fit in i64").
+
+`bytes/copy-range` and `nat/from-i64` already close this: their kernel
+contract states the guard, and `exact-runtime-intrinsic` makes a
+declaration match that contract whole. The byte accesses and the two Nat
+words now do the same: their rows in `fast-bytes-intrinsic` and
+`numeric-intrinsic-contract` state the guard the library declares, and
+`exact-runtime-intrinsic` names them (every fast byte operation but
+`lenI64`, which has none). The comparison reads both schemes normalized
+and compares parameters, required guards and result exactly; a value
+parameter's own refinement is read as its carrier, as it is for other
+intrinsics, so `bytes/set`'s 0 to 255 value range is left as it is today
+(not checked at the declaration, trapped at run time). `InRange`'s Int
+bounds normalize to a promoted refinement that a Nat row cannot equal,
+and an importing module may not have algebra/arithmetic in scope to
+spell it. `bytesGet` keeps its byte-read check, which accepts any result
+refinement the kernel bounds prove, and also compares its parameters
+and guard. The canonical reading of a contract resolves
+`len-i64`, as it already does `len`, and a contract may observe either.
+The backends read a fast byte operation's name, not its scheme, so code
+generation is unchanged; only data/bytes and data/nat declare these
+symbols, and they already state these guards.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ compiler/cinch/builtin.cinch     | 43 ++++++++++++++++++--------------
+ compiler/cinch/core/bytes.cinch  | 12 ++++++++-
+ compiler/cinch/infer/alloc.cinch | 26 ++++++++++++++++---
+ compiler/cinch/infer/proof.cinch |  1 +
+ 4 files changed, 58 insertions(+), 24 deletions(-)
+
+diff --git a/compiler/cinch/builtin.cinch b/compiler/cinch/builtin.cinch
+index 631b89a4b..258c727b0 100644
+--- a/compiler/cinch/builtin.cinch
++++ b/compiler/cinch/builtin.cinch
+@@ -163,23 +163,23 @@ fast-bytes-intrinsic: String -> Option (String, String)
+ fast-bytes-intrinsic symbol =
+   case symbol of
+   "cinch.runtime.bytesLenI64" -> Some ("Bytes -> I64", "lenI64")
+-  "cinch.runtime.bytesSet" -> Some ("Bytes -> Nat -> Nat -> Unit", "set")
+-  "cinch.runtime.bytesGetU8" -> Some ("Bytes -> Nat -> U8", "getU8")
+-  "cinch.runtime.bytesSetU8" -> Some ("Bytes -> Nat -> U8 -> Unit", "setU8")
+-  "cinch.runtime.bytesGetU8At" -> Some ("Bytes -> I64 -> U8", "getU8At")
+-  "cinch.runtime.bytesSetU8At" -> Some ("Bytes -> I64 -> U8 -> Unit", "setU8At")
+-  "cinch.runtime.bytesLoadLe32" -> Some ("Bytes -> Nat -> U32", "loadLe32")
+-  "cinch.runtime.bytesStoreLe32" -> Some ("Bytes -> Nat -> U32 -> Unit", "storeLe32")
+-  "cinch.runtime.bytesLoadLe32At" -> Some ("Bytes -> I64 -> U32", "loadLe32At")
+-  "cinch.runtime.bytesStoreLe32At" -> Some ("Bytes -> I64 -> U32 -> Unit", "storeLe32At")
+-  "cinch.runtime.bytesLoadLe64" -> Some ("Bytes -> Nat -> U64", "loadLe64")
+-  "cinch.runtime.bytesStoreLe64" -> Some ("Bytes -> Nat -> U64 -> Unit", "storeLe64")
+-  "cinch.runtime.bytesLoadLe64At" -> Some ("Bytes -> I64 -> U64", "loadLe64At")
+-  "cinch.runtime.bytesStoreLe64At" -> Some ("Bytes -> I64 -> U64 -> Unit", "storeLe64At")
+-  "cinch.runtime.bytesLoadU128" -> Some ("Bytes -> Nat -> U128", "loadU128")
+-  "cinch.runtime.bytesStoreU128" -> Some ("Bytes -> Nat -> U128 -> Unit", "storeU128")
+-  "cinch.runtime.bytesLoadU128At" -> Some ("Bytes -> I64 -> U128", "loadU128At")
+-  "cinch.runtime.bytesStoreU128At" -> Some ("Bytes -> I64 -> U128 -> Unit", "storeU128At")
++  "cinch.runtime.bytesSet" -> Some ("(i < len b) => (b: Bytes) -> (i: Nat) -> Nat -> Unit", "set")
++  "cinch.runtime.bytesGetU8" -> Some ("(i < len b) => (b: Bytes) -> (i: Nat) -> U8", "getU8")
++  "cinch.runtime.bytesSetU8" -> Some ("(i < len b) => (b: Bytes) -> (i: Nat) -> U8 -> Unit", "setU8")
++  "cinch.runtime.bytesGetU8At" -> Some ("(0 <= i, i < len-i64 b) => (b: Bytes) -> (i: I64) -> U8", "getU8At")
++  "cinch.runtime.bytesSetU8At" -> Some ("(0 <= i, i < len-i64 b) => (b: Bytes) -> (i: I64) -> U8 -> Unit", "setU8At")
++  "cinch.runtime.bytesLoadLe32" -> Some ("(i + 4 <= len b) => (b: Bytes) -> (i: Nat) -> U32", "loadLe32")
++  "cinch.runtime.bytesStoreLe32" -> Some ("(i + 4 <= len b) => (b: Bytes) -> (i: Nat) -> U32 -> Unit", "storeLe32")
++  "cinch.runtime.bytesLoadLe32At" -> Some ("(0 <= i, i + 4 <= len-i64 b) => (b: Bytes) -> (i: I64) -> U32", "loadLe32At")
++  "cinch.runtime.bytesStoreLe32At" -> Some ("(0 <= i, i + 4 <= len-i64 b) => (b: Bytes) -> (i: I64) -> U32 -> Unit", "storeLe32At")
++  "cinch.runtime.bytesLoadLe64" -> Some ("(i + 8 <= len b) => (b: Bytes) -> (i: Nat) -> U64", "loadLe64")
++  "cinch.runtime.bytesStoreLe64" -> Some ("(i + 8 <= len b) => (b: Bytes) -> (i: Nat) -> U64 -> Unit", "storeLe64")
++  "cinch.runtime.bytesLoadLe64At" -> Some ("(0 <= i, i + 8 <= len-i64 b) => (b: Bytes) -> (i: I64) -> U64", "loadLe64At")
++  "cinch.runtime.bytesStoreLe64At" -> Some ("(0 <= i, i + 8 <= len-i64 b) => (b: Bytes) -> (i: I64) -> U64 -> Unit", "storeLe64At")
++  "cinch.runtime.bytesLoadU128" -> Some ("(i + 16 <= len b) => (b: Bytes) -> (i: Nat) -> U128", "loadU128")
++  "cinch.runtime.bytesStoreU128" -> Some ("(i + 16 <= len b) => (b: Bytes) -> (i: Nat) -> U128 -> Unit", "storeU128")
++  "cinch.runtime.bytesLoadU128At" -> Some ("(0 <= i, i + 16 <= len-i64 b) => (b: Bytes) -> (i: I64) -> U128", "loadU128At")
++  "cinch.runtime.bytesStoreU128At" -> Some ("(0 <= i, i + 16 <= len-i64 b) => (b: Bytes) -> (i: I64) -> U128 -> Unit", "storeU128At")
+   _ -> None
+ 
+ u32-wrapping-operation: String -> Option String
+@@ -217,9 +217,11 @@ numeric-intrinsic-contract symbol =
+   "cinch.runtime.textF64ToDecimal" -> Some ("F64 -> Bytes", "cinch_text_f64_to_decimal")
+   "cinch.runtime.textF64FromDecimal" -> Some ("Bytes -> F64", "cinch_text_f64_from_decimal")
+   "cinch.runtime.bytesLen" -> Some ("Bytes -> Nat", "cinch_bytes_len")
+-  "cinch.runtime.bytesGet" -> Some ("Bytes -> Nat -> refined (0 <= out && out <= 255) Nat", "cinch_bytes_get")
++  "cinch.runtime.bytesGet" -> Some ("(i < len b) => (b: Bytes) -> (i: Nat) -> refined (0 <= out && out <= 255) Nat", "cinch_bytes_get")
+   "cinch.runtime.bytesNew" -> Some ("Nat -> Bytes", "cinch_bytes_new")
+   "cinch.runtime.natFromI64" -> Some ("(0 <= x) => (x: I64) -> refined (n == x) Nat", "cinch_nat_from_i64")
++  "cinch.runtime.natSub" -> Some ("(b <= a) => (a: Nat) -> (b: Nat) -> Nat", "cinch_nat_sub")
++  "cinch.runtime.natToI64" -> Some ("(n <= 9223372036854775807) => (n: Nat) -> { x: I64 | x == n }", "cinch_nat_to_i64")
+   "cinch.runtime.slotsFoldNat" -> Some ("Nat -> U64", "cinch_nat_low_word")
+   _ -> case nat-arithmetic-extern symbol of
+     Some external -> Some ("Nat -> Nat -> Nat", external)
+@@ -932,6 +934,9 @@ find-builtin-syntax name declarations = case declarations of
+   other : rest -> find-builtin-syntax name rest
+ 
+ -- These ABI operations require their complete dependent contract. Plain
+--- carrier unification would discard the copy bounds or conversion guard.
++-- carrier unification would discard the copy bounds, access bounds or
++-- conversion guard their runtime word relies on.
+ exact-runtime-intrinsic: String -> Bool
+ exact-runtime-intrinsic symbol = symbol == "cinch.runtime.bytesCopy" || symbol == "cinch.runtime.natFromI64"
++  || symbol == "cinch.runtime.natSub" || symbol == "cinch.runtime.natToI64"
++  || (case fast-bytes-intrinsic symbol of Some (scheme, operation) -> operation /= "lenI64"; None -> False)
+diff --git a/compiler/cinch/core/bytes.cinch b/compiler/cinch/core/bytes.cinch
+index a19745f25..6a1f0fa20 100644
+--- a/compiler/cinch/core/bytes.cinch
++++ b/compiler/cinch/core/bytes.cinch
+@@ -103,7 +103,7 @@ import text/lex/token (Span)
+ import text/scan (join, string-drop, string-starts-with)
+ import text/show (int-to-string, nat-to-string, show)
+ 
+-export bv-goal-refusal, bv-goal-refusal-with-params, byte-allocation-contract, byte-read-contract,
++export bv-goal-refusal, bv-goal-refusal-with-params, byte-allocation-contract, byte-read-contract, byte-read-guard-shape,
+   constructor-index-parts, core-condition, core-definition-refusal,
+   core-definition-refusal-in-scope, core-definition-refusal-with,
+   core-definition-refusal-with-effects, core-definition-refusal-with-families,
+@@ -309,6 +309,16 @@ byte-read-result-contract result = case result of
+   other -> contract-equal result (UCon "Nat" KType)
+ byte-read-contract: UType -> Bool
+ byte-read-contract ty = valid-type ty && byte-read-bytes-contract ty
++-- The scheme with its result read as plain Nat: its parameters and required
++-- guards, which a declaration states exactly, apart from the result
++-- refinement, which any form the kernel bounds prove may state.
++byte-read-guard-shape: UType -> UType
++byte-read-guard-shape ty = case ty of
++  URequire predicates body -> URequire predicates (byte-read-guard-shape body)
++  UFun input result -> UFun input (byte-read-guard-shape result)
++  UFunEff input row result -> UFunEff input row (byte-read-guard-shape result)
++  UPi id name input row result -> UPi id name input row (byte-read-guard-shape result)
++  other -> UCon "Nat" KType
+ -- Observe the checked scheme without rewriting its binders or required
+ -- guards. Those remain on the registered declaration and every application.
+ byte-read-bytes-contract: UType -> Bool
+diff --git a/compiler/cinch/infer/alloc.cinch b/compiler/cinch/infer/alloc.cinch
+index 386af4a0a..30afc6d16 100644
+--- a/compiler/cinch/infer/alloc.cinch
++++ b/compiler/cinch/infer/alloc.cinch
+@@ -7,7 +7,7 @@ import cinch/builtin (
+   intrinsic-contract, mvar-plan, scalar-intrinsic, u32-wrapping-operation
+ )
+ import cinch/contracts (ImportedClasses, overload-candidates, referenced)
+-import cinch/core/bytes (byte-allocation-contract, byte-read-contract, decision-constructor-scheme)
++import cinch/core/bytes (byte-allocation-contract, byte-read-contract, byte-read-guard-shape, decision-constructor-scheme)
+ import cinch/core/obligations (declaration-scheme-closed)
+ import cinch/core/ops (CoreDefinition)
+ import cinch/core/scheme (contract-scheme-closed, scheme-equivalent)
+@@ -788,7 +788,7 @@ register-other-monomorphic-intrinsic word-bits is-jpl decls sp symbol name synta
+       (sc, checked) -> case (scheme-params sc, scheme-requirements sc) of
+         ([], []) -> case parse-scheme symbol (to-bytes text) of
+           Parsed expected [] ->
+-            let canonical-kinds = context-add-byte-observation (interface-global "data/bytes.len") None kinds in
++            let canonical-kinds = context-add-byte-observation (interface-global "data/bytes.len-i64") None (context-add-byte-observation (interface-global "data/bytes.len") None kinds) in
+             case make-scheme False classes canonical-kinds [] (kernel-canonical-type expected) checked of
+               (expected-sc, prepared) ->
+                 let ty = scheme-body expected-sc in
+@@ -796,9 +796,11 @@ register-other-monomorphic-intrinsic word-bits is-jpl decls sp symbol name synta
+                   Some prior -> (env, add-error sp "duplicate intrinsic binding" prepared)
+                   None -> ((MkIntrinsicBinding name sc symbol) : env, if symbol == "cinch.runtime.bytesNew" && byte-allocation-contract (normalize prepared (scheme-body sc)) then prepared
+                     else if symbol == "cinch.runtime.bytesGet" then
+-                      (if byte-read-contract (normalize prepared (scheme-body sc)) then prepared else add-error sp "runtime byte read refinement is not proved by its checked kernel bounds" prepared)
++                      (if bool/not (byte-read-contract (normalize prepared (scheme-body sc))) then add-error sp "runtime byte read refinement is not proved by its checked kernel bounds" prepared
++                       else if body-types-equal (byte-read-guard-shape (normalize prepared (scheme-body sc))) (byte-read-guard-shape (normalize prepared ty)) then prepared
++                       else add-error sp "type mismatch: runtime intrinsic requires its complete canonical guard and result contract" prepared)
+                     else if exact-runtime-intrinsic symbol then
+-                      if body-types-equal (scheme-body sc) ty then prepared
++                      if body-types-equal (runtime-guard-contract (normalize prepared (scheme-body sc))) (runtime-guard-contract (normalize prepared ty)) then prepared
+                         else add-error sp "type mismatch: runtime intrinsic requires its complete canonical guard and result contract" prepared
+                     else case runtime-builtin-operation symbol of
+                       Some operation -> if checked-runtime-builtin-scheme sp operation sc then prepared
+@@ -806,6 +808,22 @@ register-other-monomorphic-intrinsic word-bits is-jpl decls sp symbol name synta
+                       None -> unify sp (erase-intrinsic-param-guards (scheme-body sc)) ty prepared)
+           other -> (env, add-error sp "invalid kernel intrinsic contract" checked)
+         other -> (env, add-error sp "runtime intrinsic cannot be polymorphic or constrained" checked)
++-- A runtime intrinsic's scheme as its declaration must state it exactly:
++-- parameters, required guards and result. A value parameter's own
++-- refinement is read as its carrier, as for other intrinsics, since an
++-- alias such as `InRange` normalizes to a promoted refinement a kernel
++-- row cannot spell.
++runtime-guard-contract: UType -> UType
++runtime-guard-contract ty = case ty of
++  URequire predicates body -> URequire predicates (runtime-guard-contract body)
++  UFun input result -> UFun (runtime-value-carrier input) (runtime-guard-contract result)
++  UFunEff input row result -> UFunEff (runtime-value-carrier input) row (runtime-guard-contract result)
++  UPi id name input row result -> UPi id name (runtime-value-carrier input) row (runtime-guard-contract result)
++  other -> other
++runtime-value-carrier: UType -> UType
++runtime-value-carrier ty = case ty of
++  URefine output name carrier predicate -> carrier
++  other -> ty
+ index-imported-foreign: String -> Json -> HashMap String (list/List Json) -> HashMap String (list/List Json)
+ index-imported-foreign owner rows indexed = case rows of
+   JArr row rest -> let prior = index-imported-foreign owner rest indexed in
+diff --git a/compiler/cinch/infer/proof.cinch b/compiler/cinch/infer/proof.cinch
+index e3eb995d9..da15d92c5 100644
+--- a/compiler/cinch/infer/proof.cinch
++++ b/compiler/cinch/infer/proof.cinch
+@@ -1260,6 +1260,7 @@ kernel-canonical-type syntax = case syntax of
+   TName sp name -> if name == "List" || name == "Option" || name == "Result" then TName sp (interface-global (string/concat "data/core." name))
+     else if name == "data/core.List" || name == "data/core.Option" || name == "data/core.Result" || name == "data/bytes.len" then TName sp (interface-global name)
+     else if name == definition-member "data/bytes.len" then TName sp (interface-global "data/bytes.len")
++    else if name == "data/bytes.len-i64" || name == definition-member "data/bytes.len-i64" then TName sp (interface-global "data/bytes.len-i64")
+     else syntax
+   TIndexLambda sp name body -> TIndexLambda sp name (kernel-canonical-type body)
+   TExists sp name dom body -> TExists sp name (kernel-canonical-type dom) (kernel-canonical-type body)
+-- 
+2.53.0
+
