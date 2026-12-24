@@ -4,7 +4,7 @@ The Cinch Patch Series, one of our three Cinch projects (the fork's `pehr/projec
 patches against Cinch at commit `e5cec2255531`, the pin in the private runner's `infra/conf.py`, from what the
 ports and the bindings taught us. Each item goes upstream only when Pehr decides to send it,
 and the reason it would be valued upstream is written beside it, because a finished patch is
-not by itself a reason. One has been sent: 0014, as iand675/cinch#351.
+not by itself a reason. One has been sent and merged: 0014, as iand675/cinch#351.
 
 The commands named `infra/...` below are the private runner's and run in the private runner's checkout,
 which reads the patches from this checkout (its conf.PATCH_SERIES); `pr.py` runs here.
@@ -307,7 +307,7 @@ the termination reader's `wrapping-sub-i64`; in a precondition the same `Bin` is
 arithmetic (`has_arith`: "index arithmetic is mathematical"), and the fact is false. The
 `Nat` arm beside it already refuses a difference (`!has_sub`).
 
-*Patched as `compiler/0014`, sent 2026-12-22 as iand675/cinch#351.* Two rules, in one commit. A bounded sort's
+*Merged upstream as iand675/cinch#351, 2026-12-24 01:10 UTC, through the #358 train:* `e2506dfcb` is `compiler/0014`'s code hunk for hunk, and `a242bc770` the pull request's ten `machine_arithmetic_range` cases and `machine_arithmetic_range.rs`; both are on main at `078988572`. `compiler/0014` leaves this directory when the pin moves past it. Two rules, in one commit. A bounded sort's
 range is stated only of a term that is not arithmetic, in `sort_domain` and omega's
 `sort_domain_rows` alike, which refuses the three false bounds. That alone also refused a
 true bound Stage 3 accepts, `i + 4 <= 2^63 - 1` under `if i <= 100`, so the guarded step is
