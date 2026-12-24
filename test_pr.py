@@ -73,54 +73,53 @@ class Seed(unittest.TestCase):
         self.assertEqual(pr.seed(stage3, 'alpha', 'abc'), '/w/cinch-stage3-lane/build/bootstrap/stage3/cinch')
 
 
-@unittest.skipUnless(shutil.which('flock'), 'needs flock')
-class Lock(unittest.TestCase):
-    """GUARD run locally: the lock is a file in a temporary directory, the item an echo."""
+class CheckLine(unittest.TestCase):
+    """The line a check runs on the VM: the item into its inbox, then the unit, which takes the
+    lane's lock (the runner's GUARD, tested there) and only then moves the inbox into INPUT."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.lock = str(Path(self.tmp.name) / 'pr-input-lane.lock')
+        self.root = Path(self.tmp.name)
+        self.saved = getattr(pr, 'INPUT', None), getattr(pr, 'sandbox', None)
+        pr.INPUT = str(self.root / 'pr-input-lane')
+        pr.sandbox = SimpleNamespace(BUILD=['build'])
+        self.calls = []
 
     def tearDown(self):
+        pr.INPUT, pr.sandbox = self.saved
         self.tmp.cleanup()
 
-    def run_guard(self, holder, run):
-        line = pr.guarded(self.lock, holder, 'cat > /dev/null', run)
-        return subprocess.run(['bash', '-c', line], input='item', capture_output=True, text=True, check=False)
+    def unit(self, properties, script, **kw):
+        self.calls.append((properties, script, kw))
+        return f'echo unit; {script}'
 
-    def test_a_check_in_a_free_lane_runs_and_names_itself(self):
-        done = self.run_guard('check 0049 from here', 'echo ran')
-        self.assertEqual((done.returncode, done.stdout.strip()), (0, 'ran'))
-        self.assertEqual(Path(self.lock + '.holder').read_text().strip(), 'check 0049 from here')
+    def test_the_unit_takes_the_lanes_lock_exclusive_naming_the_check(self):
+        pr.check_line(self.unit, '/w/pr-input-in-1-lane', 'check 0049 from here', 'echo gates')
+        properties, script, kw = self.calls[0]
+        self.assertEqual(properties, ['build'])
+        self.assertEqual(kw, {'owned': True, 'lock': (f'{pr.INPUT}.lock', 'x', 'check 0049 from here')})
+        self.assertTrue(script.startswith(f'rm -rf {pr.INPUT} && mv /w/pr-input-in-1-lane {pr.INPUT}\n'))
+        self.assertTrue(script.endswith('echo gates'))
 
-    def test_a_second_check_in_the_same_lane_refuses_naming_the_first(self):
-        first = subprocess.Popen(['bash', '-c', pr.guarded(self.lock, "check 0056 from there", 'cat > /dev/null', 'sleep 30')],
-                                 stdin=subprocess.PIPE, text=True, start_new_session=True)
-        first.stdin.close()
-        try:
-            for _ in range(100):
-                if Path(self.lock + '.holder').exists():
-                    break
-                time.sleep(0.05)
-            second = self.run_guard('check 0061 from elsewhere', 'echo ran')
-            self.assertEqual(second.returncode, pr.BUSY)
-            self.assertIn('check 0056 from there', second.stdout)
-            self.assertNotIn('ran', second.stdout)
-            self.assertEqual(Path(self.lock + '.holder').read_text().strip(), 'check 0056 from there')
-        finally:
-            os.killpg(first.pid, signal.SIGKILL)
-            first.wait()
+    def test_the_unit_moves_the_inbox_into_the_lanes_input(self):
+        inbox = self.root / 'pr-input-in-1-lane'
+        (inbox / 'patches').mkdir(parents=True)
+        Path(pr.INPUT, 'old').mkdir(parents=True)
+        pr.check_line(self.unit, str(inbox), 'check', f'ls {pr.INPUT}')
+        script = self.calls[0][1]
+        done = subprocess.run(['bash', '-c', 'set -e\n' + script], capture_output=True, text=True, check=False)
+        self.assertEqual((done.returncode, done.stdout.split()), (0, ['patches']), done.stderr)
+        self.assertFalse(inbox.exists())
 
-    def test_the_lock_ends_with_the_check(self):
-        self.run_guard('check 0049', 'true')
-        again = self.run_guard('check 0066', 'echo ran')
-        self.assertEqual((again.returncode, again.stdout.strip()), (0, 'ran'))
-
-    def test_a_failed_send_stops_before_the_run(self):
-        line = pr.guarded(self.lock, 'check 0049', 'false', 'echo ran')
-        done = subprocess.run(['bash', '-c', line], capture_output=True, text=True, check=False)
+    def test_a_failed_send_removes_the_inbox_and_stops_before_the_unit(self):
+        inbox = self.root / 'pr-input-in-1-lane'
+        line = pr.check_line(self.unit, str(inbox), 'check', 'echo ran')
+        line = line.replace('sudo -u cinch ', '')
+        done = subprocess.run(['bash', '-c', line], input=b'not a tar', capture_output=True, check=False)
         self.assertEqual(done.returncode, 1)
-        self.assertNotIn('ran', done.stdout)
+        self.assertIn(b'could not send the item', done.stdout)
+        self.assertNotIn(b'unit', done.stdout)
+        self.assertFalse(inbox.exists())
 
 
 @unittest.skipUnless(shutil.which('git'), 'needs git')
