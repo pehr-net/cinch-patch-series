@@ -10,6 +10,7 @@ names `program`; a compiler, however slow, is left alone. Each one it ends gets 
 the case found by the source the runner put beside the program. It ends with the check."""
 import argparse
 import os
+import re
 import signal
 import sys
 import time
@@ -31,17 +32,23 @@ def times(stat, uptime, tick):
     return uptime - int(f[19]) / tick, (int(f[11]) + int(f[12])) / tick
 
 
+def text_of(path):
+    """A case's text as both it and the runner's copy hold it: the copy opens with a `-- source:` line
+    and ends in blank ones."""
+    return re.sub(rb'\A(-- source:[^\n]*\n)+', b'', path.read_bytes()).strip()
+
+
 def case_of(program):
     """The corpus case whose source stands beside `program`, as SUITE/CASE.cinch, else its path."""
     try:
-        source = (program.parent / 'Main.cinch').read_bytes()
+        source = text_of(program.parent / 'Main.cinch')
     except OSError:
         return str(program)
     for top in program.parents:
         corpus = top / 'seed/tests/cinch'
         if corpus.is_dir():
             return next((str(c.relative_to(corpus)) for c in sorted(corpus.rglob('*.cinch'))
-                         if c.read_bytes() == source), str(program))
+                         if text_of(c) == source), str(program))
     return str(program)
 
 

@@ -23,7 +23,7 @@ class CaseLimit(unittest.TestCase):
     def start(self, name, source='spin'):
         at = self.tree / 'build/stage-targets/fixture' / name
         at.mkdir(parents=True)
-        (at / 'Main.cinch').write_text(source)
+        (at / 'Main.cinch').write_text(f'-- source: Main.cinch\n{source}\n\n')   # as the runner writes it
         exe = at / name
         shutil.copy(shutil.which('bash'), exe)
         p = subprocess.Popen([exe, '-c', 'while :; do :; done'])
