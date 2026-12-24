@@ -25,6 +25,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import sys
 import time
 from pathlib import Path
@@ -109,7 +110,7 @@ def build(suites, tree, target, jobs):
     return [Path(m['executable']) for m in found if m.get('executable') and 'test' in m.get('target', {}).get('kind', [])]
 
 
-def run_seed(suites, tree, target, logs, jobs, **_):
+def run_seed(suites, tree, target, logs, jobs, ended=lambda suite: None, **_):
     def one(suite):
         tmp = logs / 'tmp' / suite
         tmp.mkdir(parents=True, exist_ok=True)
@@ -121,11 +122,12 @@ def run_seed(suites, tree, target, logs, jobs, **_):
             except subprocess.TimeoutExpired:
                 out.write(f'\nstopped after {SUITE_S} s\n')
         shutil.rmtree(tmp, ignore_errors=True)
+        ended(suite)
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         list(pool.map(one, suites))
 
 
-def run_stage3(suites, tree, target, logs, jobs, compiler='', library=''):
+def run_stage3(suites, tree, target, logs, jobs, compiler='', library='', **_):
     out = logs / 'tmp'
     line = ['tooling/run-stage-targets.sh', '--allow-dirty', '--stage', '3', '--out', str(out), '--jobs', str(jobs),
             '--cargo-target', str(target), *(['--compiler', compiler] if compiler else []),
@@ -146,7 +148,12 @@ def run(side, suites, logs, tree, target, jobs, **kw):
     for exe in made:
         exe.unlink(missing_ok=True)
     shutil.rmtree(logs / 'tmp', ignore_errors=True)
-    return {s: read_log((logs / f'{s}.log').read_text(errors='replace') if (logs / f'{s}.log').exists() else '') for s in suites}
+    return {s: result(logs, s) for s in suites}
+
+
+def result(logs, suite):
+    log = logs / f'{suite}.log'
+    return read_log(log.read_text(errors='replace') if log.exists() else '')
 
 
 def ordered(suites, first=(), words=(), tree=None):
@@ -160,19 +167,27 @@ def ordered(suites, first=(), words=(), tree=None):
 
 
 def run_all(side, suites, logs, tree, target, jobs, base=None, **kw):
-    """`suites` chunk by chunk, resuming from logs/partial.json; each chunk's rate and, against `base`,
+    """`suites` chunk by chunk, resuming from logs/partial.json when it is of the same commit; each chunk's rate and, against `base`,
     what fails anew, printed as it ends. The first chunk is small, so there is an early rate."""
-    partial = logs / 'partial.json'
-    got = json.loads(partial.read_text()) if partial.exists() else {}
+    logs.mkdir(parents=True, exist_ok=True)
+    partial, of = logs / 'partial.json', git('-C', tree, 'rev-parse', 'HEAD')
+    kept = json.loads(partial.read_text()) if partial.exists() else {}
+    got = kept['suites'] if kept.get('of') == of else {}
+    lock = threading.Lock()
+
+    def save(new):
+        with lock:
+            got.update(new)
+            (logs / 'partial.new').write_text(json.dumps({'of': of, 'suites': got}))
+            (logs / 'partial.new').replace(partial)
     todo = [s for s in suites if s not in got]
     start, done = time.time(), 0
     while todo:
         n = CHUNK if done else CHUNK // 4
         chunk, todo = todo[:n], todo[n:]
-        new = run(side, chunk, logs, tree, target, jobs, **kw)
-        got |= new
+        new = run(side, chunk, logs, tree, target, jobs, ended=lambda s: save({s: result(logs, s)}), **kw)
+        save(new)
         done += len(chunk)
-        partial.write_text(json.dumps(got))
         spent = time.time() - start
         print(f'{time.strftime("%H:%M")} {side}: {len(got)} of {len(suites)} suites, {spent / done:.1f} s each, '
               f'about {spent / done * len(todo) / 60:.0f} min left', flush=True)

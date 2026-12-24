@@ -119,11 +119,16 @@ class Seed(unittest.TestCase):
             self.assertEqual(list((top / 'item/build').glob('wide-target*')), [])
             # A base run stopped part way goes on from what it has.
             results = top / 'results/seed/results.json'
-            (results.parent / 'partial.json').write_text(json.dumps({'known': json.loads(results.read_text())['suites']['known']}))
+            (results.parent / 'partial.json').write_text(json.dumps({'of': base, 'suites': {'known': json.loads(results.read_text())['suites']['known']}}))
             results.unlink()
             again = subprocess.run(line[:line.index('--item')], env=env, capture_output=True, text=True, check=False)
             self.assertIn('2 of 2 suites', again.stdout)
             self.assertEqual(sorted(json.loads(results.read_text())['suites']), ['holds', 'known'])
+            # What another commit left is not taken for this one's.
+            (results.parent / 'partial.json').write_text(json.dumps({'of': '0' * 40, 'suites': {'known': {'stale': 1}}}))
+            results.unlink()
+            subprocess.run(line[:line.index('--item')], env=env, capture_output=True, text=True, check=False)
+            self.assertNotIn('stale', results.read_text())
 
 
 if __name__ == '__main__':
