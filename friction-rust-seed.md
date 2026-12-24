@@ -254,8 +254,9 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
     registered with the module `<builtin>` (`check_decls.rs`, `install_concurrency_api`), so
     the patch asks for that module too. The other comparisons with `"Task"` in `check.rs`,
     `types.rs` and `check_loans.rs` need the same look; some may see only the builtin's name.
-    The smallest example, cut down from that module and not yet run by itself; the seed should
-    refuse `count`'s signature, and take the program with `Task` spelled `Job`:
+    The smallest example, run on the seed at `dd48b4847` (chatg, 2026-12-24): `count`'s
+    signature is refused with that message at 6:8, and with `Task` spelled `Job` the program
+    builds and exits 0:
 
     ```cinch
     import data/core (Cons, List, Nil)
