@@ -1,4 +1,4 @@
-From 00012a3e505afb228b42dbeedc62f87e5e7190bf Mon Sep 17 00:00:00 2001
+From bfc348afc640e7cf5b0e568579fc2bd2b38f6d92 Mon Sep 17 00:00:00 2001
 From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 23:03:43 -0600
 Subject: [PATCH] data/bytes: load-le16-at and store-le16-at
@@ -12,14 +12,14 @@ loads and stores but no 16-bit pair, and packages/postgres writes its own
 
 `load-le16-at` and `store-le16-at` take the obligation of the wider `-at`
 accesses, `(0 <= i, i + 2 <= len-i64 b)`. The runtime has no access of this
-width, so each is written here, as two byte accesses under one test of the
-second index. The precondition alone does not discharge `get-u8-at`'s
-obligation at `wrapping-add-i64 i 1` (Stage 3 asks for `Dec` evidence or a
-branch fact), so the test stays; it is always true under the
+width, so each is written here, as two byte accesses under one test of
+both indices. The precondition alone does not discharge `get-u8-at`'s
+obligations (the seed asks for a branch fact at `i`, Stage 3 at
+`wrapping-add-i64 i 1`), so the test stays; it is always true under the
 precondition, and once inlined behind a caller's own bound it folds away.
 
 In a loop summing u16 fields of a 4 MB buffer at `--opt 2`, the two reads
-written in this form (one test of a let-bound second index) run 26
+written in this form (one test of both indices) run 26
 instructions a field on Stage 3, against 32 for two separately guarded
 `get-u8-at` reads; the loop's own counter is 13 of each (callgrind,
 x86-64, at e5cec2255).
@@ -28,7 +28,7 @@ x86-64, at e5cec2255).
  1 file changed, 27 insertions(+), 4 deletions(-)
 
 diff --git a/packages/stdlib/data/bytes.cinch b/packages/stdlib/data/bytes.cinch
-index 3756a35..7dbb651 100644
+index 3756a35..49529f6 100644
 --- a/packages/stdlib/data/bytes.cinch
 +++ b/packages/stdlib/data/bytes.cinch
 @@ -21,14 +21,16 @@ import data/hash
@@ -59,20 +59,20 @@ index 3756a35..7dbb651 100644
 +-- `load-le16-at` and `store-le16-at`: two bytes at `i`, little-endian,
 +-- with the obligation of the wider `-at` loads. The runtime has no
 +-- access of this width, so each is two byte accesses under one test of
-+-- the second index; the precondition makes that test true, and once
-+-- inlined behind a caller's own bound it folds away, leaving one bound
-+-- check where two `get-u8-at` reads would leave two.
++-- both indices; the precondition makes that test true, and once inlined
++-- behind a caller's own bound it folds away, leaving one bound check
++-- where two `get-u8-at` reads would leave two.
 +load-le16-at: (0 <= i, i + 2 <= len-i64 b) => (b: Bytes) -> (i: I64) -> U16
 +load-le16-at b i =
 +  let j = wrapping-add-i64 i 1 in
-+  if 0 <= j && j < len-i64 b then
++  if 0 <= j && i < len-i64 b && j < len-i64 b then
 +    bit-or-u16 (u8-to-u16 (get-u8-at b i)) (wrapping-shl-u16 (u8-to-u16 (get-u8-at b j)) 8)
 +  else 0
 +
 +store-le16-at: (0 <= i, i + 2 <= len-i64 b) => (b: Bytes) -> (i: I64) -> U16 -> Unit
 +store-le16-at b i x =
 +  let j = wrapping-add-i64 i 1 in
-+  if 0 <= j && j < len-i64 b then
++  if 0 <= j && i < len-i64 b && j < len-i64 b then
 +    let _ = set-u8-at b i (wrapping-u16-to-u8 x) in
 +    set-u8-at b j (wrapping-u16-to-u8 (wrapping-shr-u16 x 8))
 +  else ()

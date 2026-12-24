@@ -7,10 +7,11 @@ itself; `packages/postgres` has its own `read-u16-le` for this reason.
 
 This adds `load-le16-at` and `store-le16-at` to `data/bytes`. Both take the obligation of
 the wider accesses, `(0 <= i, i + 2 <= len-i64 b)`. No runtime access has this width, so both
-are written in Cinch, as two byte accesses under one test of the second index (`let j =
-wrapping-add-i64 i 1 in if 0 <= j && j < len-i64 b`). Without that test, Stage 3 refuses the
-second `get-u8-at` ("needs `Dec` evidence or a branch fact"). The precondition makes the test
-true, so it folds away once the function is inlined behind a caller's own bound.
+are written in Cinch, as two byte accesses under one test of both indices (`let j =
+wrapping-add-i64 i 1 in if 0 <= j && i < len-i64 b && j < len-i64 b`). Without that test,
+neither compiler discharges `get-u8-at`'s obligations from the precondition: the seed asks
+for a branch fact at `i`, and Stage 3 at `i + 1`. The precondition makes the test true, so it
+folds away once the function is inlined behind a caller's own bound.
 
 Two cases in `seed/tests/cinch/bytes_le16/` show the behaviour:
 - a read at an even offset, an odd offset and the last one of a four-byte buffer takes the
