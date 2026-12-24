@@ -7,8 +7,10 @@ gates on the VM, and bring it to the push-only copy of the fork on the workstati
     python3 pr.py check dN          # documentation patch N (docs/N-*.patch)
     python3 pr.py check N --branch fork/pr/N   # a branch as the fork holds it
 
-An item is everything numbered N: `stage3/N-*.patch` and `compiler/N-*.patch`
-(a pair, one change to each compiler), each committed with its own message, then
+An item is everything numbered N: `main/N-*.patch` where the item has a form rebased onto
+upstream main (the pin's forms stay in stage3/ and compiler/ for the series build), else
+`stage3/N-*.patch` and `compiler/N-*.patch` (a pair, one change to each compiler), each
+committed with its own message, then
 `tests/N/`, laid out as upstream's tree (`seed/tests/cinch/<suite>/<case>.cinch`),
 committed with the message in its `MESSAGE` file. A documentation item, `dN`, is
 `docs/N-*.patch` alone, and its only gate is that it applies and passes
@@ -200,10 +202,12 @@ def item(n):
         if not patches:
             sys.exit(f'no patch numbered {n[1:]} in docs')
         return patches, REPO / 'tests' / n
-    patches = sorted([*(REPO / 'stage3').glob(f'{n}-*.patch'), *(REPO / 'compiler').glob(f'{n}-*.patch')])
+    patches = sorted((REPO / 'main').glob(f'{n}-*.patch'))
+    if not patches:
+        patches = sorted([*(REPO / 'stage3').glob(f'{n}-*.patch'), *(REPO / 'compiler').glob(f'{n}-*.patch')])
     tests = REPO / 'tests' / n
     if not patches:
-        sys.exit(f'no patch numbered {n} in stage3 or compiler')
+        sys.exit(f'no patch numbered {n} in main, stage3 or compiler')
     return patches, tests
 
 
