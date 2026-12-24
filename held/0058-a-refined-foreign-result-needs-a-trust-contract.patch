@@ -1,0 +1,51 @@
+Subject: [PATCH] A refined foreign result needs `#[trust-contract]` whatever 
+ its symbol
+
+A foreign import whose result is refined states a promise the C side
+makes and Cinch cannot check, so it must carry `#[trust-contract]`,
+which the build manifest records and the JPL profile forbids. A symbol
+beginning `cinch_` was exempt, meant for the runtime's own externs, but
+the exemption read only the name: any module could import
+`cinch_int_cmp` as returning `{ r: U64 | r /= 0 }` and pass that to
+`raw-div-u64`, an LLVM division by zero, with nothing in the manifest
+and no JPL refusal. The same import under another symbol was refused.
+
+The exemption goes. The standard library's two refined runtime imports,
+the clock readings in `effect/clock`, carry `#[trust-contract]` with the
+runtime's clamp as the reason, so their promise is recorded like any
+other. Every other `cinch_` import in the tree returns a plain carrier.
+---
+ compiler/cinch/foreign.cinch       | 2 --
+ packages/stdlib/effect/clock.cinch | 5 ++++-
+ 2 files changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/compiler/cinch/foreign.cinch b/compiler/cinch/foreign.cinch
+index d3c07f007..1e5561038 100644
+--- a/compiler/cinch/foreign.cinch
++++ b/compiler/cinch/foreign.cinch
+@@ -246,8 +246,6 @@ parameters-for importing symbol is-jpl trust word-bits abstracts aggregates ty b
+           (if is-jpl then
+             Err (concat-all ["`#[trust-contract]` on foreign import `", symbol, "` is forbidden under `#[profile(\"jpl\")]`: the JPL profile rejects unchecked foreign postcondition assumptions; return the plain C carrier type and validate it in Cinch instead"])
+            else case parameter-for word-bits abstracts aggregates res-carrier of Err error -> Err error; Ok result -> Ok (reverse backwards, result))
+-         else if string-starts-with "cinch_" symbol then
+-           (case parameter-for word-bits abstracts aggregates res-carrier of Err error -> Err error; Ok result -> Ok (reverse backwards, result))
+          else
+            Err (concat-all ["foreign import `", symbol, "` has a refined return type, but external C return guarantees are not checked automatically; either return the plain C type and validate it in Cinch, or add `#[trust-contract]` (or `#[trust-contract(\"reason\")]`) to explicitly record this assumption in the build manifest"]))
+       else if importing && has-trust then
+diff --git a/packages/stdlib/effect/clock.cinch b/packages/stdlib/effect/clock.cinch
+index 3f0733ee5..d5997a51d 100644
+--- a/packages/stdlib/effect/clock.cinch
++++ b/packages/stdlib/effect/clock.cinch
+@@ -68,8 +68,11 @@ monotonic-elapsed t0 t1 = Duration (div-u64 (saturating-sub-u64 t1 t0) 1000000)
+ -- src/platform.rs`, the `cinch_clock_*` externs). Both readings are
+ -- clamped by the runtime to `0..=i64::MAX` (a duration since the
+ -- origin or the epoch, saturated; a wall clock before the epoch reads
+--- 0), so their declared range is the runtime's own guarantee.
++-- 0), so their declared range is the runtime's own guarantee, recorded
++-- in the build manifest as every refined foreign result is.
++#[trust-contract("the runtime clamps the reading to 0..=i64::MAX")]
+ foreign import ccall "cinch_clock_monotonic_ns" raw-monotonic-ns: [IO] InRange 0 9223372036854775807 I64
++#[trust-contract("the runtime clamps the reading to 0..=i64::MAX")]
+ foreign import ccall "cinch_clock_wall_ns" raw-wall-ns: [IO] InRange 0 9223372036854775807 I64
+ 
+ -- Nanoseconds since an arbitrary origin: non-decreasing across

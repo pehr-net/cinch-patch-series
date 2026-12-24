@@ -1,4 +1,5 @@
 -- expect: refuse "FixedArray" "i < n"
+-- needs: 0057
 -- An index the program has not bounded reads past the array.
 import data/core
 import data/machine

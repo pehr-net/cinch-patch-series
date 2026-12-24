@@ -1,10 +1,8 @@
 """Which patches pr.py takes for an item: `python3 -m unittest test_pr` from this checkout."""
 import os
 import shutil
-import signal
 import subprocess
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -73,54 +71,67 @@ class Seed(unittest.TestCase):
         self.assertEqual(pr.seed(stage3, 'alpha', 'abc'), '/w/cinch-stage3-lane/build/bootstrap/stage3/cinch')
 
 
-@unittest.skipUnless(shutil.which('flock'), 'needs flock')
-class Lock(unittest.TestCase):
-    """GUARD run locally: the lock is a file in a temporary directory, the item an echo."""
+class CheckLine(unittest.TestCase):
+    """The line a check runs on the VM: the item into its inbox, then the unit, which takes the
+    lane's lock (the runner's GUARD, tested there) and only then moves the inbox into INPUT."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.lock = str(Path(self.tmp.name) / 'pr-input-lane.lock')
+        self.root = Path(self.tmp.name)
+        self.saved = getattr(pr, 'INPUT', None), getattr(pr, 'LANE_LOCK', None), getattr(pr, 'sandbox', None)
+        pr.INPUT = str(self.root / 'pr-input-lane')
+        pr.LANE_LOCK = str(self.root / 'pr-lane-lane.lock')
+        pr.sandbox = SimpleNamespace(BUILD=['build'])
+        self.calls = []
 
     def tearDown(self):
+        pr.INPUT, pr.LANE_LOCK, pr.sandbox = self.saved
         self.tmp.cleanup()
 
-    def run_guard(self, holder, run):
-        line = pr.guarded(self.lock, holder, 'cat > /dev/null', run)
-        return subprocess.run(['bash', '-c', line], input='item', capture_output=True, text=True, check=False)
+    def unit(self, properties, script, **kw):
+        self.calls.append((properties, script, kw))
+        return f'echo unit; {script}'
 
-    def test_a_check_in_a_free_lane_runs_and_names_itself(self):
-        done = self.run_guard('check 0049 from here', 'echo ran')
-        self.assertEqual((done.returncode, done.stdout.strip()), (0, 'ran'))
-        self.assertEqual(Path(self.lock + '.holder').read_text().strip(), 'check 0049 from here')
+    def test_the_unit_takes_the_lanes_lock_exclusive_naming_the_check(self):
+        pr.check_line(self.unit, '/w/pr-input-in-1-lane', 'check 0049 from here', 'echo gates')
+        properties, script, kw = self.calls[0]
+        self.assertEqual(properties, ['build'])
+        self.assertEqual(kw, {'owned': True, 'lock': (pr.LANE_LOCK, 'x', 'check 0049 from here')})
+        self.assertTrue(script.startswith(f'rm -rf {pr.INPUT} && mv /w/pr-input-in-1-lane {pr.INPUT}\n'))
+        self.assertTrue(script.endswith('echo gates'))
 
-    def test_a_second_check_in_the_same_lane_refuses_naming_the_first(self):
-        first = subprocess.Popen(['bash', '-c', pr.guarded(self.lock, "check 0056 from there", 'cat > /dev/null', 'sleep 30')],
-                                 stdin=subprocess.PIPE, text=True, start_new_session=True)
-        first.stdin.close()
-        try:
-            for _ in range(100):
-                if Path(self.lock + '.holder').exists():
-                    break
-                time.sleep(0.05)
-            second = self.run_guard('check 0061 from elsewhere', 'echo ran')
-            self.assertEqual(second.returncode, pr.BUSY)
-            self.assertIn('check 0056 from there', second.stdout)
-            self.assertNotIn('ran', second.stdout)
-            self.assertEqual(Path(self.lock + '.holder').read_text().strip(), 'check 0056 from there')
-        finally:
-            os.killpg(first.pid, signal.SIGKILL)
-            first.wait()
+    @unittest.skipIf(os.geteuid() == 0, 'root opens any file')
+    def test_a_lock_file_the_unit_cannot_open_beside_the_input_is_not_in_its_way(self):
+        old = Path(f'{pr.INPUT}.lock')
+        old.write_text('')
+        old.chmod(0)
+        pr.check_line(self.unit, '/w/pr-input-in-1-lane', 'check', 'echo gates')
+        path = self.calls[0][2]['lock'][0]
+        take = 'exec {fd}>>"$1" && flock -n -x "$fd" && echo held'
+        done = subprocess.run(['bash', '-c', take, 'guard', path], capture_output=True, text=True, check=False)
+        self.assertEqual((done.returncode, done.stdout), (0, 'held\n'), done.stderr)
+        refused = subprocess.run(['bash', '-c', take, 'guard', str(old)], capture_output=True, text=True, check=False)
+        self.assertNotEqual(refused.returncode, 0)
 
-    def test_the_lock_ends_with_the_check(self):
-        self.run_guard('check 0049', 'true')
-        again = self.run_guard('check 0066', 'echo ran')
-        self.assertEqual((again.returncode, again.stdout.strip()), (0, 'ran'))
+    def test_the_unit_moves_the_inbox_into_the_lanes_input(self):
+        inbox = self.root / 'pr-input-in-1-lane'
+        (inbox / 'patches').mkdir(parents=True)
+        Path(pr.INPUT, 'old').mkdir(parents=True)
+        pr.check_line(self.unit, str(inbox), 'check', f'ls {pr.INPUT}')
+        script = self.calls[0][1]
+        done = subprocess.run(['bash', '-c', 'set -e\n' + script], capture_output=True, text=True, check=False)
+        self.assertEqual((done.returncode, done.stdout.split()), (0, ['patches']), done.stderr)
+        self.assertFalse(inbox.exists())
 
-    def test_a_failed_send_stops_before_the_run(self):
-        line = pr.guarded(self.lock, 'check 0049', 'false', 'echo ran')
-        done = subprocess.run(['bash', '-c', line], capture_output=True, text=True, check=False)
+    def test_a_failed_send_removes_the_inbox_and_stops_before_the_unit(self):
+        inbox = self.root / 'pr-input-in-1-lane'
+        line = pr.check_line(self.unit, str(inbox), 'check', 'echo ran')
+        line = line.replace('sudo -u cinch ', '')
+        done = subprocess.run(['bash', '-c', line], input=b'not a tar', capture_output=True, check=False)
         self.assertEqual(done.returncode, 1)
-        self.assertNotIn('ran', done.stdout)
+        self.assertIn(b'could not send the item', done.stdout)
+        self.assertNotIn(b'unit', done.stdout)
+        self.assertFalse(inbox.exists())
 
 
 @unittest.skipUnless(shutil.which('git'), 'needs git')
@@ -312,12 +323,217 @@ class SuitesAgainstTheBase(unittest.TestCase):
         self.assertEqual(done.returncode, 1, done.stdout)
         self.assertEqual(self.base_runs(), 2)
 
+    def test_each_suites_whole_output_is_kept_in_the_logs(self):
+        item = results(a=False, b=True) + 'thread b panicked: expected exit 71, got 1\n'
+        self.run_suites('ffi', item, results(a=False, b=True), step='suites3')
+        self.run_suites('ffi', item, results(a=False, b=True))
+        for kind in ('seed', 'stage3'):
+            self.assertIn('expected exit 71, got 1', (self.logs / f'suite-{kind}-ffi.log').read_text())
+
+    def test_stage3_keeps_its_log_after_the_build_tree_goes(self):
+        self.run_suites('ffi', results(a=True), step='suites3')
+        shutil.rmtree(self.tree / 'build')
+        self.assertIn('test a ... ok', (self.logs / 'suite-stage3-ffi.log').read_text())
+
+    def test_a_suite_that_leaves_no_log_shows_none_from_an_earlier_check(self):
+        self.run_suites('ffi', results(a=True, stale=True), step='suites3')
+        (self.tree / 'tooling/run-stage-targets.sh').write_text('#!/bin/sh\necho refusing\nexit 2\n')
+        done = self.run_suites('ffi', results(a=True), step='suites3')
+        self.assertEqual(done.returncode, 1)
+        self.assertNotIn('stale', done.stdout)
+        self.assertFalse((self.logs / 'suite-stage3-ffi.log').exists())
+
     def test_stage3_a_suite_with_no_log_fails(self):
         (self.tree / 'tooling/run-stage-targets.sh').write_text('#!/bin/sh\necho refusing\nexit 2\n')
         done = self.run_suites('ffi', results(a=True), step='suites3')
         self.assertEqual(done.returncode, 1)
         self.assertIn('suite ffi did not run (stage3)', done.stdout)
 
+
+
+# Stand-ins for the new-tests gate's base runs. cargo, in the base's worktree: a corpus case
+# fails when its file name is in $FAKE_SEED_FAIL; a suite prints $FAKE_SEED_SUITE. The runner,
+# committed in the base: a case fails when named in $FAKE_S3_FAIL; a suite's log is $FAKE_S3_SUITE.
+# Each base run appends a line to $FAKE_CALLS.
+NEW_CARGO = """#!/bin/sh
+echo "seed $*" >> "$FAKE_CALLS"
+case "$*" in
+  *cinch_corpus*)
+    case " $FAKE_SEED_FAIL " in *" $(basename "$CINCH_CORPUS_CASE") "*)
+      echo "test one_corpus_case ... FAILED"; echo "test result: FAILED"; exit 101;; esac
+    echo "test one_corpus_case ... ok"; echo "test result: ok"; exit 0;;
+  *) cat "$FAKE_SEED_SUITE"; grep -q FAILED "$FAKE_SEED_SUITE" && exit 101; exit 0;;
+esac
+"""
+NEW_RUNNER = """#!/bin/sh
+echo "stage3 $*" >> "$FAKE_CALLS"
+case " $* " in *" --allow-dirty "*) ;; *)
+  [ -z "$(git status --porcelain)" ] || { echo "refusing to measure a dirty tree"; exit 2; };; esac
+out=; for a in "$@"; do [ "$prev" = --out ] && out=$a; prev=$a; done
+for t in "$@"; do :; done
+mkdir -p "$out"
+if [ "$t" = cinch_corpus ]; then
+  case " $FAKE_S3_FAIL " in *" $(basename "$CINCH_CORPUS_CASE") "*)
+    printf 'test one_corpus_case ... FAILED\\ntest result: FAILED\\n' > "$out/cinch_corpus.log"; exit 1;; esac
+  printf 'test one_corpus_case ... ok\\ntest result: ok\\n' > "$out/cinch_corpus.log"; exit 0
+fi
+cp "$FAKE_S3_SUITE" "$out/$t.log"
+"""
+BASE_SUITE = """#[test]
+fn old_one() {
+    assert!(true);
+}
+"""
+ITEM_SUITE = """#[test]
+fn old_one() {
+    assert!(1 == 1);
+}
+
+fn helper() -> u8 {
+    0
+}
+
+#[test]
+fn reads_attributes() {
+    helper();
+}
+
+// passes on base: the refusal holds today; kept so it keeps holding
+#[test]
+fn refuses_unsized() {}
+
+#[test]
+#[ignore]
+pub fn slow_one() {}
+"""
+
+
+@unittest.skipUnless(shutil.which('git') and shutil.which('sha256sum'), 'needs git and sha256sum')
+class NewTestsFailOnTheBase(unittest.TestCase):
+    """NEW_TESTS_GATE run locally on a two-commit tree: the base, and an item that adds a corpus
+    case and #[test] fns, with stand-ins for cargo and the base's Stage 3 runner."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.tree, self.logs, self.work, self.bin = root / 'tree', root / 'logs', root / 'work', root / 'bin'
+        for d in (self.logs, self.work, self.bin, self.tree / 'seed/tests/cinch', self.tree / 'tooling'):
+            d.mkdir(parents=True)
+        (self.tree / 'seed/Cargo.toml').write_text('')
+        (self.tree / 'seed/tests/ffi.rs').write_text(BASE_SUITE)
+        (self.tree / 'seed/tests/cinch/.keep').write_text('')
+        runner = self.tree / 'tooling/run-stage-targets.sh'
+        runner.write_text(NEW_RUNNER)
+        runner.chmod(0o755)
+        self.git('init', '-q')
+        self.commit('base')
+        self.base = self.git('rev-parse', 'HEAD')
+        (self.tree / 'seed/tests/ffi.rs').write_text(ITEM_SUITE)
+        (self.tree / 'seed/tests/cinch/attrs.cinch').write_text('-- expect: exit 0\nmain: Int\nmain = 0\n')
+        self.commit('item')
+        cargo = self.bin / 'cargo'
+        cargo.write_text(NEW_CARGO)
+        cargo.chmod(0o755)
+        self.calls = root / 'calls'
+        self.calls.write_text('')
+        self.seed_suite, self.s3_suite = root / 'seed-suite', root / 's3-suite'
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def git(self, *args):
+        return subprocess.run(['git', '-C', str(self.tree), '-c', 'user.name=t', '-c', 'user.email=t@t', *args],
+                              capture_output=True, text=True, check=True).stdout.strip()
+
+    def commit(self, message):
+        self.git('add', '-A')
+        self.git('commit', '-q', '-m', message)
+
+    def run_gate(self, seed_fail='', s3_fail='', seed_suite='', s3_suite='', step='new_tests'):
+        self.seed_suite.write_text(seed_suite)
+        self.s3_suite.write_text(s3_suite)
+        funcs = (pr.SUITES_GATE + pr.NEW_TESTS_GATE).format(TREE=self.tree, LOGS=self.logs, WORK=self.work,
+                                                            SEED='/plain/stage3/cinch')
+        script = (f'G="git -c safe.directory=* -C {self.tree}"\nBASE={self.base}\ncd {self.tree}\n'
+                  "CASES=$($G diff --name-only --diff-filter=A $BASE -- 'seed/tests/cinch/*.cinch' "
+                  "| xargs -r grep -l '^-- expect:' || true)\n"
+                  "SUITES=$($G diff --name-only $BASE -- 'seed/tests/*.rs' | xargs -r -n1 basename | sed 's/[.]rs$//')\n"
+                  f'{funcs}{step}\n')
+        env = {**os.environ, 'PATH': f'{self.bin}:{os.environ["PATH"]}', 'FAKE_CALLS': str(self.calls),
+               'FAKE_SEED_FAIL': seed_fail, 'FAKE_S3_FAIL': s3_fail, 'FAKE_SEED_SUITE': str(self.seed_suite),
+               'FAKE_S3_SUITE': str(self.s3_suite)}
+        return subprocess.run(['bash', '-c', script], capture_output=True, text=True, env=env, check=False)
+
+    def base_runs(self):
+        return len(self.calls.read_text().splitlines())
+
+    def test_the_new_rust_tests_are_the_added_fns_under_a_test_attribute_with_their_reasons(self):
+        done = self.run_gate(step='new_rust ffi')
+        self.assertEqual(done.stdout.splitlines(), ['reads_attributes\t',
+                                                    'refuses_unsized\tthe refusal holds today; kept so it keeps holding',
+                                                    'slow_one\t'])
+
+    def test_each_new_test_failing_on_one_compiler_passes_and_says_where(self):
+        done = self.run_gate(s3_fail='attrs.cinch', seed_suite=results(reads_attributes=False, slow_one=False),
+                             s3_suite=results(slow_one=True))
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn('new test seed/tests/cinch/attrs.cinch: fails on the base on stage3', done.stdout)
+        self.assertIn('new test ffi::reads_attributes: fails on the base on seed', done.stdout)
+        self.assertIn('new test ffi::refuses_unsized: passes on the base on both, as it says: the refusal holds today',
+                      done.stdout)
+        self.assertIn('--compiler /plain/stage3/cinch', self.calls.read_text())
+
+    def test_a_new_test_passing_on_both_fails_the_gate_by_name(self):
+        done = self.run_gate(seed_fail='attrs.cinch', seed_suite=results(reads_attributes=False),
+                             s3_suite=results(reads_attributes=True))
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('new test ffi::slow_one: passes on the base on both compilers, so it does not test the item',
+                      done.stdout)
+        self.assertNotIn('reads_attributes: passes', done.stdout)
+
+    def test_a_new_case_passing_on_both_fails_unless_it_says_why(self):
+        suites = {'seed_suite': results(reads_attributes=False, slow_one=False), 's3_suite': results()}
+        done = self.run_gate(**suites)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('new test seed/tests/cinch/attrs.cinch: passes on the base on both compilers', done.stdout)
+        (self.tree / 'seed/tests/cinch/attrs.cinch').write_text(
+            '-- expect: exit 0\n-- passes on base: new surface the base already covers\nmain: Int\nmain = 0\n')
+        self.commit('reason')
+        done = self.run_gate(**suites)
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn('as it says: new surface the base already covers', done.stdout)
+
+    def test_a_suite_that_does_not_build_on_the_base_fails_there(self):
+        done = self.run_gate(seed_fail='attrs.cinch', seed_suite='error: could not compile `seed`\n',
+                             s3_suite=results())
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn('new test ffi::slow_one: fails on the base on seed', done.stdout)
+
+    def test_a_base_run_that_does_not_run_fails_the_gate(self):
+        done = self.run_gate(seed_fail='attrs.cinch', seed_suite='killed\n', s3_suite=results())
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('suite ffi did not run on the base (seed)', done.stdout)
+
+    def test_the_base_results_are_kept_and_the_base_gets_back_its_own_tests(self):
+        kw = {'s3_fail': 'attrs.cinch', 'seed_suite': results(reads_attributes=False, slow_one=False),
+              's3_suite': results()}
+        self.run_gate(**kw)
+        first = self.base_runs()
+        done = self.run_gate(**kw)
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertEqual(self.base_runs(), first)
+        base = Path(f'{self.tree}-base')
+        self.assertEqual((base / 'seed/tests/ffi.rs').read_text(), BASE_SUITE)
+        self.assertFalse((base / 'seed/tests/cinch/attrs.cinch').exists())
+
+    def test_the_gate_leaves_the_callers_variables_alone(self):
+        done = self.run_gate(s3_fail='attrs.cinch', seed_suite=results(reads_attributes=False, slow_one=False),
+                             s3_suite=results(), step='name=mine; s=7; new_tests; echo "after: $name $s"')
+        self.assertIn('after: mine 7', done.stdout)
+
+    def test_the_gate_runs_in_the_check_after_the_suites(self):
+        text = pr.CHECK
+        self.assertLess(text.index('gate suites-stage3 suites3'), text.index('gate new-tests-fail-on-base new_tests'))
 
 
 @unittest.skipUnless(shutil.which('git'), 'needs git')
@@ -425,42 +641,42 @@ if __name__ == '__main__':
     unittest.main()
 
 
-@unittest.skipUnless(shutil.which('flock'), 'needs flock')
-class CacheSweep(unittest.TestCase):
-    """A check sweeps the shared cache only while no build holds it, then holds it shared."""
+class CacheWiring(unittest.TestCase):
+    """Where a check takes the shared cache and sweeps it. The take and the sweep are the
+    runner's (sandbox.CACHE_TAKE, CACHE_SWEEP, tested there under real flock); stand-ins here
+    show where they run."""
+
+    SANDBOX = SimpleNamespace(CACHE_TAKE='echo "take {CACHE}"',
+                              CACHE_SWEEP='echo "sweep {CACHE} cap {CACHE_GB} wait {WAIT_S}"; {GC}')
+    STAGE3 = SimpleNamespace(CACHE_WAIT_S=9, CACHE_GB=6)
 
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
-        tooling = self.root / 'tooling'
-        tooling.mkdir()
-        (tooling / 'bootstrap.sh').write_text('#!/bin/sh\necho "gc ran"\n')
-        (tooling / 'bootstrap.sh').chmod(0o755)
-        self.lock = self.root / 'cache.lock'
-        start = pr.CHECK.index('exec 9>{CACHE}.lock')
-        end = pr.CHECK.index('flock -s 9\n', start) + len('flock -s 9\n')
-        self.script = (pr.CHECK[start:end].replace('{CACHE}', str(self.root / 'cache'))
-                       + f'flock -n -x {self.lock} true && echo "lock free" || echo "lock held"\n')
+        self.tree = self.root / 'cinch-pr-lane'
+        (self.tree / 'tooling').mkdir(parents=True)
+        (self.tree / 'build').mkdir()
+        gc = self.tree / 'tooling' / 'bootstrap.sh'
+        gc.write_text(f'#!/bin/sh\n[ -d {self.tree}/build ] && echo "gc ran, build outputs still there"\n')
+        gc.chmod(0o755)
 
     def tearDown(self):
         shutil.rmtree(self.root)
 
-    def run_check(self):
-        return subprocess.run(['bash', '-c', self.script], cwd=self.root, capture_output=True,
-                              text=True, check=True).stdout
+    def rendered(self):
+        return pr.with_cache(pr.CHECK, self.SANDBOX, self.STAGE3)
 
-    def test_sweeps_when_alone_and_then_holds_the_cache(self):
-        out = self.run_check()
-        self.assertIn('gc ran', out)
-        self.assertIn('lock held', out)
+    def test_a_failed_check_still_sweeps_before_its_outputs_go(self):
+        head = self.rendered().split('BASE=', 1)[0]
+        script = head.format(TREE=self.tree, CACHE=self.root / 'cache', CACHE_GB=6) + 'false\n'
+        done = subprocess.run(['bash', '-c', script], capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn(f'sweep {self.root}/cache cap 6 wait 9', done.stdout)
+        self.assertIn('gc ran, build outputs still there', done.stdout)
+        self.assertFalse((self.tree / 'build').exists())
 
-    def test_leaves_the_sweep_while_a_build_holds_the_cache(self):
-        build = subprocess.Popen(['flock', '-s', str(self.lock), 'sleep', '5'])
-        try:
-            subprocess.run(['bash', '-c', f'until ! flock -n -x {self.lock} true; do sleep 0.1; done'],
-                           check=True, timeout=5)
-            out = self.run_check()
-        finally:
-            build.kill()
-            build.wait()
-        self.assertNotIn('gc ran', out)
-        self.assertIn('left to a later run', out)
+    def test_the_cache_is_taken_before_the_disk_check_and_the_gates(self):
+        text = self.rendered()
+        self.assertLess(text.index('echo "take {CACHE}"'), text.index('free=$(df'))
+        self.assertNotIn('@TAKE@', text)
+        self.assertNotIn('@SWEEP@', text)
+        self.assertNotRegex(pr.CHECK, r'exec 9>[^&]')

@@ -22,8 +22,8 @@ the hub for the next one rather than taking a gap.
 - g. 67: SIMD lanes (ML-DSA).
 - h. 68 and 69: `cinch pkg` (Stage 3's cinch-project does not search `vendor/`; the seed
   expects compiled package objects).
-- i. 70 to 79: the trust-base session's block; 70 to 74 written (the trust base,
-  held/trust-base.md).
+- i. 70 to 79: the trust-base session's block; 70 to 75 written (the trust base,
+  held/trust-base.md, and 75 from 70's tests).
 - j. 80: reserved.
 - k. 81: a redeclared runtime intrinsic does I/O with no effect in any type (the effects
   audit).
@@ -37,7 +37,9 @@ the hub for the next one rather than taking a gap.
 - s. 90: under `import X as Y`, the seed refuses X's full path as a qualifier and Stage 3
   accepts it (workspace imports).
 - t. 91: an imported indexed type alias (`InRange`) is unknown to Stage 3 (workspace imports).
-- u. 92 onward: free; the hub gives the next.
+- u. 94: a store into a Bytes in a loop re-checks the object's header each pass (compression's
+  inflate).
+- v. 95 onward: free; the hub gives the next.
 
 1. **`process/args` documents a call shape its type refuses.** Its doc comment in
     `packages/stdlib/effect/process.cinch` and the generated library page say "call it
@@ -187,7 +189,7 @@ the hub for the next one rather than taking a gap.
     `cinch-bootstrap` crate (`module_build` with `pack_interfaces`), which ships no
     command for it. *Change:* say so on the downloads page; give Stage 3 the lookup the
     docs describe, or expose that crate's project build as a command.
-    *On 078988572, 2026-12-23:* probe to finish. tests/friction/cli/check.sh, with the flags in Stage 3's order, exits 4 on the runtime archive; its message is not yet read.
+    *On 078988572, 2026-12-24:* open (bare Stage 3, cincha). tests/friction/cli/check.sh: the build exits 4, and its `prog.ll.diagnostics` says "missing source module or checked interface: lib" at `import lib`, with or without `package.toml`; the same command builds and runs a single-file program (exit 7, its value). The runtime archive is the one `base-objects.json` names (`runtime_archive`). reference/01 still describes the lookup beside the entry.
 11. **A module's object refusal names no symbol.** Stage 3 refused a FlatBuffers module
     with "bootstrap.object: source and provider symbols collide", for any of three
     different causes, with no symbol, definition or line. *Patch:* `stage3/0001`,
@@ -381,7 +383,7 @@ the hub for the next one rather than taking a gap.
     seed only ... the self-hosted driver does not implement these yet". *Workaround:*
     `cinch-project --lib` and `--route`. *Alternative:* the same qualifier beside the
     option in reference/01 and reference/15, until Stage 3 has it.
-    *On 078988572, 2026-12-23:* probe to finish. tests/friction/cli/check.sh: `build --shared`, flags in Stage 3's order, exits 1 with no message. The command line takes `-C shared` and drops it.
+    *On 078988572, 2026-12-24:* open (bare Stage 3, cincha). tests/friction/cli/check.sh: `build --shared` exits 1 with no message; `-C shared` is accepted and dropped, the build ending "runtime entry has no main definition" (exit 5), as it does with no option. At the pin, reference/01's option table (`--shared` / `-C shared`) and reference/15 still state it without a qualifier, as do reference/32 (`cinch watch build --shared`) and examples/cxx/exports/README.md; reference/16 alone says "Rust seed only".
 28. **The standard library object makes every library carry text relocations, and no
     option builds it without them.** The object Stage 3 links is the pinned
     library-provider seed's (`compiler/pins/library-provider.lock.json`); each of its
@@ -885,9 +887,14 @@ the hub for the next one rather than taking a gap.
     `seed/src/check_terms.rs`). On chatg, Stage 3 at e5cec2255 with the series, 2026-12-23,
     index 4 of a four-element `fixedArrayRepeat` compiles and reads past the stack array; the
     run happened to stop at exit 71, which a write would not. Memory unsafe, and the two
-    compilers disagree. Case: `refuse/fixed_array/`. *Change:* Stage 3 proves `i < n` as the
-    seed does (patch 0057).
-    *On 078988572, 2026-12-23:* open. [refuse/fixed_array/index_without_a_bound_is_refused.cinch](refuse/fixed_array/index_without_a_bound_is_refused.cinch) compiles; its bounded control is accepted.
+    compilers disagree. Unchanged on upstream main 078988572 (2026-12-24, after #358): read at
+    index 4 returns another stack word, which valgrind reports as uninitialised, and a write at
+    index 4 or 16 lands outside the array with nothing reporting it. Stage 3 never had the
+    obligation: FixedArray came to both compilers in `66089ed2f` (2026-11-26) with the seed's
+    proof and Stage 3's literal check. Case: `refuse/fixed_array/`; write-up
+    `reports/friction-70-fixed-array-index.md`. *Change:* Stage 3 proves `i < n` as the seed
+    does (patch 0057, which also accepts a branch fact the seed does not read).
+    *On 078988572, 2026-12-24:* open; 0057 written against it, with its tests in `tests/0057`.
 71. **A `cinch_` symbol skips the rule that a refined foreign result needs
     `#[trust-contract]`.** `compiler/cinch/foreign.cinch` exempts any symbol beginning
     `cinch_`, so neither the manifest nor the JPL profile sees the assumption. Importing
@@ -913,6 +920,14 @@ the hub for the next one rather than taking a gap.
     `check-proof` (`proof.cinch`) and `check-goal` (`bit-vector-proof.cinch`) are not.
     *Change:* the same forged-certificate tests, run against Stage 3.
     *On 078988572, 2026-12-23:* open, partly present upstream: `check-proof` and `check-equality` have forged-certificate tests; `check-goal` and the CI wiring do not.
+75. **Stage 3 refuses any `fixedArrayRef` or `fixedArrayMut` on a `withLocal` buffer.**
+    `withLocal (fixedArrayRepeat 4 (5: U64)) (\buf -> copyOut (fixedArrayRef buf i))`, guarded
+    or not, and the `fixedArrayMut` form written through `let m = ...; refSet m 9`, stop at
+    "independent Core typing disagrees with the declaration or term" on Stage 3, at e5cec2255
+    with the series and at 078988572 bare (chatg, 2026-12-23 and 24). Get and set on the same
+    buffer compile, and upstream has no test that borrows an element. *Change:* Stage 3's Core
+    re-typing gives the two element borrows the type inference gives them; offered apart from
+    0057. Case: `refuse/fixed_array/borrows_bounded_by_a_branch_check` (`-- needs: friction-75`).
 81. **A redeclared runtime intrinsic does I/O with no effect in any type.** A `foreign
     import` of a `cinch.runtime.*` symbol is matched against the intrinsic's canonical contract
     rather than by the rule that a foreign import declares its effects, any module may declare
@@ -1075,6 +1090,8 @@ the hub for the next one rather than taking a gap.
     assumptions, labelled so, and conformance tests them on every zlib and gzip stream.
     *Change:* `ring` over `wrapping-add-i64` and `wrapping-mul-i64` as the ring Z/2^64, or a
     `bv_decide` whose certificate covers a few dozen additions.
+    *On 078988572, 2026-12-24:* also refuses Adler-32's lane form, a 64-bit multiply by a
+    constant of four 16-bit lanes, whole (cinch-compression 8c607d3).
 
 90. **Under `import X as Y`, the seed refuses X's full path as a qualifier, and Stage 3
     accepts it.** With `import data/bytes as bytes`, writing `data/bytes/len-i64 (data/bytes/new
@@ -1087,8 +1104,7 @@ the hub for the next one rather than taking a gap.
     the seed's behaviour. So code that one compiler accepts, the other refuses. *Change:* one
     rule on both compilers, after upstream says which is meant.
 
-91. **Stage 3 does not know a type alias imported from the library: `InRange` is an unknown
-    type.** At `078988572`, this program is refused by Stage 3 with "bootstrap.check:3:15:
+91. **Stage 3 does not know the library's `InRange` alias: it is an unknown type.** At `078988572`, this program is refused by Stage 3 with "bootstrap.check:3:15:
     unknown type i.algebra$2farithmetic$2eInRange (unknown type constructor or unbound type
     variable: ...)" and run to exit 0 by the seed (stage0), chatg, 2026-12-24:
 
@@ -1106,10 +1122,72 @@ the hub for the next one rather than taking a gap.
     refused the same way. The same alias declared in the program (`type Within (lo: Int) (hi:
     Int) a = { x: a | lo <= x && x <= hi }`) builds on both. So every library module that
     states a result with `InRange` cannot be compiled from source by Stage 3:
-    `data/time/weekday` (reached through `text/time/duration`) stops at its line 72. Not yet
-    known: whether a plain imported alias (`data/sql/kernel`'s `TxKernelPod = U32`) or an alias
-    exported by a module of the program fails too. *Change:* Stage 3 resolves an imported
-    type alias as the seed does.
+    `data/time/weekday` (reached through `text/time/duration`) stops at its line 72.
+
+    How far it reaches, on cincha, 2026-12-24 (each case run to exit 0 by the seed):
+    - a. An alias exported by a module of the program resolves. `type Count = U32` and the
+      same `Within` as above, exported from `units/count` and imported plainly, both build
+      and run on Stage 3.
+    - b. The library's plain alias resolves. A program naming `data/sql/kernel`'s
+      `TxKernelPod = U32`, bare or qualified, passes the check. It then stops at
+      "bootstrap.object: source and provider symbols collide" while compiling
+      `data/sql/kernel`, and a program that imports the module without naming the alias
+      stops there too. That is a separate fault, not this one, and probably entry 12's,
+      which `stage3/0002` fixes: the module's `by bv_decide` proofs name `gt-u8`, `ne-u8` and
+      `ge-u64`, functions it imports from `data/machine`. Not yet run on a
+      tree carrying 0002.
+    - c. The library's `NonZero a` (the same module, no `Int` parameters) resolves as a type.
+      `three: Int -> NonZero I64` is refused later, at `==`, with "no instance for Eq refine
+      (r :: I64) with NonZero integer-index r". `Within` from the program passes the same
+      comparison, so this is a second difference from the seed, not yet reduced.
+
+    So the unknown type is the library alias with `Int` parameters. `InRange` is the only
+    one in the library. *Change:* Stage 3 resolves an imported type alias with value
+    parameters as it resolves one declared in the program.
+
+93. **`export module X` re-exports only the names of X its own module imported.** At
+    `078988572`, module `p/m` has `import p/x (foo)` and `export module p/x`, and `p/x` exports
+    `foo`, `baz` and a type `Kind` with constructors `Ka` and `Kb`. A program's `import p/m (foo,
+    bar)` builds and runs on both compilers. Its `import p/m (baz, bar)` is refused by the seed
+    (stage0) with "`p/m` has no member `baz` to import (as `baz`)" and by Stage 3 with the same
+    words at bootstrap.resolve:2:1; `import p/m (Kind, Kb, bar)` the same way, for `Kind` on the
+    seed and `Kb` on Stage 3. With `import p/x` whole in `p/m`, all of them build and run
+    (cincha, 2026-12-24). The reference says `export module a` "Re-exports the entire exported
+    surface of `a`" (reference/07-modules-and-packages.md), and learn/08-modules.md "the imported
+    module `other`'s public names"; both compilers re-export what is in scope instead. A port that
+    selects its imports (cinch-ports README, n10) meets it at every facade: cinch-slh-dsa's
+    `slh-dsa/dsa` re-exports `slh-dsa/params`, so a caller selects the parameter sets from
+    `slh-dsa/params`. *Change:* `export module X` re-exports X's whole surface, as the reference
+    says, or the reference says it re-exports what its module imported.
+94. **A store into a `Bytes` in a loop re-checks the object's header and reloads its data
+    pointer on every pass.** At `078988572` + 0011, 0074, 0041 and 0042, a loop of
+    `store-le64-at b i v` over one `Bytes` compiles to ten instructions a store where the store
+    and the loop's bound and counter take five: each pass loads the object's header
+    (`-0x8(b)`), masks it with `0xf800000000`, compares it with `0x4000000000` and branches to
+    `cinch_bytes_set`'s slow path, then reloads the data pointer (`0x8(b)`) before storing. `b`
+    and its header do not change in the loop, but both loads stay in it, presumably because
+    nothing tells LLVM the data store cannot alias the header. tests/friction/94: store.cinch's
+    8,192,000 stores take 82.3 M instructions at `--opt 2`, 10.1 a store; load.cinch, the same
+    loop loading each word and mixing it in by a multiply, takes 49.6 M, 6.1 a load (cincha,
+    2026-12-24). It costs cinch-compression's inflate about 14 M instructions a dickens inflate
+    (2.35 M stores: literals and match-copy words), about 4% of the decoder.
+    *Workaround:* none in the language; a program cannot hoist the check.
+    *Change:* check the header once before the loop, or mark the payload as not aliasing the
+    object (TBAA or `noalias` on the data pointer), so LLVM hoists both loads.
+
+96. **Latent: two of Stage 3's in-place `Nat` taggings have no word-size gate.** `inline-known-unary`
+    "NatFromI64" (`runtime-ir/ownership.cinch:805`, through `inline-nat-from-i64`) writes
+    `(x << 1) | 1` for any non-negative `I64` on every target, and `array.cinch`'s
+    `nat-from-i64-fast` writes it up to `2^62 - 1` (and for every value with `small-only`). On a
+    32-bit target the runtime's `NAT_IMMEDIATE_MAX` is `2^31 - 1` (`abi.rs:356`), so a value above
+    it would become a word the runtime does not read as that `Nat`. No reproducer at
+    `078988572`: Stage 3 cannot build a 32-bit program there, since `--target
+    wasm32-unknown-unknown emit object` stops at "runtime object target mismatch" with a
+    bootstrap build's native base objects, and upstream's wasm cases run the Rust driver's
+    codegen (`seed/tests/wasm_target.rs`). It becomes a wrong answer once Stage 3 has wasm32 base
+    objects (cincha, 2026-12-24). *Change:* gate both sites on `program-word-bits` as 0074 gates
+    its own `natFromI64` worker, or bound them at `2^31 - 1` on 32-bit; with a 32-bit case
+    converting values above `2^30` and `2^31` once a reproducer can be built.
 
 ## To recheck on Stage 3
 

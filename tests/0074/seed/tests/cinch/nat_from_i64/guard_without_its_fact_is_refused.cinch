@@ -1,0 +1,11 @@
+-- expect: refuse "the obligation `0 <= "
+-- passes on base: the precondition was enforced before; in-place tagging is exact only because no negative I64 reaches the conversion, which this holds.
+-- Without `0 <= j` in scope, `from-i64 j` has no evidence for its
+-- precondition, so a negative `j` never reaches the conversion.
+import data/nat (from-i64)
+
+fits: I64 -> I64 -> Bool
+fits j n = if 4 <= n then from-i64 j <= from-i64 n - 4 else False
+
+main: [IO] Int
+main = if fits 0 4 then 0 else 1

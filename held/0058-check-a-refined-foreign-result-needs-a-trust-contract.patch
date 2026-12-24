@@ -1,0 +1,68 @@
+Subject: [PATCH] check: a refined foreign result needs `#[trust-contract]` 
+ whatever its symbol
+
+The seed half of stage3/0058. A symbol beginning `cinch_` no longer
+exempts a refined foreign result from `#[trust-contract]`; the standard
+library's clock imports carry the attribute (stage3/0058), so both
+compilers accept and refuse the same imports.
+---
+ seed/src/check.rs           | 2 +-
+ seed/src/check_decls.rs     | 4 ++--
+ seed/tests/ffi_contracts.rs | 9 ++++++---
+ 3 files changed, 9 insertions(+), 6 deletions(-)
+
+diff --git a/seed/src/check.rs b/seed/src/check.rs
+index 9c7ce3246..2ffa885bc 100644
+--- a/seed/src/check.rs
++++ b/seed/src/check.rs
+@@ -22347,7 +22347,7 @@ impl Checker {
+     /// postcondition, exactly as it may rely on an argument's precondition. A
+     /// foreign import's refined result is the C side's promise instead,
+     /// recorded in the build manifest as a trusted assumption
+-    /// (`#[trust-contract]`, or Cinch's own runtime externs), and a `prim`
++    /// (`#[trust-contract]`), and a `prim`
+     /// declaration's is its target fragment's claim. Calls rely on those for
+     /// typing, but a totality claim must not rest on them, so neither is read.
+     ///
+diff --git a/seed/src/check_decls.rs b/seed/src/check_decls.rs
+index 826e1a748..3801aae27 100644
+--- a/seed/src/check_decls.rs
++++ b/seed/src/check_decls.rs
+@@ -29729,7 +29729,7 @@ impl Checker {
+     /// alignment and ownership role recorded; the declared effects are
+     /// checked for honesty; preconditions on imports unwrap cleanly with
+     /// zero trust cost, while trusted postconditions on imports require
+-    /// `#[trust-contract]` (except Cinch's own `cinch_*` runtime externs);
++    /// `#[trust-contract]`, whatever the symbol;
+     /// the marshalling plan and the interface entry come back together.
+     fn foreign_contract(
+         &self,
+@@ -29878,7 +29878,7 @@ impl Checker {
+                             ),
+                         ));
+                     }
+-                } else if !f.symbol.starts_with("cinch_") {
++                } else {
+                     return Err(Error::at(
+                         f.span,
+                         format!(
+diff --git a/seed/tests/ffi_contracts.rs b/seed/tests/ffi_contracts.rs
+index a2da996d2..f7c51aae6 100644
+--- a/seed/tests/ffi_contracts.rs
++++ b/seed/tests/ffi_contracts.rs
+@@ -224,9 +224,12 @@ fn refined_foreign_result_without_trust_contract_is_rejected_helpfully() {
+         common::cinch_corpus::source("ffi_contracts", "refined_foreign_result_without_trust_contract_is_rejected_helpfully_3"),
+     );
+ 
+-    // Existing Cinch runtime `cinch_*` externs remain allowed without `#[trust-contract]`.
+-    let runtime_ok = common::cinch_corpus::source("ffi_contracts", "refined_foreign_result_without_trust_contract_is_rejected_helpfully");
+-    check_sources(runtime_ok, "<test>").expect("cinch_* runtime extern with refined result must keep working");
++    // A runtime extern's name is not a contract: a `cinch_*` symbol needs `#[trust-contract]` too.
++    expect_err(
++        "missing-trust-contract-runtime-symbol",
++        common::cinch_corpus::source("ffi_contracts", "refined_foreign_result_without_trust_contract_is_rejected_helpfully"),
++        "has a refined return type",
++    );
+ }
+ 
+ #[test]

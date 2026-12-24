@@ -33,8 +33,8 @@ are affected; the lexer makes a keyword token only of a reserved word.
        PBad -> case recover-decl toks of
 -        (sp, tail) -> POk (DUnmodeled sp (slice-src src sp)) tail
 +        (sp, tail) ->
-+          let total = list-length toks in
-+          let rest = list-length tail in
++          let total = length-nat toks in
++          let rest = length-nat tail in
 +          let width = if total >= rest then total - rest else 0 in
 +          case reserved-name width toks of
 +            Some (site, message) -> POk (DUnmodeled site message) tail
@@ -65,7 +65,7 @@ are affected; the lexer makes a keyword token only of a reserved word.
          (renamed, failures) -> ((DFun s name renamed) : more, failures <> errors)
        None -> ((DFun s name clauses) : more, fail s (cat ["`", name, "` is not a method of ", owner]) <> errors)
 +  (DUnmodeled s text) : rest -> case rename-class-members-with home owner visible locals all rest of
-+    (more, errors) -> ((DUnmodeled s text) : more, fail s (string-concat "the parser cannot model this member: " text) <> errors)
++    (more, errors) -> ((DUnmodeled s text) : more, fail s (string/concat "the parser cannot model this member: " text) <> errors)
    other : rest -> case rename-class-members-with home owner visible locals all rest of
      (more, errors) -> (other : more, fail (decl-span other) "source signature member needs checked default or declaration elaboration" <> errors)
  

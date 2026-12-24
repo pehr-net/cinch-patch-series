@@ -1,0 +1,1 @@
+tests: a Bytes store does not alias its kind check

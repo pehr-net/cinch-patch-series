@@ -1,4 +1,5 @@
 -- expect: refuse "refined return type"
+-- needs: 0058
 -- A refined result from C is an assumption; a symbol's name is not a contract.
 import data/core
 import data/machine

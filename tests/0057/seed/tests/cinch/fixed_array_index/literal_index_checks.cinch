@@ -1,0 +1,8 @@
+-- expect: run 0
+-- passes on base: a literal index below the length was checked before and is checked as before; this marks the edge of what is accepted.
+-- A literal index below the length needs no fact.
+import data/core
+import data/machine
+
+main: Unit -> Int
+main _ = let a = fixedArrayRepeat 4 (7: U64) in if eq-u64 (fixedArrayGet a 3) 7 then 0 else 1
