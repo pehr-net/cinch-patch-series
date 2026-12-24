@@ -1,0 +1,124 @@
+Subject: [PATCH] A tuple of two or three words is returned in registers
+
+Stage 3 returns a product of one to three words in registers (CPR): a
+worker `name#cpr` returns `{ i64, ... }`, and a caller that destructures
+the result at once calls it in place of the boxed entry. Its plan
+(`cpr-plan`) found the product through `cpr-term-ctor`, which knew only
+constructor calls, so a function whose every leaf is a tuple got a plan
+only in one shape (`pair-cpr-plan`: a word and the rebuilt argument).
+A plain `(I64, I64)` was allocated on every call and released at the
+caller's `let (v, q) = ...`. The tail-position caller
+(`tail-fold-result-case`) folded only a two-field tuple pattern, so a
+record matched in tail position, or a triple, kept the boxed call even
+where the plan existed.
+
+`cpr-term-ctor` now reads a two- or three-field tuple as the product
+`#tuple`; `cpr-plan` gives it its fields' classes under the record's
+limits (no value class, three words, four with a wide field), trying
+`pair-cpr-plan` first so its shape keeps its cell reuse, and
+`pair-return` is tried only on that shape's two i64 words. The
+tail-position caller folds any plan through `fold-alternatives`, as the
+non-tail caller (`fold-cpr-case`) does: a tuple pattern for a tuple, a
+constructor pattern for a record. The worker's emitter and both callers
+already handled `#tuple`; the boxed entry stays for every other caller.
+diff --git a/compiler/cinch/runtime-ir/array.cinch b/compiler/cinch/runtime-ir/array.cinch
+index 9dd0895..e8a2dce 100644
+--- a/compiler/cinch/runtime-ir/array.cinch
++++ b/compiler/cinch/runtime-ir/array.cinch
+@@ -1317,6 +1317,9 @@ cpr-term-ctor term = case term of
+   CDischarge sp ty ev _ body -> cpr-term-ctor body
+   CForget sp ty body -> cpr-term-ctor body
+   CCast sp ty body -> cpr-term-ctor body
++  CTuple sp ty fields -> case term-fields fields of
++    Some args | length-nat args >= 2 && length-nat args <= 3 -> Some ("#tuple", args)
++    other -> None
+   other -> case erased-constructor-call term [] of
+     Some (name, actuals, args) -> Some (name, args)
+     None -> None
+@@ -1374,6 +1377,9 @@ cpr-plan w d classes = case definition-context d classes w of
+         if length-nat (proof-stage-arities patterns 0) /= 1 || list-null (runtime-parameters patterns) then None
+         else (case cpr-clauses-ctor (d.clauses) of
+           None -> pair-cpr-plan scoped d
++          Some (ctor, sample-args) | ctor == "#tuple" -> case pair-cpr-plan scoped d of
++            Some plan -> Some plan
++            None -> tuple-cpr-plan scoped classes sample-args
+           Some (ctor, sample-args) -> case constructor ctor (writer-program scoped) of
+             Some (owner, tag, c) -> case data-declaration owner (writer-program scoped) of
+               Some dd ->
+@@ -1392,6 +1398,15 @@ cpr-plan w d classes = case definition-context d classes w of
+               None -> None
+             None -> None)
+       [] -> None
++-- A tuple of two or three fields is a product as a one-constructor record is:
++-- its fields' classes decide its words, under the same limit.
++tuple-cpr-plan: Writer -> list/List Nat -> list/List CoreTerm -> Option (String, list/List Nat, list/List String)
++tuple-cpr-plan w classes args = case class-vector (w.context) (term-types args) of
++  Some fclasses ->
++    if val-code classes || val-code fclasses then None else
++    let maxw = if wide-code fclasses then (4: Nat) else 3 in
++    if cpr-words fclasses <= maxw then Some ("#tuple", fclasses, value-llvms (w.context) (term-types args)) else None
++  None -> None
+ cpr-emit-insert: Writer -> String -> String -> list/List (String, String) -> Nat -> (Writer, String)
+ cpr-emit-insert w agg-ty acc typed index = case typed of
+   [] -> (w, acc)
+diff --git a/compiler/cinch/runtime-ir/tail.cinch b/compiler/cinch/runtime-ir/tail.cinch
+index b4372f4..d1f521e 100644
+--- a/compiler/cinch/runtime-ir/tail.cinch
++++ b/compiler/cinch/runtime-ir/tail.cinch
+@@ -718,7 +718,7 @@ cpr-case-chain definitions ctor fllvms agg-ty locals roots w ty value drop-scrut
+     case match-alternative pattern body locals value failed one of
+       (matched, bindings, rebuilt) ->
+         let owned = if drop-scrut then (Discard ty value) : roots else roots
+-            pair = if ctor == "#tuple" && drop-scrut then pair-return definitions (bindings <> locals) roots matched ty value pattern rebuilt else None
++            pair = if ctor == "#tuple" && drop-scrut && all-i64-llvms fllvms && length-nat fllvms == 2 then pair-return definitions (bindings <> locals) roots matched ty value pattern rebuilt else None
+             done = case pair of
+               Some emitted -> emitted
+               None -> cpr-result definitions ctor fllvms agg-ty (bindings <> locals) owned matched failed rebuilt
+@@ -974,6 +974,14 @@ transfer-tail-prefix definitions locals roots saved width w callee prefix args l
+               in insn2 (insn-parts next ["  ", result, " = ", call-kind, " i64 ", symbol callee, "(", join (argument-words passed), ")"]) "  ret i64 " result)
+         else refuse copied (Span 0 0 1 1) "tail call exceeds its checked worker width"
+ 
++-- A tuple or constructor pattern binds a product's fields, each a whole word;
++-- a variable or wildcard reads the product whole and keeps the boxed call.
++product-pattern: CorePattern -> Bool
++product-pattern pattern = case pattern of
++  CPTuple _ _ _ -> True
++  CPConstructor _ _ _ _ _ _ -> True
++  other -> False
++
+ -- Destructure local product and sum workers directly in tail position.
+ -- A call that crosses an object boundary keeps the checked public ABI.
+ tail-fold-result-case: list/List CoreDefinition -> list/List Local -> list/List Local -> TailContext -> Writer -> String -> CoreTerm -> CoreTerm -> Option Writer
+@@ -984,18 +992,20 @@ tail-fold-result-case definitions locals roots context w failed value alternativ
+         (case source-scheme-classes (w.context) (scheme-params (d.scheme)) actuals of
+           Some classes -> case csr-plan w d classes of
+             None -> case alternatives of
+-              CAlternative _ (CPTuple _ _ fields) body (CAlternativesEnd _) | not (row-guarded body || uses-ev) ->
+-                (case (flat-pattern-fields fields 0, cpr-plan w d classes) of
+-                  (Some [_, _], Some ("#tuple", field-classes, llvms)) ->
+-                    let (moved, remaining) = move-cpr-inputs locals roots args alternatives in
+-                    let agg-ty = cpr-agg-type llvms
+-                        callee = symbol (cat [specialized-name name classes, "#cpr"])
+-                        arg-llvms = value-llvms (w.context) (term-types args)
+-                    in (case expressions definitions moved (request-demand (CprDemand name classes) w) args of
+-                      (evaluated, vals) -> case typed-call evaluated agg-ty callee (typed-values arg-llvms vals) of
+-                        (called, agg) -> case cpr-emit-extract called agg-ty agg llvms 0 of
+-                          (ready, words) -> Some (tail-result definitions (fold-field-locals fields words <> moved) (fold-field-roots fields field-classes words <> remaining) context ready failed body))
+-                  other -> None)
++              CAlternative _ pattern alt-body (CAlternativesEnd _) | product-pattern pattern && not (row-guarded alt-body || uses-ev) ->
++                (case cpr-plan w d classes of
++                  Some (ctor, field-classes, llvms) -> case fold-alternatives alternatives ctor (length-nat field-classes) of
++                    FoldCase fields body ->
++                      let (moved, remaining) = move-cpr-inputs locals roots args alternatives in
++                      let agg-ty = cpr-agg-type llvms
++                          callee = symbol (cat [specialized-name name classes, "#cpr"])
++                          arg-llvms = value-llvms (w.context) (term-types args)
++                      in (case expressions definitions moved (request-demand (CprDemand name classes) w) args of
++                        (evaluated, vals) -> case typed-call evaluated agg-ty callee (typed-values arg-llvms vals) of
++                          (called, agg) -> case cpr-emit-extract called agg-ty agg llvms 0 of
++                            (ready, words) -> Some (tail-result definitions (fold-field-locals fields words <> moved) (fold-field-roots fields field-classes words <> remaining) context ready failed body))
++                    other -> None
++                  None -> None)
+               other -> None
+             Some (CsrPlan arm0 arm1 words packed) ->
+               (case (fold-alternatives alternatives (arm0.csr-ctor) (length-nat (arm0.csr-classes)),
