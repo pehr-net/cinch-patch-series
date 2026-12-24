@@ -584,7 +584,7 @@ this one only once they reproduce on Stage 3.
     cinch-protobuf keeps a message as one list of hits in arrival order and scans it per field,
     which is most of its encoder's 30x gap to prost. Stage 3 at e5cec2255 with the series,
     `--opt 2`. *Change:* push and get on a unique `ArrayList` of a word-sized element without a
-    box or an `Option` cell (the module's own table promises "0 allocs"); then a per-field
+    box or an `Option` cell, as the module's own table describes a unique push and set ("0 allocs", "0 RC traffic"); then a per-field
     index is cheaper than the scans.
 56. **Returning two values allocates, so a decoder keeps its position in a heap cell.** A
     varint reader that returns the value and the next position as `(I64, I64)` allocates a
