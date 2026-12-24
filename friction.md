@@ -955,6 +955,17 @@ the hub for the next one rather than taking a gap.
     the new library from a manifest of old names (or from the interfaces), and qualifying or
     adding `hiding` where its renames meet, so a program it writes builds.
 
+87. **A `prim`'s effect row is not checked to cover its `uses` rows.** A `prim` with a trusted
+    body may call foreign functions named in its `uses` clause, each with a closed explicit row,
+    but nothing compares those rows with the prim's own: `} uses (time: I64 -> [IO] I64)` under
+    a pure signature compiles on both compilers, and on Stage 3 the pure function reads the
+    monotonic clock (2026-12-23). The manifest records the prim in `assumptions.primitives`
+    without its callees, so their effects appear nowhere. *Change:* a prim's row includes every
+    label of its `uses` entries, on both compilers (Stage 3 `foreign.cinch` `contained-ir`, the
+    seed's `uses` check); held/effects-soundness.md, section c3.
+    *On 078988572, 2026-12-24:* open. Rerun on cincha: the pure `prim` over the `[IO]` `uses`
+    entry still compiles.
+
 88. **Two imported modules that export one short name are refused at the import line, used or
     not.** At `078988572` `data/bytes` and `data/bytes-builder` both export `len` and `new`, and
     `data/string` exports names that `data/bytes`, `data/bytes/build`, `data/bytes-builder` and
@@ -998,13 +1009,3 @@ own. Each joins the log above when it reproduces there, and is dropped when it d
 
 Not carried, as they concern the seed's own build, command line, code generation or
 speed: seed log items 1, 2, 3, 4, 5, 17, 18, 20, 21, 29, 35 and 40.
-87. **A `prim`'s effect row is not checked to cover its `uses` rows.** A `prim` with a trusted
-    body may call foreign functions named in its `uses` clause, each with a closed explicit row,
-    but nothing compares those rows with the prim's own: `} uses (time: I64 -> [IO] I64)` under
-    a pure signature compiles on both compilers, and on Stage 3 the pure function reads the
-    monotonic clock (2026-12-23). The manifest records the prim in `assumptions.primitives`
-    without its callees, so their effects appear nowhere. *Change:* a prim's row includes every
-    label of its `uses` entries, on both compilers (Stage 3 `foreign.cinch` `contained-ir`, the
-    seed's `uses` check); held/effects-soundness.md, section c3.
-    *On 078988572, 2026-12-24:* open. Rerun on cincha: the pure `prim` over the `[IO]` `uses`
-    entry still compiles.
