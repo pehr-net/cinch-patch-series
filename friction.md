@@ -381,7 +381,7 @@ the hub for the next one rather than taking a gap.
     seed only ... the self-hosted driver does not implement these yet". *Workaround:*
     `cinch-project --lib` and `--route`. *Alternative:* the same qualifier beside the
     option in reference/01 and reference/15, until Stage 3 has it.
-    *On 078988572, 2026-12-23:* probe to finish. tests/friction/cli/check.sh: `build --shared`, flags in Stage 3's order, exits 1 with no message. The command line takes `-C shared` and drops it.
+    *On 078988572, 2026-12-24:* open (bare Stage 3, cincha). tests/friction/cli/check.sh: `build --shared` exits 1 with no message; `-C shared` is accepted and dropped, the build ending "runtime entry has no main definition" (exit 5), as it does with no option. At the pin, reference/01's option table (`--shared` / `-C shared`) and reference/15 still state it without a qualifier, as do reference/32 (`cinch watch build --shared`) and examples/cxx/exports/README.md; reference/16 alone says "Rust seed only".
 28. **The standard library object makes every library carry text relocations, and no
     option builds it without them.** The object Stage 3 links is the pinned
     library-provider seed's (`compiler/pins/library-provider.lock.json`); each of its
