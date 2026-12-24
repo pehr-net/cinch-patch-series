@@ -1,0 +1,8 @@
+-- expect: check
+-- Friction 15: a Nat measure that projects a field bounds an exported precondition, and a
+-- client module calls it under a guard.
+import data/core
+import lib/view
+
+main: Int
+main = let v = make 4 in if 2 < size v then at v 2 else 0

@@ -1,0 +1,5 @@
+import data/core
+
+export pid
+
+foreign import ccall "getpid" pid: Unit -> [Foreign clock, IO] I32

@@ -1,0 +1,26 @@
+-- expect: run 0
+-- Friction 56, measured: the same reader keeping its position in an eight-byte Bytes cell.
+import data/bytes as bytes
+import data/core
+import data/machine
+import data/nat as nat
+
+varint-cell: Bytes -> Bytes -> I64
+varint-cell b cell =
+  let n = bytes/len cell in
+  if 8 <= n then (if nat/from-i64 0 <= n - 8 then
+    let p = wrapping-u64-to-i64 (bytes/load-le64-at cell 0) in
+    if 0 <= p && p < bytes/len-i64 b then
+      let _ = bytes/store-le64-at cell 0 (wrapping-i64-to-u64 (wrapping-add-i64 p 1)) in u8-to-i64 (bytes/get-u8-at b p)
+    else 0
+  else 0) else 0
+
+sum-cell: Bytes -> Bytes -> I64 -> Nat -> I64
+sum-cell b cell acc k = if k == 0 then acc else sum-cell b cell (wrapping-add-i64 acc (varint-cell b cell)) (k - 1)
+
+rounds: Bytes -> Nat -> I64 -> I64
+rounds b r acc = if r == 0 then acc else
+  let cell = bytes/new 8 in rounds b (r - 1) (wrapping-add-i64 acc (sum-cell b cell 0 1000))
+
+main: Int
+main = if eq-i64 (rounds (bytes/new 1000) 2000 0) 0 then 0 else 1

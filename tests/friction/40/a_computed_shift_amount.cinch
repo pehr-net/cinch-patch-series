@@ -1,0 +1,10 @@
+-- expect: refuse "wrapping-i64-to-u32"
+-- Friction 40: with an I64 amount, the mismatch names the conversion to U32.
+import data/core
+import data/machine
+
+f: I64 -> I64 -> I64
+f x s = wrapping-shr-i64 x s
+
+main: Int
+main = 0

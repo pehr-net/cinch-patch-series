@@ -1,0 +1,14 @@
+-- expect: run 0
+-- Friction 43, measured: a store helper imported from another module, called a million times.
+-- Its instruction count against local.cinch's is the entry (71.6 M against 37.0 M).
+import data/bytes as bytes
+import data/core
+import data/machine
+import lib/store
+
+copy: Bytes -> I64 -> Nat -> I64
+copy dst j fuel = if fuel == 0 then 0 else
+  let _ = put-x dst j j in copy dst (wrapping-add-i64 j 4) (fuel - 1)
+
+main: Int
+main = if eq-i64 (copy (bytes/new 4194304) 0 1048576) 0 then 0 else 1

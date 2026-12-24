@@ -1,0 +1,13 @@
+-- expect: refuse "let"
+-- Friction 38: a case as a let binding's value with its alternatives at the binding's column.
+import data/core
+
+f: Int -> Int
+f x =
+  let y = case x of
+      0 -> 1
+      _ -> 2
+  in y
+
+main: Int
+main = f 0
