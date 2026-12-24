@@ -603,6 +603,29 @@ this one only once they reproduce on Stage 3.
     The cell version still pays a load and a store of the position per varint, which a
     register would not. Same build as 55. *Change:* return a pair of words unboxed (in two
     registers, or by `sret` into the caller's frame) where the caller destructures it at once.
+60. **A byte intrinsic declared again without its bound compiles, and its calls need no proof.**
+    `data/bytes` declares each byte access with its bound as a precondition
+    (`bytes-load-le32-at: (0 <= i, i + 4 <= bytes-len-i64 b) => ...`), so a program that
+    uses it compiles only where every call's bound is proved. A module may declare the same
+    intrinsic symbol itself, and the declaration is checked against its contract with the
+    parameter guards erased (`register-other-monomorphic-intrinsic`, the
+    `erase-intrinsic-param-guards` arm; only `bytesGet`, `bytesCopy` and `natFromI64` must
+    state their exact guard). So this compiles, and nothing proves its read:
+
+    ```
+    foreign import ccall "cinch.runtime.bytesLoadLe32At" raw-load-le32-at: Bytes -> I64 -> U32
+    main = let b = bytes-new 16 in
+      if eq-i64 (u32-to-i64 (raw-load-le32-at b 1048576)) 7 then 3 else 0
+    ```
+
+    Run, the access's own range test stops it (exit 71, `cinchruntime: compiler bug:
+    byte-buffer index, range or byte value out of range (every index and range carries
+    evidence that it is inside the buffer ...)`): the runtime reports as a compiler bug an
+    access the checker let through unproved. A program that checks clean may therefore rest
+    on no precondition at some byte access, and the run-time test is all that holds it. Stage
+    3 at e5cec2255 with the series, `--opt 2`, on cincha (cinch-flatbuffers'
+    `bench/gather-unproved.cinch`). The proofs pilot's held/0044, which lowers byte accesses
+    without that test, refuses such a declaration in its own build.
 
 ## To recheck on Stage 3
 
