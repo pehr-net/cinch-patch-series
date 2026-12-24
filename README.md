@@ -76,6 +76,14 @@ work, we expect that branch to land, and offer nothing that would compete with i
 
 Each item goes as its own pull request, and only when Pehr decides to send that item.
 
+**A working branch may be public before it is a pull request.** Pehr's rule: "Our
+preliminary working forks can be public but shouldn't become a PR until we have all the
+details in our patch-set repo." So a `pr/NNNN` branch may be pushed to the fork once
+`publish_check` passes, and none becomes a pull request or an issue upstream until this
+repository holds its whole write-up: where the problem comes from, how far it reaches, the
+search for similar cases, tests that show the problem, and tests that mark the edge of what
+the change makes work. Sending each one stays Pehr's decision, item by item.
+
 - **The fork** is `github.com/pehr-net/cinch`, made with upstream's `main` only. A pull
   request's branch is pushed there and opened against `iand675/cinch` `main`.
 - **Branches are built and tested in the VM** and carried to wasilla as a git bundle, then
