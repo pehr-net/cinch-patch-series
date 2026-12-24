@@ -14,8 +14,10 @@ The walk now opens a FreeBatch where dispose_fast would take its fast
 path for every block (fast free on, a thread heap, batched accounting,
 no RC_DEBUG): an inline-shaped constructor, closure or dictionary the
 small heap holds goes straight back to its page, and the count and
-bytes are accounted once, when the walk ends or before any free that
-runs code of its own (a finalized block, a scan-path dispose). A
+bytes are accounted together: when the walk ends, before any free that
+runs code of its own (a finalized block, a scan-path dispose), and
+whenever the bytes pass CREDIT, so a long walk never withholds more than
+that from another thread's check of the heap cap. A
 constructor's counted-slot mask is read straight from its layout, since
 it has no prefix words or filled count.
 
@@ -23,22 +25,24 @@ Freed blocks, their order and the counts at the end of a walk are
 unchanged; a_walk_counts_each_block_it_frees_once checks the count over
 a thousand-cell list with a tail held elsewhere.
 ---
- seed/runtime/src/heap.rs  | 63 +++++++++++++++++++++++++++++++
- seed/runtime/src/rc.rs    | 78 +++++++++++++++++++++++++++++++++++++--
- seed/runtime/src/small.rs |  7 ++++
- 3 files changed, 144 insertions(+), 4 deletions(-)
+ seed/runtime/src/heap.rs  | 68 +++++++++++++++++++++++++++++++++++++++++
+ seed/runtime/src/rc.rs    | 78 ++++++++++++++++++++++++++++++++++++++++++++---
+ seed/runtime/src/small.rs |  7 +++++
+ 3 files changed, 149 insertions(+), 4 deletions(-)
 
 diff --git a/seed/runtime/src/heap.rs b/seed/runtime/src/heap.rs
-index 0469bc6..7ca9791 100644
+index 0469bc69d..80cc3fb8f 100644
 --- a/seed/runtime/src/heap.rs
 +++ b/seed/runtime/src/heap.rs
-@@ -767,6 +767,69 @@ pub(crate) unsafe fn try_free_small_fast(local: Option<&Heap>, base: *mut u8) ->
+@@ -767,6 +767,74 @@ pub(crate) unsafe fn try_free_small_fast(local: Option<&Heap>, base: *mut u8) ->
      }
  }
  
 +/// The frees of one release walk on the thread that owns `heap`: each small
 +/// block goes straight back to its page, and the walk's block count and bytes
-+/// reach the thread's tally and its live-heap credit once, when it settles.
++/// reach the thread's tally and its live-heap credit together, when it settles:
++/// at the end of the walk, and whenever they pass [`CREDIT`], so a long walk
++/// never withholds more than that from another thread's check of the cap.
 +/// Opened only where [`try_free_small_fast`] would take the same path for
 +/// every block (fast free enabled, a thread heap, batched accounting), and
 +/// settled before anything else runs or reads those counters.
@@ -76,6 +80,9 @@ index 0469bc6..7ca9791 100644
 +        self.freed += 1;
 +        self.bytes += unsafe { small::block_size(base) } as u64;
 +        unsafe { small::free(base, Some(self.heap)) };
++        if self.bytes > CREDIT {
++            self.settle();
++        }
 +        true
 +    }
 +
@@ -103,7 +110,7 @@ index 0469bc6..7ca9791 100644
  pub(crate) unsafe fn free_block(local: Option<&Heap>, base: *mut u8, layout: impl FnOnce() -> Layout) {
      count_freed(local);
 diff --git a/seed/runtime/src/rc.rs b/seed/runtime/src/rc.rs
-index da5d7ba..9580cab 100644
+index da5d7ba88..9580cab53 100644
 --- a/seed/runtime/src/rc.rs
 +++ b/seed/runtime/src/rc.rs
 @@ -894,9 +894,12 @@ unsafe fn release_graph(
@@ -242,7 +249,7 @@ index da5d7ba..9580cab 100644
      fn shared_substructure_is_freed_exactly_once() {
          let shared = ctor(CONS_T, &[(7 << 1) | 1, immortal_nil()]);
 diff --git a/seed/runtime/src/small.rs b/seed/runtime/src/small.rs
-index 20a5d03..d11141a 100644
+index 20a5d0300..d11141aab 100644
 --- a/seed/runtime/src/small.rs
 +++ b/seed/runtime/src/small.rs
 @@ -234,6 +234,13 @@ pub(crate) fn owns(p: *const u8) -> bool {
@@ -261,4 +268,3 @@ index 20a5d03..d11141a 100644
  /// # Safety
 -- 
 2.53.0
-

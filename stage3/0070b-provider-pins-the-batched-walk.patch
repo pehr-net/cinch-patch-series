@@ -20,15 +20,15 @@ index 85c093d..c557cbb 100644
 -  "commit": "ca54f944025bfda0c44a1cbd3643fc27978bfa5b",
 -  "description": "ABI 10 library-provider with qualified library names, typeclass-based prelude folds and corrected C-to-tailcc calls.",
 -  "revision": "ca54f944025bfda0c44a1cbd3643fc27978bfa5b",
-+  "commit": "719f3dd7208f4b998c848a0b111102a43473425e",
++  "commit": "f07f7dd92cbdc4e08195aa69cedfd184552ce028",
 +  "description": "ABI 10 library-provider whose release walk frees its small blocks in one batch.",
-+  "revision": "719f3dd7208f4b998c848a0b111102a43473425e",
++  "revision": "f07f7dd92cbdc4e08195aa69cedfd184552ce028",
    "runtime_abi": 10,
    "schema": 1,
 -  "source_hash": "ce04265d20cfb743cff4e3ceac2cdc2f518218b7beba4b1d4636adb3befc4931",
 -  "source_sha256": "ce04265d20cfb743cff4e3ceac2cdc2f518218b7beba4b1d4636adb3befc4931"
-+  "source_hash": "e9ac3b3c7184466796337110efb0bcd2e41b67657723cf56957546f2043bbaa7",
-+  "source_sha256": "e9ac3b3c7184466796337110efb0bcd2e41b67657723cf56957546f2043bbaa7"
++  "source_hash": "940a2e54b660eefc1168048cb1f1b157847d0b3f2bc6a5e37ac8567e64dbfd6a",
++  "source_sha256": "940a2e54b660eefc1168048cb1f1b157847d0b3f2bc6a5e37ac8567e64dbfd6a"
  }
 -- 
 2.53.0
