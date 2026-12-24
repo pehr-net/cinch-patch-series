@@ -12,6 +12,6 @@ main =
   let top = 9223372036854775807 in
   let small = fits 0 4 && not (fits 1 4) && not (fits 0 3) && fits 5 9 && not (fits 6 9) in
   let large = fits 9223372036854775803 top && not (fits 9223372036854775804 top) && fits 0 top in
-  let kept = from-i64 top == 9223372036854775807 && to-i64 (from-i64 top) == top in
-  let exact = from-i64 0 == 0 && from-i64 top - from-i64 9223372036854775803 == 4 in
+  let kept = from-i64 9223372036854775807 == 9223372036854775807 && to-i64 (from-i64 9223372036854775807) == top in
+  let exact = from-i64 0 == 0 && from-i64 9223372036854775807 - from-i64 9223372036854775803 == 4 in
   if small && large && kept && exact then 0 else 1
