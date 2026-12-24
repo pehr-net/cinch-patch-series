@@ -17,8 +17,8 @@ obligations: `operation-goal` gains an internal `#index-below`, read as
 `scoped-prove-index` proves it as subtraction and division are proved.
 A precondition such as `(i < 4) =>` supplies the fact, and so does a
 branch such as `if i < 4`, which the seed does not take; an index with
-no fact, or only `i <= 4`, is refused with the seed's wording. A literal index is
-checked as before.
+no fact, or only `i <= 4`, is refused with the seed's wording. A
+literal index is checked as before.
 ---
  compiler/cinch/core/bytes.cinch  |  5 ++++-
  compiler/cinch/core/reduce.cinch |  4 ++++

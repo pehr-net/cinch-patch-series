@@ -36,7 +36,9 @@ the tree (`tooling/build_base_artifact.sh`, as AGENTS.md has a lane do) when the
 gate, so Stage 3 sees the item's library rather than main's; the same for every
 `seed/tests/*.rs` it adds or changes, where a suite passes when the item fails no test that
 plain upstream passes, on the seed and on Stage 3 alike (SUITES_GATE; the tests failing on both
-are named); an item that changes `tools/cinch-bootstrap` runs that crate's `cargo test --lib`;
+are named); every test the item adds, corpus case or #[test], must fail on plain upstream on
+at least one compiler unless it says why it passes there, and the check prints where each fails
+(NEW_TESTS_GATE); an item that changes `tools/cinch-bootstrap` runs that crate's `cargo test --lib`;
 the series' refusal corpus, `refuse/`, goes through the same Stage 3 runner, every case but
 those whose `-- needs:` line names another item, so a refusal a build should make and does not
 fails the check;
@@ -173,7 +175,7 @@ base_run_seed() {{
 base_run_stage3() {{
   out={TREE}-base/build/stage-targets
   rm -rf $out
-  (cd {TREE}-base && tooling/run-stage-targets.sh --stage 3 --out $out --jobs 3 --compiler {SEED} --cargo-target {TREE}/seed/target $1) > $2.runner 2>&1 || true
+  (cd {TREE}-base && tooling/run-stage-targets.sh --allow-dirty --stage 3 --out $out --jobs 3 --compiler {SEED} --cargo-target {TREE}/seed/target $1) > $2.runner 2>&1 || true
   if [ -f $out/$1.log ]; then cp $out/$1.log $2; else cp $2.runner $2; fi
   rm -f $2.runner
 }}
@@ -221,6 +223,114 @@ suites3() {{
     [ ! -f $STO/$t.log ] || cp $STO/$t.log {LOGS}/suite-stage3-$t.log
     judge stage3 $t {LOGS}/suite-stage3-$t.log || return 1
   done
+}}
+"""
+# Every test an item adds must fail on plain upstream on at least one compiler, or it proves
+# nothing about the item; the check prints, for each, where it fails. The new tests are the
+# corpus cases it adds ($CASES) and the #[test] fns its diff of a seed/tests/*.rs adds (NEW_RUST,
+# read from the `+fn` lines under a `#[test]`). The base worktree gets the item's tests and only
+# them, every file it adds or changes under seed/tests/, and runs them as the suites gate runs a
+# base: a case through cinch_corpus on the seed and through the base's run-stage-targets.sh with
+# the plain Stage 3 SEED; a suite by base_run_seed and base_run_stage3. A suite that does not
+# compile on the base fails there, all its new tests with it; one that does not run otherwise
+# fails the gate. A test that passes on the base by design says why, and is then let through
+# with the reason printed: `-- passes on base: REASON` in a case, `// passes on base: REASON` on
+# a comment line above its fn or its #[test] (a refusal that holds today, new library surface
+# the base already covers). Results are kept beside the suites gate's, per base revision, in
+# BASES/BASE/new-KIND-HASH (a cache: `fail` or `pass` for a case keyed by its file's hash; the
+# failing test names, or `unbuilt`, for a suite keyed by the hash of the item's whole seed/tests
+# diff), so a rerun of the same tests on the same base costs nothing.
+NEW_TESTS_GATE = """new_rust() {{
+  $G diff -U3 $BASE -- seed/tests/$1.rs | awk '
+    /^(\\+\\+\\+|---|@@)/ {{ t = 0; r = ""; next }}
+    {{ add = substr($0, 1, 1) == "+"; s = substr($0, 2) }}
+    s ~ /^[ \\t]*\\/\\/[ \\t]*passes on base:/ {{ r = s; sub(/^[ \\t]*\\/\\/[ \\t]*passes on base:[ \\t]*/, "", r); next }}
+    s ~ /^[ \\t]*#\\[test\\]/ {{ t = 1; next }}
+    s ~ /^[ \\t]*(#\\[|\\/\\/)/ {{ next }}
+    s ~ /^[ \\t]*(pub[ \\t]+)?(async[ \\t]+)?fn[ \\t]+[A-Za-z_]/ {{
+      if (t && add) {{ n = s; sub(/^[ \\t]*(pub[ \\t]+)?(async[ \\t]+)?fn[ \\t]+/, "", n); sub(/[^A-Za-z0-9_].*/, "", n); print n "\\t" r }}
+      t = 0; r = ""; next }}
+    {{ t = 0; r = "" }}'
+}}
+base_with_tests() {{
+  local f
+  [ -d {TREE}-base ] || $G worktree add -q --detach {TREE}-base $BASE
+  $G -C {TREE}-base reset -q --hard && $G -C {TREE}-base clean -fdq -- seed/tests
+  for f in $($G diff --name-only --diff-filter=AM $BASE -- seed/tests); do
+    mkdir -p {TREE}-base/$(dirname $f) && cp $f {TREE}-base/$f
+  done
+}}
+case_on_base() {{
+  local f out v
+  f=$BASES/$BASE/new-$1-$(sha256sum $2 | cut -c1-16)
+  if [ ! -f $f ]; then
+    mkdir -p $BASES/$BASE
+    out={TREE}-base/build/stage-targets
+    if [ "$1" = seed ]; then
+      CARGO_TARGET_DIR={TREE}/seed/target CINCH_CORPUS_CASE={TREE}-base/$2 cargo test --offline \\
+        --manifest-path {TREE}-base/seed/Cargo.toml --test cinch_corpus -- --exact one_corpus_case --ignored \\
+        --nocapture --test-threads=1 > $f.$$.log 2>&1 && v=pass || v=fail
+    else
+      rm -rf $out
+      (cd {TREE}-base && CINCH_CORPUS_CASE={TREE}-base/$2 tooling/run-stage-targets.sh --allow-dirty --stage 3 \\
+        --out $out --jobs 3 --compiler {SEED} --cargo-target {TREE}/seed/target --filter one_corpus_case cinch_corpus) \\
+        > $f.$$.log 2>&1 && v=pass || v=fail
+      [ -f $out/cinch_corpus.log ] && cat $out/cinch_corpus.log >> $f.$$.log
+    fi
+    if ! grep -q '^test result: ' $f.$$.log && ! grep -q 'could not compile' $f.$$.log; then
+      echo "case $2 did not run on the base ($1); last lines:"; tail -n 20 $f.$$.log; rm -f $f.$$.log; return 1
+    fi
+    echo $v > $f.$$ && mv $f.$$ $f && rm -f $f.$$.log
+  fi
+  cat $f
+}}
+suite_on_base() {{
+  local f
+  f=$BASES/$BASE/new-$1-$2-$($G diff $BASE -- seed/tests | sha256sum | cut -c1-16)
+  if [ ! -f $f ]; then
+    mkdir -p $BASES/$BASE
+    base_run_$1 $2 $f.$$.log
+    if ran $f.$$.log; then failed_tests $f.$$.log > $f.$$
+    elif grep -q 'could not compile' $f.$$.log; then echo unbuilt > $f.$$
+    else echo "suite $2 did not run on the base ($1); last lines:"; tail -n 20 $f.$$.log; rm -f $f.$$.log; return 1; fi
+    mv $f.$$ $f && rm -f $f.$$.log
+  fi
+}}
+# verdict NAME SEED STAGE3 REASON: SEED and STAGE3 are fail or pass on the base.
+verdict() {{
+  local where=""
+  [ "$2" = fail ] && where="seed"
+  [ "$3" = fail ] && where="${{where:+$where and }}stage3"
+  if [ -n "$where" ]; then echo "new test $1: fails on the base on $where"; return 0; fi
+  if [ -n "$4" ]; then echo "new test $1: passes on the base on both, as it says: $4"; return 0; fi
+  echo "new test $1: passes on the base on both compilers, so it does not test the item"; return 1
+}}
+new_tests() {{
+  local bad=0 c on_seed on_stage3 suite names key name reason k r v_seed v_stage3
+  base_with_tests
+  for c in $CASES; do
+    on_seed=$(case_on_base seed $c) || return 1
+    on_stage3=$(case_on_base stage3 $c) || return 1
+    verdict $c $on_seed $on_stage3 "$(grep -m1 '^-- passes on base:' $c | sed 's/^-- passes on base:[ ]*//')" || bad=1
+  done
+  for suite in $SUITES; do
+    names=$(new_rust $suite)
+    [ -n "$names" ] || continue
+    suite_on_base seed $suite || return 1
+    suite_on_base stage3 $suite || return 1
+    key=$($G diff $BASE -- seed/tests | sha256sum | cut -c1-16)
+    while IFS="$(printf '\\t')" read -r name reason; do
+      for k in seed stage3; do
+        r=$BASES/$BASE/new-$k-$suite-$key
+        if grep -qx unbuilt $r || grep -qE "(^|::)$name\\$" $r; then eval v_$k=fail; else eval v_$k=pass; fi
+      done
+      verdict $suite::$name $v_seed $v_stage3 "$reason" || bad=1
+    done <<EOF_NAMES
+$names
+EOF_NAMES
+  done
+  $G -C {TREE}-base reset -q --hard && $G -C {TREE}-base clean -fdq -- seed/tests
+  return $bad
 }}
 """
 CHECK = """set -e
@@ -300,7 +410,7 @@ corpus() {{
     echo "case $c held"
   done
 }}
-""" + SUITES_GATE + """[ -z "$CASES" ] || gate corpus-seed corpus
+""" + SUITES_GATE + NEW_TESTS_GATE + """[ -z "$CASES" ] || gate corpus-seed corpus
 [ -z "$SUITES" ] || gate suites-seed suites
 [ -z "$SUITES" ] || grep -h "failing on the base too" {LOGS}/suites-seed.log || true
 STO={TREE}/build/stage-targets
@@ -335,6 +445,8 @@ refuse3() {{
 [ -d {INPUT}/refuse ] && gate refuse-stage3 refuse3
 [ -z "$SUITES" ] || gate suites-stage3 suites3
 [ -z "$SUITES" ] || grep -h "failing on the base too" {LOGS}/suites-stage3.log || true
+[ -z "$CASES$SUITES" ] || gate new-tests-fail-on-base new_tests
+[ -z "$CASES$SUITES" ] || grep -h "^new test " {LOGS}/new-tests-fail-on-base.log || true
 [ "$LIB" = 1 ] && gate seed-lib cargo test --offline --release --manifest-path seed/Cargo.toml --lib
 for t in $SEEDTESTS; do gate seed-test-$t cargo test --offline --release --manifest-path seed/Cargo.toml --test $t --no-fail-fast; done
 $G diff --quiet $BASE -- tools/cinch-bootstrap || gate crate-lib cargo test --offline --manifest-path tools/cinch-bootstrap/Cargo.toml --lib

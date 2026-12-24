@@ -106,7 +106,10 @@ and 3 run, literal 4 is refused, and an index bounded by the caller's preconditi
 
 Checked on this branch, on x86-64 Linux: `tooling/bootstrap.sh check -j 3`
 passes, and each of the eight cases holds on the seed (`cargo test --test cinch_corpus`) and
-on Stage 3 (`tooling/run-stage-targets.sh --stage 3`).
+on Stage 3 (`tooling/run-stage-targets.sh --stage 3`). On the base, five of the cases fail
+on Stage 3, which compiles the unbounded accesses or refuses the borrows with other wording;
+the other three, the two literal indexes and the index under a precondition, pass there as
+they should, since they hold what was accepted or refused before.
 
 Stage 3 with this change also accepts an index bounded by a branch
 (`if i < 4 then fixedArrayGet a i else 0`), since the branch's fact is in scope. The seed

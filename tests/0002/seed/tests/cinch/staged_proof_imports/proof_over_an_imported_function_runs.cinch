@@ -1,0 +1,8 @@
+-- expect: run 7
+-- modules: fixture/sub.cinch fixture/seven.cinch
+import fixture/seven
+
+-- fixture/seven proves something about fixture/sub's `sub-of`, which brings
+-- that body into fixture/seven; it still publishes only its own definitions.
+main: Int
+main = seven
