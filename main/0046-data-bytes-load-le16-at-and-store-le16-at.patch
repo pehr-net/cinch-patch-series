@@ -1,4 +1,4 @@
-From bfc348afc640e7cf5b0e568579fc2bd2b38f6d92 Mon Sep 17 00:00:00 2001
+From 00df837a6db48092ee9b1a570ffcf16de474321e Mon Sep 17 00:00:00 2001
 From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 23:03:43 -0600
 Subject: [PATCH] data/bytes: load-le16-at and store-le16-at
@@ -20,9 +20,9 @@ precondition, and once inlined behind a caller's own bound it folds away.
 
 In a loop summing u16 fields of a 4 MB buffer at `--opt 2`, the two reads
 written in this form (one test of both indices) run 26
-instructions a field on Stage 3, against 32 for two separately guarded
-`get-u8-at` reads; the loop's own counter is 13 of each (callgrind,
-x86-64, at e5cec2255).
+instructions a field on Stage 3, against 31 for two separately guarded
+`get-u8-at` reads, the loop's own counter included in both (callgrind,
+x86-64, at 078988572).
 ---
  packages/stdlib/data/bytes.cinch | 31 +++++++++++++++++++++++++++----
  1 file changed, 27 insertions(+), 4 deletions(-)

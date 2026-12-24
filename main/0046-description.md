@@ -20,9 +20,8 @@ Two cases in `seed/tests/cinch/bytes_le16/` show the behaviour:
   and reads back.
 
 Measured with the two reads written this way in a loop that sums the u16 fields of a 4 MB
-buffer, at `--opt 2` (callgrind, x86-64): 26 instructions a field, against 32 for two
-separately guarded `get-u8-at` reads. 13 of each are the loop's own counter. This was
-measured on `e5cec2255`.
+buffer, at `--opt 2` on `078988572` (callgrind, x86-64): 26 instructions a field, against
+31 for two separately guarded `get-u8-at` reads, the loop's own counter included in both.
 
 CHECKS
 
