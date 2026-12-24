@@ -3,6 +3,7 @@
 gates on the VM, and bring it to the push-only copy of the fork on the workstation.
 
     python3 pr.py check N [--lib]   # branch pr/N from upstream main, then its gates
+    python3 pr.py merge N           # its first gate alone: merged with the newest upstream main
     python3 pr.py take N            # the checked branch into conf.PR['fork'], unpushed
     python3 pr.py check dN          # documentation patch N (docs/N-*.patch)
     python3 pr.py check N --branch fork/pr/N   # a branch as the fork holds it
@@ -21,7 +22,8 @@ CINCH_SERIES_RUNNER names: its infra/ holds hosts.py, sandbox.py, stage3.py and 
 
 check runs in the build sandbox, with no network: it clones upstream main from the --watch
 clone into work/cinch-pr-LANE (working state, replaced by the lane's next check; one check per lane at a time), commits the item on
-branch pr/N, and runs the gates upstream's AGENTS.md asks of a lane: `tooling/bootstrap.sh
+branch pr/N, merges that with the newest upstream main fetched and runs upstream's quick CI steps
+on the merge (MERGE_GATE), and runs the gates upstream's AGENTS.md asks of a lane: `tooling/bootstrap.sh
 --seed-stage3 SEED check` (stages 2 and 3 from an earlier Stage 3, their fixed point, smokes
 and the interface self-check). SEED is plain main's Stage 3 from the runner's `infra/stage3.py build`: the lane's
 own work/cinch-stage3-LANE when it holds a whole Stage 3, else the main lane's work/cinch-stage3
@@ -108,7 +110,7 @@ def runner():
     """Import the runner's modules from $CINCH_SERIES_RUNNER/infra into this module, and the
     places on the VM that follow from its sandbox. Only check and take need them, so the item
     logic and its tests run without a runner."""
-    global conf, hosts, sandbox, stage3, TREE, INPUT, LANE_LOCK, BUNDLES  # noqa: PLW0603
+    global conf, hosts, sandbox, stage3, TREE, INPUT, LANE_LOCK, BUNDLES, LOGS  # noqa: PLW0603
     root = os.environ.get(RUNNER)
     if not root:
         sys.exit(f'{RUNNER}: set it to the runner checkout whose infra/ holds hosts.py, sandbox.py, stage3.py and conf.py')
@@ -123,6 +125,24 @@ def runner():
     INPUT = f'{sandbox.WORK}/pr-input{sandbox.LANE}'
     LANE_LOCK = f'{sandbox.WORK}/pr-lane{sandbox.LANE}.lock'
     BUNDLES = f'{sandbox.TARGET}/pr-bundles{sandbox.LANE}'
+    LOGS = f'{sandbox.TARGET}/pr-logs{sandbox.LANE}'
+
+
+def apart(n):
+    """Give the merge step of item `n` a tree, input, lock and logs of its own, so it runs beside a
+    check of the same lane and never replaces a tree the lane keeps."""
+    global TREE, INPUT, LANE_LOCK, LOGS  # noqa: PLW0603
+    TREE, INPUT, LOGS = (f'{x}-merge-{n}' for x in (TREE, INPUT, LOGS))
+    LANE_LOCK = LANE_LOCK.removesuffix('.lock') + f'-merge-{n}.lock'
+
+
+def newest_main():
+    """The newest upstream main the fork's copy here has fetched, as a commit, or '' without one."""
+    fork = os.path.expanduser(conf.PR['fork'])
+    got = subprocess.run(['git', '-C', fork, 'rev-parse', '--verify', '-q', 'refs/remotes/upstream/main^{commit}'],
+                         capture_output=True, text=True, check=False)
+    return got.stdout.strip()
+
 
 # A check's own unit holds its lane's lock (the runner's sandbox.unit `lock`, LANE_LOCK) from
 # before it touches the lane's input or tree until its bundle is written, so a second check in
@@ -493,6 +513,52 @@ EOF_NAMES
   return $bad
 }}
 """
+# What upstream's builds test is GitHub's merge of the branch with the main of that moment, not the
+# item on its base, and their quick steps come first: the same merge, in a tree of its own, through
+# their own ci/run.sh, then the tests of the tool crates that need no built compiler (the other half
+# of their `native` step). A conflict fails it; so does a step upstream main fails by itself, which
+# is then named as such.
+MERGE_GATE = """merged() (
+  rm -rf {TREE}-merge
+  $G clone -q --shared --no-checkout {WATCH} {TREE}-merge && cd {TREE}-merge || exit 1
+  main=$($G -C {WATCH} rev-parse --verify "$BASE_MAIN^{{commit}}") || exit 1
+  if [ -n "$NEWEST" ]; then
+    $G cat-file -e "$NEWEST^{{commit}}" 2>/dev/null || {{ echo "this VM lacks upstream main $NEWEST, which the workstation has: run the runner's upstream.py --watch"; exit 1; }}
+    ! $G merge-base --is-ancestor $main $NEWEST || main=$NEWEST
+  fi
+  echo "merged with upstream main $($G log -1 --date=iso --format='%h of %cd' $main)"
+  $G checkout -q --detach $main && $G fetch -q {TREE} pr/$N || exit 1
+  $G merge -q --no-ff -m "merge pr/$N" FETCH_HEAD || {{ echo "CONFLICT with upstream main in:"; $G diff --name-only --diff-filter=U; exit 1; }}
+  export CARGO_NET_OFFLINE=true CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+  rm -f {LOGS}/merge-*.log
+  one() {{ # one: step $1, passing or naming what failed, and whether main alone fails it too
+    local s=$(date +%s)
+    if merge_step $1 > {LOGS}/merge-$1.log 2>&1; then echo "ok $1 ($(( $(date +%s) - s )) s)"; return 0; fi
+    echo "FAILED $1 ($(( $(date +%s) - s )) s), {LOGS}/merge-$1.log:"; tail -n 15 {LOGS}/merge-$1.log
+    return 1
+  }}
+  merge_step() {{
+    case $1 in
+      layout|diagnostics) bash ci/run.sh $1 ;;
+      cinch-tooling) cargo test --offline --manifest-path tools/$1/Cargo.toml -j 2 --lib --bins ;;
+      *) cargo test --offline --manifest-path tools/$1/Cargo.toml -j 2 ;;
+    esac
+  }}
+  all() {{ local bad=0 t; for t in "$@"; do one $t || {{ bad=1; echo $t >> {TREE}-merge/.failed; }}; done; return $bad; }}
+  all layout cinch-tooling cinch-gates-bench & p=$!
+  all diagnostics cinch-stdlib-bench cinch-malleable cinch-unicode-tools cinch-base32-bench & q=$!
+  bad=0; wait $p || bad=1; wait $q || bad=1
+  if [ $bad = 1 ]; then
+    failed=$(cat .failed); $G checkout -q --detach $main || exit 1
+    for t in $failed; do
+      if merge_step $t > {LOGS}/merge-$t-main.log 2>&1; then echo "$t passes on upstream main alone"
+      else echo "$t FAILS on upstream main alone too, {LOGS}/merge-$t-main.log"; fi
+    done
+  fi
+  exit $bad
+)
+"""
+
 CHECK = """set -e
 G="git -c safe.directory=*"
 # The shared build cache's sweep (the runner's sandbox.CACHE_SWEEP), run as the check ends,
@@ -505,7 +571,7 @@ sweep_cache() {{
 # takes no build slot, and removes it.
 KEEP=0
 BUILT={TREE}/.pr-built
-trap 'sweep_cache || true; [ "$KEEP" = 1 ] || rm -rf {TREE}/build {TREE}/seed/target {TREE}/tools/*/target {TREE}-base {TREE}-base-target $BUILT' EXIT
+trap '[ "$PHASE" = merge ] && rm -rf {TREE} {TREE}-merge {INPUT}; [ "$PHASE" = merge ] || sweep_cache || true; rm -rf {TREE}-merge; [ "$KEEP" = 1 ] || rm -rf {TREE}/build {TREE}/seed/target {TREE}/tools/*/target {TREE}-base {TREE}-base-target $BUILT' EXIT
 BASE=$($G -C {WATCH} rev-parse --verify "$BASE_REV^{{commit}}")
 if [ "$PHASE" = wide ]; then KEEP=1; fi
 if [ "$PHASE" = test ] || [ "$PHASE" = wide ]; then
@@ -523,6 +589,7 @@ export GIT_AUTHOR_NAME="$AUTHOR" GIT_AUTHOR_EMAIL="$EMAIL" GIT_COMMITTER_NAME="$
 [ -z "$DATE" ] || export GIT_AUTHOR_DATE="$DATE" GIT_COMMITTER_DATE="$DATE"
 if [ -f {INPUT}/branch.bundle ]; then
   $G fetch -q {INPUT}/branch.bundle "+$BRANCH:refs/heads/given"
+  [ "$PHASE" != merge ] || BASE=$($G merge-base $BASE given)
   $G merge-base --is-ancestor $BASE given || {{ echo "FAIL base: the branch is not on upstream main $($G log -1 --format=%h $BASE)"; exit 1; }}
   $G reset -q --hard given
   $G log --reverse --format='commit %h %an: %s' $BASE..HEAD
@@ -541,6 +608,18 @@ if [ -d {INPUT}/tests/tree ]; then
   echo "commit $($G log -1 --format='%h %s')"
 fi
 fi
+mkdir -p {LOGS}
+gate() {{
+  name=$1; shift
+  s=$(date +%s)
+  if "$@" > {LOGS}/$name.log 2>&1; then echo "PASS $name ($(( $(date +%s) - s )) s)"
+  else echo "FAIL $name ($(( $(date +%s) - s )) s); last lines of {LOGS}/$name.log:"; tail -n 25 {LOGS}/$name.log; exit 1; fi
+}}
+""" + MERGE_GATE + """if [ "$PHASE" != test ] && [ "$PHASE" != wide ]; then
+  gate merge merged
+  cat {LOGS}/merge.log
+fi
+if [ "$PHASE" = merge ]; then exit 0; fi
 CASES=$($G diff --name-only --diff-filter=A $BASE -- 'seed/tests/cinch/*.cinch' | xargs -r grep -l '^-- expect:' || true)
 SUITES=$($G diff --name-only $BASE -- 'seed/tests/*.rs' | xargs -r -n1 basename | sed 's/[.]rs$//')
 export CINCH_SHARED_CACHE={CACHE} CINCH_HEAP_LIMIT=2G CINCH_CARGO_JOBS=$JOBS CARGO_NET_OFFLINE=true
@@ -554,13 +633,6 @@ export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
 @TAKE@
 free=$(df --output=avail -BG {WORK} | tail -1 | tr -dc 0-9)
 [ "$PHASE" = test ] || [ "$PHASE" = wide ] || [ "${{free:-0}}" -ge 12 ] || {{ echo "FAIL disk: {WORK} has ${{free:-no}} GB free, a check needs 12"; exit 1; }}
-mkdir -p {LOGS}
-gate() {{
-  name=$1; shift
-  s=$(date +%s)
-  if "$@" > {LOGS}/$name.log 2>&1; then echo "PASS $name ($(( $(date +%s) - s )) s)"
-  else echo "FAIL $name ($(( $(date +%s) - s )) s); last lines of {LOGS}/$name.log:"; tail -n 25 {LOGS}/$name.log; exit 1; fi
-}}
 if [ "$DOCS" = 1 ]; then
   gate diff-check $G diff --check $BASE
 else
@@ -842,8 +914,10 @@ def only_reasons_differ(repo, checked, taken):
 def main():
     runner()
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    ap.add_argument('step', choices=('check', 'take', 'base'),
-                    help='check writes work/cinch-pr-LANE and a bundle on the VM; take fetches it here; base makes the '
+    ap.add_argument('step', choices=('check', 'merge', 'take', 'base'),
+                    help='check writes work/cinch-pr-LANE and a bundle on the VM; merge runs its first gate alone, in a '
+                         'minute or two, keeping nothing: the item merged with the newest upstream main fetched, through '
+                         "upstream's own quick steps; take fetches it here; base makes the "
                          "wide gate's results of plain upstream on one side, once per base revision")
     ap.add_argument('n', help='the item number, as in the patch file names (0013); for base, seed or stage3')
     ap.add_argument('--lib', action='store_true', help="check: also run the seed's cargo test --lib, in release")
@@ -873,7 +947,10 @@ def main():
         sys.exit('base takes a side: seed or stage3')
     n = args.n if args.step == 'base' else 'd' + args.n[1:].zfill(4) if args.n.startswith('d') else args.n.zfill(4)
     stack = hosts.pick(args.stack)
-    if args.phase != 'both' and n.startswith('d'):
+    if args.step == 'merge':
+        apart(n)
+        args.phase = 'merge'
+    elif args.phase != 'both' and n.startswith('d'):
         sys.exit('a docs item builds nothing: check it whole, without --phase')
     if args.step == 'take':
         fork = os.path.expanduser(conf.PR['fork'])
@@ -919,19 +996,21 @@ def main():
     inbox = f'{sandbox.WORK}/pr-input-in-{os.getpid()}{secrets.token_hex(2)}{sandbox.LANE}'
     author, email = conf.PR['author']
     base = resolve(stage3, stack, args.base)
-    own = base_compiler(stage3, stack, base, args.compiler)
-    compiler = f'{own}/build/bootstrap/stage3/cinch' if own else seed(stage3, stack, conf.CINCH['commit'])
+    own, compiler = None, ''
     print('base:', base)
-    print('seed:', compiler, '(at the base)' if own else '(at the pin)')
+    if args.step != 'merge':
+        own = base_compiler(stage3, stack, base, args.compiler)
+        compiler = f'{own}/build/bootstrap/stage3/cinch' if own else seed(stage3, stack, conf.CINCH['commit'])
+        print('seed:', compiler, '(at the base)' if own else '(at the pin)')
     script = with_cache(WIDE_BASE if args.step == 'base' else CHECK, sandbox, stage3).format(
-                          CACHE_GB=stage3.CACHE_GB, TREE=TREE, WATCH=stage3.WATCH, INPUT=INPUT, CACHE=stage3.CACHE, LOGS=f'{sandbox.TARGET}/pr-logs{sandbox.LANE}',
+                          CACHE_GB=stage3.CACHE_GB, TREE=TREE, WATCH=stage3.WATCH, INPUT=INPUT, CACHE=stage3.CACHE, LOGS=LOGS,
                           BUNDLES=BUNDLES, WORK=sandbox.WORK, SEED=compiler)
     head = (f'N={n}\nSEEDTESTS={shlex.quote(" ".join(args.seed_test))}\nLIB={int(args.lib)}\nDOCS={int(n.startswith("d"))}\nAUTHOR={shlex.quote(author)}\nEMAIL={shlex.quote(email)}\nBRANCH={shlex.quote(branch)}\nDATE={shlex.quote(date)}\nPIN={shlex.quote(base if own else conf.CINCH['commit'])}\n'
-            f'BASE_REV={base}\nPHASE={args.phase}\nJOBS={args.jobs}\nWIDE={int(args.wide)}\nFIRST={shlex.quote(' '.join(f'--first {f}' for f in args.first))}\nSIDE={shlex.quote(args.n)}\n')
-    holder = (f'pr.py check {n} from {socket.gethostname()}:{REPO}, pid {os.getpid()}, '
+            f'BASE_MAIN=origin/main\nNEWEST={newest_main()}\nBASE_REV={base}\nPHASE={args.phase}\nJOBS={args.jobs}\nWIDE={int(args.wide)}\nFIRST={shlex.quote(' '.join(f'--first {f}' for f in args.first))}\nSIDE={shlex.quote(args.n)}\n')
+    holder = (f'pr.py {args.step} {n} from {socket.gethostname()}:{REPO}, pid {os.getpid()}, '
               f'since {time.strftime("%Y-%m-%d %H:%M:%S %Z")}')
     line = check_line(sandbox.unit, inbox, holder, head + script, reads=[f'{own}.lock'] if own else [],
-                      slot=False if args.phase == 'test' else None)
+                      slot=False if args.phase in ('test', 'merge') else None)
     payload = with_wide(payload)
     code = hosts.ssh(stack, 'sudo bash -c ' + shlex.quote(line), input=payload).returncode
     if code == BUSY:

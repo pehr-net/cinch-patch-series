@@ -39,6 +39,15 @@ What `pr.py` asks of a runner, so that you can write one for your own machines:
 - r7. **Taking a branch**: `pr.py take N` leaves the `passes on base: REASON` comment lines, which the
   gates read, out of the commits it makes as `pr/N`. It lists them, and refuses if anything else
   would differ from the tree that was checked, which stays as `refs/checked/N`.
+- r8. **Upstream's builds test a merge**, the branch with the main of that moment, so a check's
+  first gate is that merge too: with the newest upstream main fetched, through their own quick steps
+  (`ci/run.sh layout diagnostics`) and the tests of the tool crates that need no built compiler. A
+  conflict fails it. `pr.py merge N` (`--branch pr/N` for a taken branch, `--base REV` for the
+  revision an item's patches stand on) runs that gate alone in a minute or two, beside any running
+  check: before a long check starts, and again just before the branch is posted, since main moves.
+  Not covered here: the ladder from upstream's pinned stage 0 (a check starts from a built Stage 3),
+  the Stage 3 language server and model command tests, `cinch-tooling`'s test of parallel builds, the
+  packaging step, arm64 and macOS, and the website's steps.
 
 **The compiler patches are parked** (Pehr, 2026-12-20) in `parked-seed/`. Each changes the
 Rust seed (`seed/`, Stage 0), which bootstraps Cinch; the compiler users install is Stage
