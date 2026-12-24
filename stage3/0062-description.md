@@ -40,7 +40,7 @@ Checked with `infra/stage3.py exports` on the same tree (chatg, 2026-12-24): cin
 33 answers, Python alone checking 16 more. It covers:
 - a. `echo` (a byte string in and out, with 0064, including 20 calls of 1 MiB, 20971520 bytes in
   all) and `pick` (two byte strings in, one released inside the export);
-- b. the copy's cost, preliminary since chatg was running other builds: `size`, which takes the
+- b. the copy's cost. Preliminary: chatg was running other builds. `size`, which takes the
   bytes as a `Bytes` parameter, against `lent-size`, which takes the same 1 MiB lent as a
   `RawPtr U8` and a length, each called from Python through ctypes, the median per call of 15
   rounds of 200 calls on one buffer kept warm in cache: 18.6 µs copied, 1.6 µs lent, so the copy
