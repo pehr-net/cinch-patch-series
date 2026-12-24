@@ -16,7 +16,7 @@ the hub for the next one rather than taking a gap.
 - b. 60: committed (a redeclared intrinsic).
 - c. 61: inflate's grow leak (compression).
 - d. 62 to 64: the verifier's (the UTF-8 validator not exported, `decreases` refusing an
-  `i + w` step, `nat-to-i64` evidence).
+  `i + w` step, `nat/to-i64` evidence).
 - e. 65: reserved for the FlatBuffers proof session.
 - f. 66: table invariants as refinements (DEFLATE).
 - g. 67: SIMD lanes (ML-DSA).
@@ -31,13 +31,13 @@ the hub for the next one rather than taking a gap.
 - m. 86: upstream's codemod outside upstream's tree (cinch-parquet).
 - n. 87 onward: free; the hub gives the next.
 
-1. **`process-args` documents a call shape its type refuses.** Its doc comment in
+1. **`process/args` documents a call shape its type refuses.** Its doc comment in
     `packages/stdlib/effect/process.cinch` and the generated library page say "call it
-    as `process-args ()`", but its type is `[IO] Result ProcessError (List String)`, a
-    value. `process-args ()` fails with ``cannot apply a value of type [IO] Result
+    as `process/args ()`", but its type is `[IO] Result process/Error (List String)`, a
+    value. `process/args ()` fails with ``cannot apply a value of type [IO] Result
     ProcessError (List String)``. *Change:* a one-line fix to the doc comment.
     (Seed log item 15.)
-2. **`string-substring-index` does not say which argument is the needle.** Its type
+2. **`string/substring-index` does not say which argument is the needle.** Its type
     is `String -> String -> Option Nat`, with no doc comment. We passed the haystack first,
     and every gold case failed because the driver could not parse its own command line.
     *Change:* name the parameters in the signature, `(needle: String) -> (text: String)
@@ -47,13 +47,13 @@ the hub for the next one rather than taking a gap.
 **Linking Rust**
     (Seed log item 16.)
 3. **How to bound an `I64` position for a multi-byte load is not written down, and the
-    obvious forms fail.** `bytes-load-le32-at` demands `0 <= i, i + 4 <= bytes-len-i64 b`.
-    Branch facts in `I64` (`i <= wrapping-sub-i64 (bytes-len-i64 b) 4`, three spellings
-    tried) do not discharge it, and `case decide (i + 4 <= bytes-len-i64 b)` is refused:
+    obvious forms fail.** `bytes/load-le32-at` demands `0 <= i, i + 4 <= bytes/len-i64 b`.
+    Branch facts in `I64` (`i <= wrapping-sub-i64 (bytes/len-i64 b) 4`, three spellings
+    tried) do not discharge it, and `case decide (i + 4 <= bytes/len-i64 b)` is refused:
     "runtime arithmetic needs an actual checked mathematical implementation before it can
     appear in a dependent type or refinement fact". The form that works is the standard
     library's own, found only by reading `data/bytes`: `if 0 <= i && 4 <= n then (if
-    nat-from-i64 i <= n - 4 then ... bytes-load-le32-at b i ...)` with `n = bytes-len b`.
+    nat/from-i64 i <= n - 4 then ... bytes/load-le32-at b i ...)` with `n = bytes/len b`.
     The refusal and the forms that fail were seen on the seed and are to be rechecked on
     Stage 3; the missing page holds whichever compiler runs. *Change:* show that form in
     reference 06 beside the branch-fact rules, and have the refusal suggest it.
@@ -93,7 +93,7 @@ the hub for the next one rather than taking a gap.
     (Seed log item 38.)
 7. **No page says what type a position should have.** Reference 05
     (https://cinch.systems/reference/05-numbers-and-primitives/) lists `Usize` for "sizes,
-    indices, pointer offsets", while `bytes-get` takes `Nat` and tutorial 13 uses `Fin n` or a
+    indices, pointer offsets", while `bytes/get` takes `Nat` and tutorial 13 uses `Fin n` or a
     refined `Nat`. Reference 05 says `Nat` is a tagged immediate, but no page prices it
     against `I64` (item 29: 0.16 against 0.07 s on our reader) or shows how to bound an
     `I64` position for a multi-byte load (item 30). *Change:* a short section in reference
@@ -227,13 +227,13 @@ the hub for the next one rather than taking a gap.
 
 15. **A precondition crosses a module boundary only over a built-in measure.** Upstream's
     packages state 878 preconditions and none calls a function of their own: the bounds are
-    `bytes-len`, `bytes-len-i64`, `string-length` and arguments. On Stage 3 at `f62aebdfa`
+    `bytes/len`, `bytes/len-i64`, `string/length` and arguments. On Stage 3 at `f62aebdfa`
     every other form we tried stops somewhere: an `I64` length is opaque, refused at export
     and then at import (friction 9, e and f); a `Nat` measure that projects a field, or
     matches on one, is refused at export ("source nominal projection requires a local
     proof context"); a region-quantified measure is refused at its own declaration
     ("function precondition has no checked argument scope"). The `I64` twin upstream pairs
-    with a measure (`bytes-len-i64: (b: Bytes) -> { r: I64 | 0 <= r && r == bytes-len b }`)
+    with a measure (`bytes/len-i64: (b: Bytes) -> { r: I64 | 0 <= r && r == bytes/len b }`)
     is a trusted foreign import; written in Cinch, neither compiler proves the equality,
     as neither unfolds a measure's body, and the seed does not carry a field's refinement
     through a projection. The seed accepts the measure forms across modules. Nothing in
@@ -304,11 +304,11 @@ the hub for the next one rather than taking a gap.
     without. Every result is the same: Arrow's gold files 91/91, FlatBuffers 51/51.
     *Change:* the crate could offer the same as its program build's default at `-O2`.
 23. **An `I64` bound written with a wrapping step is not read as arithmetic.** A word load
-    states its precondition in `I64` (`i + 4 <= bytes-len-i64 b`), but `+` and `-` on
+    states its precondition in `I64` (`i + 4 <= bytes/len-i64 b`), but `+` and `-` on
     `I64` have no instance (friction 20) and the checker does not read the
     `wrapping-add-i64` and `wrapping-sub-i64` that compile, so the plain guard
     `if 0 <= i && i <= wrapping-sub-i64 n 4` is refused. The standard library's own form
-    goes through `Nat` (`nat-from-i64 i <= n - 4`), and pays a tag, a conversion and a
+    goes through `Nat` (`nat/from-i64 i <= n - 4`), and pays a tag, a conversion and a
     `Nat` compare on every load. *Patch:* `stage3/0013` reads a wrapping step as
     exact where the facts prove its value stays in range, and nowhere else.
     `compiler/0013` is its seed half, with the same answers, so the bound
@@ -368,7 +368,7 @@ the hub for the next one rather than taking a gap.
     `compiler/cinch/foreign.cinch` (`parameter-for`) admits machine scalars, `Unit`,
     recorded aggregates, `opaque type`s and the pointer types, and refuses `Bytes`, `String`
     and `Int` by name. *Here:* the routes pass text as an `opaque type` view made from
-    `bytes-data` and `bytes-len-i64` (cinch-bindings' project/README.md, "Calling Rust and Python"). *Alternative:* the table
+    `bytes-data` and `bytes/len-i64` (cinch-bindings' project/README.md, "Calling Rust and Python"). *Alternative:* the table
     says what Stage 3 admits, or Stage 3 admits `Bytes` as a pointer and a length, kept alive
     for the call (cinch-bindings' docs/cross-language.md).
 30. **An `opaque type` handle must not be null, and that is found only at run time.** A
@@ -439,13 +439,13 @@ the hub for the next one rather than taking a gap.
     the `case` alternatives closed the `let` block.
 39. **The installed compiler resolves the standard library from a pinned, older library,
     not from the tree's `packages/stdlib`.** At upstream `e5cec2255`, `import data/string`
-    and a call to `string-from-bytes-range` give "unknown name string-from-bytes-range (name
+    and a call to `string/from-bytes-range` give "unknown name string/from-bytes-range (name
     is not in scope ...)", though `packages/stdlib/data/string.cinch` in the same tree
     exports it. Stage 3 resolves against the library `compiler/pins/library-provider.lock.json`
     names, `00f57ec7a` (2026-12-18), and the function arrived four days later in
     `327c1f4ba`. So the source a reader sees, and the library pages built from it, list
     functions the compiler built from that tree cannot find. Met in cinch-protobuf, which
-    copies the bytes and calls `string-from-bytes`. *Change:* say in the not-in-scope
+    copies the bytes and calls `string/from-bytes`. *Change:* say in the not-in-scope
     message that the name exists in the tree's source but not in the pinned library, and
     give the pin; or move the library pin with each stdlib addition.
 40. **A computed shift amount must be a `U32`, and the mismatch does not say how to get
@@ -453,13 +453,13 @@ the hub for the next one rather than taking a gap.
     found I64". A literal amount builds, because it takes the type `U32`. With the amount in a
     variable the fix is `wrapping-shr-i64 x (wrapping-i64-to-u32 s)`, and nothing points to
     `wrapping-i64-to-u32`. Met in cinch-parquet's RLE bit-unpacking. *Change:* when a `U32` is
-    expected and an `I64` found, name the conversion, as the `nat-to-i64` message already
+    expected and an `I64` found, name the conversion, as the `nat/to-i64` message already
     does for its case.
 41. **A bounds-checked load written inside a tail call's argument applies the primitive as a
     closure, allocating on every pass.** A loop over a 4 MB buffer, `direct b (wrapping-add-i64
-    j 4) (wrapping-add-i64 acc (u32-to-i64 (bytes-load-le32-at b j))) (fuel - 1)` under an
+    j 4) (wrapping-add-i64 acc (u32-to-i64 (bytes/load-le32-at b j))) (fuel - 1)` under an
     `if` that proves the bounds, takes 878 M instructions at `--opt 2` with ThinLTO. The same
-    loop with the load bound first, `let w = u32-to-i64 (bytes-load-le32-at b j) in ...`, takes
+    loop with the load bound first, `let w = u32-to-i64 (bytes/load-le32-at b j) in ...`, takes
     21 M, 41 times fewer (callgrind, one run each). The slow form's profile is the runtime's
     allocator and release (`rc::release_graph`, `rc::release`, `block::allocate_block`,
     `cinch_drop_slow`) around `prim/machine.wrapping-add-i64.app`: the primitive is applied as
@@ -546,7 +546,7 @@ the hub for the next one rather than taking a gap.
     route/py's `py-item`, a lead toward the shape that decides it.
 
 49. **The standard library's zstd compressor writes frames other decoders reject.** At
-    `zstd-compress-level 3`, the first 290,792 bytes of Silesia's xml compress to a
+    `zstd/compress-level 3`, the first 290,792 bytes of Silesia's xml compress to a
     single-segment frame (window equal to content size, XXH64 checksum, 39,484 bytes) that
     libzstd 1.5.7 refuses ("Decoding error (36): Data corruption detected", `zstd -t` and
     Python's `compression.zstd` alike), while `text/zstd`'s own decoder gives the input back.
@@ -556,9 +556,9 @@ the hub for the next one rather than taking a gap.
     else. Reproduction: cinch-compression `python3 infra/run.py --zstd-reduce xml 3`
     (`triage/zstd-frame.cinch`, `triage/zstd_reduce.py`).
 50. **The standard library's zlib inflater exhausts the stack on large input.** `text/zlib`'s
-    inflate, which `text/gzip`'s gzip-decode also uses, exits "cinch: exhausted: stack" on
+    inflate, which `text/gzip`'s gzip/decode also uses, exits "cinch: exhausted: stack" on
     Silesia's dickens (10,192,446 bytes, a zlib level-6 stream from Python); `text/flate`'s
-    flate-decompress decodes the same data as raw DEFLATE correctly, and xml (5.3 MB) decodes.
+    flate/decompress decodes the same data as raw DEFLATE correctly, and xml (5.3 MB) decodes.
     So the list-walking inflater, already about 35 times slower than `text/flate`'s, has a
     size ceiling between 5 and 10 MB, which a large gzip Parquet page reaches. Stage 3 at
     e5cec2255 with the series, `--opt 2`. Met by cinch-compression's triage.
@@ -640,7 +640,7 @@ the hub for the next one rather than taking a gap.
     unnecessary.
 60. **A byte intrinsic declared again without its bound compiles, and its calls need no proof.**
     `data/bytes` declares each byte access with its bound as a precondition
-    (`bytes-load-le32-at: (0 <= i, i + 4 <= bytes-len-i64 b) => ...`), so a program that
+    (`bytes/load-le32-at: (0 <= i, i + 4 <= bytes/len-i64 b) => ...`), so a program that
     uses it compiles only where every call's bound is proved. A module may declare the same
     intrinsic symbol itself, and the declaration is checked against its contract with the
     parameter guards erased (`register-other-monomorphic-intrinsic`, the
@@ -693,10 +693,10 @@ the hub for the next one rather than taking a gap.
     its last use; the rc session owns borrow inference and stores.
 62. **The stdlib's range UTF-8 validator is not exported.** `data/bytes/utf8`'s `invalid-from
     bs end at` validates a range in place, with 16-byte SIMD ASCII blocks, but the module
-    exports only `utf8-valid` (a whole `Bytes`) and `utf8-first-invalid` (from 0), and
+    exports only `utf8/valid` (a whole `Bytes`) and `utf8/first-invalid` (from 0), and
     `data/string` only `utf8-valid-from` (to the end). So a string inside a larger buffer, as
     every FlatBuffers string is, is copied out before it is validated
-    (`string-from-bytes-range`, one allocation a string; cinch-flatbuffers' verifier copied
+    (`string/from-bytes-range`, one allocation a string; cinch-flatbuffers' verifier copied
     each one), or validated by the port's own scalar loop, which the verifier now does
     (`utf8-valid-range`, Unicode table 3-7). Met by cinch-flatbuffers' verifier rewrite,
     Stage 3 at e5cec2255 with the series. *Change:* export `utf8-valid-between: Bytes -> Nat
@@ -721,10 +721,10 @@ the hub for the next one rather than taking a gap.
     rewrite, the seed with the series. *Change:* let a branch fact `w <= end - i` (or a
     result refinement on `utf8-width`) discharge the exactness, or document the `Nat`
     measure as the form for a variable step.
-64. **`nat-to-i64` needs evidence that a `Nat` fits, for a value that always does.** A schema's
+64. **`nat/to-i64` needs evidence that a `Nat` fits, for a value that always does.** A schema's
     table index, a `Nat`, carried in an `I64` word of the verifier's loop, is refused on Stage
     3 without `t <= 9223372036854775807` in scope ("function precondition is not established
-    at this call"). A guard supplies it (`if t <= 9223372036854775807 then nat-to-i64 t else
+    at this call"). A guard supplies it (`if t <= 9223372036854775807 then nat/to-i64 t else
     ...`), and its else branch is unreachable for any list a program can build. Met by
     cinch-flatbuffers' verifier rewrite, Stage 3 at e5cec2255 with the series. *Change:* a
     total `nat-to-i64-saturating` in the stdlib, or a refinement that a `Nat` obtained from
@@ -813,7 +813,7 @@ the hub for the next one rather than taking a gap.
     the bootstrap tree rather than the compiler users install. *Change:* `cinch iface dump
     --json` in Stage 3, printing what `inspect-package` prints.
 83. **A function that writes into a `Bytes` it is given looks pure in its interface.** A
-    `Bytes` is a reference-counted handle, and `bytes-set` writes through it, so
+    `Bytes` is a reference-counted handle, and `bytes/set` writes through it, so
     `fill: Bytes -> Bytes` may change its argument in place while its scheme says nothing of
     it; only foreign imports record a parameter's `role`. Whether a library writes only into
     buffers its caller lent it cannot be read from its interface, so the kit's
