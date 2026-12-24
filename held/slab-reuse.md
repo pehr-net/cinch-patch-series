@@ -139,7 +139,7 @@ list link):
   - Reuse takes only constructor cells of uniform word layout (`match-reset-cell`,
     `rebuild-case-cell`), never a `KIND_BYTES` block.
   - `bytes.rs` fixes a buffer's length when it is made; only release clears it, "which is what
-    lets the compiler keep facts over `bytes-len b` across writes to `b`".
+    lets the compiler keep facts over `bytes/len b` across writes to `b`".
   - A freed buffer's memory is already handed to the next allocation of its class by today's
     free list, in every program. The prover can't see that, because no live binder names it.
 
