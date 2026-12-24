@@ -356,5 +356,111 @@ class PinNote(unittest.TestCase):
         self.assertEqual(self.run_note(self.revs[1][:9], self.revs[1]), '')
 
 
+class LibraryArtifact(unittest.TestCase):
+    """CHECK's base-artifact step and the bootstrap gate after it, run on a throwaway repository
+    with a stub `gate` and a stub builder; the Stage 3 gates read from the script's text."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.repo, self.logs = root / 'tree', root / 'logs'
+        self.logs.mkdir()
+        self.git = ['git', '-C', str(self.repo), '-c', 'user.name=t', '-c', 'user.email=t@t']
+        subprocess.run(['git', 'init', '-q', str(self.repo)], check=True)
+        builder = self.repo / 'tooling/build_base_artifact.sh'
+        builder.parent.mkdir()
+        builder.write_text('#!/bin/sh\necho building\necho "$2/provider.json"\n')
+        builder.chmod(0o755)
+        subprocess.run([*self.git, 'add', '-A'], check=True)
+        subprocess.run([*self.git, 'commit', '-q', '-m', 'base'], check=True)
+        self.base = subprocess.run([*self.git, 'rev-parse', 'HEAD'], capture_output=True, text=True,
+                                   check=True).stdout.strip()
+        lines = pr.CHECK.splitlines()
+        start = next(i for i, x in enumerate(lines) if x == 'LIBART=')
+        end = next(i for i, x in enumerate(lines) if x.startswith('gate bootstrap-check'))
+        self.step = '\n'.join(lines[start:end + 1]).replace('{{', '{').replace('}}', '}')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_item(self, path):
+        f = self.repo / path
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text('changed\n')
+        subprocess.run([*self.git, 'add', '-A'], check=True)
+        subprocess.run([*self.git, 'commit', '-q', '-m', 'item'], check=True)
+        step = self.step.replace('{TREE}', str(self.repo)).replace('{LOGS}', str(self.logs)).replace(
+            '{SEED}', '/plain/stage3/cinch')
+        gate = ('gate() { name=$1; shift; echo "gate $name $*"; '
+                'if [ $name = base-artifact ]; then "$@" > ' + str(self.logs) + '/$name.log; fi; }\n')
+        script = f'G="git -C {self.repo}"\nBASE={self.base}\ncd {self.repo}\n{gate}{step}\n'
+        return subprocess.run(['bash', '-c', script], capture_output=True, text=True, check=True).stdout
+
+    def test_a_library_item_builds_the_artifact_and_bootstrap_reads_it(self):
+        out = self.run_item('packages/stdlib/data/bytes.cinch')
+        receipt = f'{self.repo}/build/pr-base-artifact/provider.json'
+        self.assertIn('gate base-artifact', out)
+        self.assertIn(f'--seed-stage3 /plain/stage3/cinch --library-artifact {receipt} check', out)
+
+    def test_a_runtime_item_builds_the_artifact(self):
+        self.assertIn('--library-artifact', self.run_item('seed/runtime/src/small.rs'))
+
+    def test_a_compiler_item_builds_none_and_bootstrap_reads_the_pin(self):
+        out = self.run_item('compiler/cinch/runtime-ir/array.cinch')
+        self.assertNotIn('base-artifact', out)
+        self.assertIn('--seed-stage3 /plain/stage3/cinch check', out)
+
+    def test_every_stage3_gate_of_the_item_reads_the_artifact_and_the_base_run_does_not(self):
+        for text in (pr.CHECK, pr.SUITES_GATE):
+            for line in text.splitlines():
+                if 'run-stage-targets.sh --stage 3' not in line:
+                    continue
+                if '{TREE}-base' in line:
+                    self.assertNotIn('LIBART', line)
+                else:
+                    self.assertIn('${{LIBART:+--library-artifact $LIBART}}', line)
+
+
 if __name__ == '__main__':
     unittest.main()
+
+
+@unittest.skipUnless(shutil.which('flock'), 'needs flock')
+class CacheSweep(unittest.TestCase):
+    """A check sweeps the shared cache only while no build holds it, then holds it shared."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        tooling = self.root / 'tooling'
+        tooling.mkdir()
+        (tooling / 'bootstrap.sh').write_text('#!/bin/sh\necho "gc ran"\n')
+        (tooling / 'bootstrap.sh').chmod(0o755)
+        self.lock = self.root / 'cache.lock'
+        start = pr.CHECK.index('exec 9>{CACHE}.lock')
+        end = pr.CHECK.index('flock -s 9\n', start) + len('flock -s 9\n')
+        self.script = (pr.CHECK[start:end].replace('{CACHE}', str(self.root / 'cache'))
+                       + f'flock -n -x {self.lock} true && echo "lock free" || echo "lock held"\n')
+
+    def tearDown(self):
+        shutil.rmtree(self.root)
+
+    def run_check(self):
+        return subprocess.run(['bash', '-c', self.script], cwd=self.root, capture_output=True,
+                              text=True, check=True).stdout
+
+    def test_sweeps_when_alone_and_then_holds_the_cache(self):
+        out = self.run_check()
+        self.assertIn('gc ran', out)
+        self.assertIn('lock held', out)
+
+    def test_leaves_the_sweep_while_a_build_holds_the_cache(self):
+        build = subprocess.Popen(['flock', '-s', str(self.lock), 'sleep', '5'])
+        try:
+            subprocess.run(['bash', '-c', f'until ! flock -n -x {self.lock} true; do sleep 0.1; done'],
+                           check=True, timeout=5)
+            out = self.run_check()
+        finally:
+            build.kill()
+            build.wait()
+        self.assertNotIn('gc ran', out)
+        self.assertIn('left to a later run', out)

@@ -30,7 +30,10 @@ cache one, since on main `afc1a8f94` its stage 0 smoke fails on Linux. Then ever
 case the item adds, through `cargo test --test cinch_corpus` on the seed and again on the
 Stage 3 it built through `tooling/run-stage-targets.sh --stage 3`, the runner AGENTS.md names,
 which wraps the compiler with its library object and runtime and sends a fixture of several
-modules through `module_build` as a program's build does; the same for every
+modules through `module_build` as a program's build does, with a base artifact built from
+the tree (`tooling/build_base_artifact.sh`, as AGENTS.md has a lane do) when the item changes
+`packages/stdlib` or `seed/runtime`, read by the bootstrap gate's Stage 3 and by every Stage 3
+gate, so Stage 3 sees the item's library rather than main's; the same for every
 `seed/tests/*.rs` it adds or changes, where a suite passes when the item fails no test that
 plain upstream passes, on the seed and on Stage 3 alike (SUITES_GATE; the tests failing on both
 are named); an item that changes `tools/cinch-bootstrap` runs that crate's `cargo test --lib`;
@@ -189,7 +192,7 @@ suites() {{
 }}
 suites3() {{
   rm -rf $STO
-  tooling/run-stage-targets.sh --stage 3 --out $STO --jobs 3 $SUITES || true
+  tooling/run-stage-targets.sh --stage 3 --out $STO --jobs 3 ${{LIBART:+--library-artifact $LIBART}} $SUITES || true
   for t in $SUITES; do
     judge stage3 $t $STO/$t.log || return 1
   done
@@ -232,8 +235,13 @@ export CINCH_SHARED_CACHE={CACHE} CINCH_HEAP_LIMIT=2G CINCH_CARGO_JOBS=3 CARGO_N
 # they take a fraction of the disk.
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
 # The shared build cache is a cache: upstream's own gc keeps it under 6 GiB, whole entries,
-# least recently used first, active pins kept.
-tooling/bootstrap.sh cache gc --max-gb 6 | tail -n 1
+# least recently used first, active pins kept. It runs only while no Stage 3 build or other
+# check holds the cache (an entry it evicts, a PGO profile, may be in use); the check then
+# holds the cache shared until it ends.
+exec 9>{CACHE}.lock
+if flock -x -n 9; then tooling/bootstrap.sh cache gc --max-gb 6 | tail -n 1
+else echo "cache gc left to a later run: a build is using {CACHE}"; fi
+flock -s 9
 free=$(df --output=avail -BG {WORK} | tail -1 | tr -dc 0-9)
 [ "${{free:-0}}" -ge 12 ] || {{ echo "FAIL disk: {WORK} has ${{free:-no}} GB free, a check needs 12"; exit 1; }}
 mkdir -p {LOGS}
@@ -246,7 +254,18 @@ gate() {{
 if [ "$DOCS" = 1 ]; then
   gate diff-check $G diff --check $BASE
 else
-gate bootstrap-check tooling/bootstrap.sh --seed-stage3 {SEED} check -j 3
+# A change to the standard library or the runtime reaches a Stage 3 only through a base
+# artifact built from this tree, which its build and its tests both read, as AGENTS.md has a
+# lane do (the pinned library provider is main's). The builder compiles the base with the
+# seed, which it builds in release into seed/target, and prints the receipt as its last line.
+LIBART=
+if ! $G diff --quiet $BASE -- packages/stdlib seed/runtime; then
+  rm -rf {TREE}/build/pr-base-artifact
+  gate base-artifact tooling/build_base_artifact.sh --output {TREE}/build/pr-base-artifact \\
+    --cargo-target {TREE}/seed/target
+  LIBART=$(tail -n 1 {LOGS}/base-artifact.log)
+fi
+gate bootstrap-check tooling/bootstrap.sh --seed-stage3 {SEED} ${{LIBART:+--library-artifact $LIBART}} check -j 3
 corpus() {{
   for c in $CASES; do
     CINCH_CORPUS_CASE={TREE}/$c cargo test --offline --manifest-path seed/Cargo.toml --test cinch_corpus \\
@@ -261,7 +280,7 @@ STO={TREE}/build/stage-targets
 corpus3() {{
   for c in $CASES; do
     rm -rf $STO
-    CINCH_CORPUS_CASE={TREE}/$c tooling/run-stage-targets.sh --stage 3 --out $STO --jobs 3 --filter one_corpus_case cinch_corpus \
+    CINCH_CORPUS_CASE={TREE}/$c tooling/run-stage-targets.sh --stage 3 --out $STO --jobs 3 ${{LIBART:+--library-artifact $LIBART}} --filter one_corpus_case cinch_corpus \
       || {{ tail -n 40 $STO/cinch_corpus.log; echo "case $c failed"; return 1; }}
     echo "case $c held"
   done
