@@ -267,11 +267,30 @@ measured, callgrind on cincha, 2026-12-23, so the figures for the runtime main n
   still 19.8% of the run.
 - **Arrow's gold files:** 91 of 91, as before.
 
-## The least of the series that runs Arrow: 0003 and 0009
+## The least of the series that runs Arrow: 0002, 0003, 0009 and 0013
 
-Stage 3 at the pin, `e5cec2255`, with no patches does not build cinch-arrow. With `stage3/0003`
-and `stage3/0009` alone it builds all of it, and its gold files pass. Nothing else in `stage3/`
-is needed for Arrow to build and give the right answers. The rest of the series is still
+Stage 3 at the pin, `078988572`, with no patches does not build cinch-arrow. With `stage3/0002`,
+`0003`, `0009` and `0013` it builds all of it, cinch-flatbuffers 0.1.1 included, and its 91 gold
+files pass. 0003 and 0009 are Arrow's own; 0002 and 0013 are for the cinch-flatbuffers modules
+Arrow ships:
+
+- **0003**: bare Stage 3 stops at Arrow's buffer views (`arrow/buf.cinch` 491 onward) with
+  0003's two messages, "type mismatch: expected Int, found I64" and "ill-sorted proof
+  predicate".
+- **0013**: cinch-flatbuffers' `u32` load (`flatbuffers/build.cinch` line 129) states its bound
+  as `i <= wrapping-sub-i64 n 4`, which only 0013 reads as exact.
+- **0002**: with 0003, 0009 and 0013, `flatbuffers/read` is refused with "source and provider
+  symbols collide"; 0001's message names the unit, `flatbuffers/build.abs-of`, already provided
+  by the library object, which `read.cinch`'s proof at line 212 names. That is 0002's case.
+
+At `078988572` (cincha, 2026-12-24), cinch-arrow `25c13fc` with cinch-flatbuffers `0bc0018`
+(0.1.1): gold 91/91 with 0001, 0002, 0003, 0009 and 0013 (0001 changes only a message), and
+91/91 with the whole series. The rest of this section is the same question at the previous pin,
+`e5cec2255`, where cinch-flatbuffers 0.1.0 needed neither 0002 nor 0013.
+
+At `e5cec2255` with no patches Stage 3 did not build cinch-arrow either. With `stage3/0003`
+and `stage3/0009` alone it built all of it, and its gold files passed. Nothing else in `stage3/`
+was needed there for Arrow to build and give the right answers. The rest of the series is still
 offered, for other ports (0002, 0006, 0013, 0015 came from cinch-flatbuffers), for messages
 (0001, 0004, 0007, 0008) or for speed (0011, 0036, 0041, 0042, 0074). What leaving the speed patches out
 costs is cinch-arrow's "Stage 3, needed only" column, beside the whole series, in its README.
@@ -306,7 +325,7 @@ or chatg, 2026-12-23; a build takes 9 to 20 minutes, gold under one):
 | without 0015 | gold 91/91; 91/91 under the reference-count checker |
 | 0003, 0009 | gold 91/91, also under the checker; `main` runs, `bench`, `compare` and the wheel build |
 
-Why the others are not needed for Arrow, checked rather than assumed:
+Why the others were not needed for Arrow at `e5cec2255`, checked rather than assumed:
 
 - **0006** admits a function named `target`; no Arrow module defines one.
 - **0013** reads a wrapping step as exact in a guard; every Arrow program builds without it,
