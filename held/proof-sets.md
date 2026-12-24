@@ -137,6 +137,7 @@ Read from the proofs pilot (notes in the hub's folder), the series' friction log
 |---|---|---|---|
 | Wrapping `I64` steps in a precondition's arguments | c1, c3 | refused ("argument index needs checked pure total reification"); 0013 covers guards only | w1 |
 | `wrapping-mul-i64` by a literal | c1, c3 (sizes, strides) | not read | w1 |
+| A product of two runtime values in a bound (`i * s` for a runtime stride `s`) | c1.1, c3.1 (a table of runtime-sized elements) | refused: `(i * s) + 4 <= bytes-len b` needs evidence even under `i < n`, `4 <= s`, `n * s <= bytes-len b`, since a product of two variables is outside omega's linear fragment; with a literal stride (`i * 4`) the same read is proved (g2, Stage 3 at e5cec2255 with the series, girdwood) | a nonlinear lemma the program states, or a monotonicity rule for products of bounded values; upstream design question |
 | A byte intrinsic's bound unbypassable | all | a redeclaration without the bound compiles (friction 60) | w2 |
 | Facts across module boundaries over non-built-in measures | c1.4, c1.5 | friction 15 | w3 candidate |
 | Branch facts on record fields | c1.4 (the verifier threads state in records) | friction 19 | w3 candidate |
