@@ -58,4 +58,22 @@ fn a_bytes_store_does_not_alias_its_kind_check() {
     let header_tag = tbaa_of(header_load).unwrap_or_else(|| panic!("an untagged header load: {header_load}\n{body}"));
     let store_tag = tbaa_of(store).unwrap_or_else(|| panic!("an untagged payload store: {store}\n{body}"));
     assert_ne!(header_tag, store_tag, "{body}");
+    // Where the module tags its other header-word loads (the reference count's), the kind check
+    // uses the same tag: a tag of its own would not alias their stores either.
+    let header_ptrs: Vec<&str> = ir
+        .lines()
+        .filter(|l| l.contains("getelementptr") && l.trim_end().ends_with(", i64 -8"))
+        .filter_map(|l| l.split_whitespace().next())
+        .collect();
+    let others: Vec<&str> = ir
+        .lines()
+        .filter(|l| {
+            l.contains(" load ")
+                && header_ptrs
+                    .iter()
+                    .any(|p| l.contains(&format!("ptr {p},")) || l.contains(&format!("ptr {p} ")))
+        })
+        .filter_map(tbaa_of)
+        .collect();
+    assert!(others.is_empty() || others.contains(&header_tag), "{header_tag} is not among {others:?}");
 }
