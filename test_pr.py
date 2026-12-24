@@ -123,5 +123,344 @@ class Lock(unittest.TestCase):
         self.assertNotIn('ran', done.stdout)
 
 
+@unittest.skipUnless(shutil.which('git'), 'needs git')
+class ItemDate(unittest.TestCase):
+    """item_date on a throwaway series checkout, and the commits a check makes with it."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = Path(self.tmp.name)
+        self.saved, pr.REPO = pr.REPO, self.repo
+        self.git(['init', '-q'])
+
+    def tearDown(self):
+        pr.REPO = self.saved
+        self.tmp.cleanup()
+
+    def git(self, words, date=None):
+        env = {**os.environ, 'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t', 'GIT_COMMITTER_NAME': 't',
+               'GIT_COMMITTER_EMAIL': 't@t', **({'GIT_AUTHOR_DATE': date, 'GIT_COMMITTER_DATE': date} if date else {})}
+        return subprocess.run(['git', '-C', str(self.repo), *words], capture_output=True, text=True, check=True,
+                              env=env).stdout.strip()
+
+    def commit(self, rel, text, date):
+        path = self.repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        self.git(['add', '-A'])
+        self.git(['commit', '-q', '-m', rel], date=date)
+
+    def test_the_date_is_the_items_last_commit_and_ignores_other_files(self):
+        self.commit('stage3/0099-x.patch', 'a', '2026-12-20T10:00:00-06:00')
+        self.commit('tests/0099/case.cinch', 'b', '2026-12-21T10:00:00-06:00')
+        self.commit('friction.md', 'c', '2026-12-22T10:00:00-06:00')
+        patches, tests = pr.item('0099')
+        self.assertEqual(pr.item_date(patches, tests), '2026-12-21T10:00:00-06:00')
+
+    def test_a_change_to_the_item_moves_the_date(self):
+        self.commit('main/0099-x.patch', 'a', '2026-12-20T10:00:00-06:00')
+        self.commit('main/0099-x.patch', 'a2', '2026-12-23T10:00:00-06:00')
+        self.assertEqual(pr.item_date(*pr.item('0099')), '2026-12-23T10:00:00-06:00')
+
+    def test_an_uncommitted_item_has_no_fixed_date(self):
+        self.commit('stage3/0099-x.patch', 'a', '2026-12-20T10:00:00-06:00')
+        (self.repo / 'stage3/0099-x.patch').write_text('edited')
+        self.assertEqual(pr.item_date(*pr.item('0099')), '')
+        (self.repo / 'stage3/0098-y.patch').write_text('new')
+        self.assertEqual(pr.item_date(*pr.item('0098')), '')
+
+    def test_two_checks_with_the_fixed_date_make_the_same_commit(self):
+        line = next(x for x in pr.CHECK.splitlines() if 'GIT_AUTHOR_DATE' in x)
+        hashes = []
+        for name in ('one', 'two'):
+            work = self.repo / name
+            script = (f'set -e\nDATE=2026-12-21T10:00:00-06:00\n{line}\nexport GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t '
+                      f'GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t\ngit init -q {work}\ncd {work}\necho x > f\n'
+                      'git add f\ngit commit -q -m item\nsleep 1\ngit rev-parse HEAD\n')
+            hashes.append(subprocess.run(['bash', '-c', script], capture_output=True, text=True, check=True).stdout.strip())
+        self.assertEqual(hashes[0], hashes[1])
+
+
+# A stand-in for cargo: prints the result lines in $FAKE_ITEM, or in $FAKE_BASE for the base's
+# worktree, and counts the base's runs in $FAKE_CALLS.
+FAKE_CARGO = """#!/bin/sh
+case "$*" in
+  *-base/seed/Cargo.toml*) echo base >> "$FAKE_CALLS"; cat "$FAKE_BASE" ;;
+  *) cat "$FAKE_ITEM" ;;
+esac
+grep -q FAILED "$FAKE_ITEM" && exit 101
+exit 0
+"""
+
+# A stand-in for run-stage-targets.sh: writes OUT/SUITE.log from $FAKE_ITEM, or from $FAKE_BASE
+# when run in the base's worktree, where it also records its arguments in $FAKE_CALLS.
+FAKE_RUNNER = """#!/bin/sh
+out=; for a in "$@"; do [ "$prev" = --out ] && out=$a; prev=$a; done
+for t in "$@"; do :; done
+mkdir -p "$out"
+case "$PWD" in
+  *-base) echo "base $*" >> "$FAKE_CALLS"; cp "$FAKE_BASE" "$out/$t.log" ;;
+  *) cp "$FAKE_ITEM" "$out/$t.log" ;;
+esac
+"""
+
+
+def results(**tests):
+    """cargo test's lines for `tests` (name=True for ok), with its summary line."""
+    lines = [f'test {name} ... {"ok" if ok else "FAILED"}' for name, ok in tests.items()]
+    return '\n'.join([*lines, 'test result: summary', ''])
+
+
+@unittest.skipUnless(shutil.which('git') and shutil.which('comm'), 'needs git and comm')
+class SuitesAgainstTheBase(unittest.TestCase):
+    """SUITES_GATE run locally: a throwaway tree stands in for the check's, stubs for cargo and the
+    Stage 3 runner."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.tree, self.logs, self.work, self.bin = root / 'tree', root / 'logs', root / 'work', root / 'bin'
+        for d in (self.logs, self.work, self.bin, self.tree / 'seed/tests'):
+            d.mkdir(parents=True)
+        (self.tree / 'seed/tests/ffi.rs').write_text('')
+        (self.tree / 'seed/Cargo.toml').write_text('')
+        runner = self.tree / 'tooling/run-stage-targets.sh'
+        runner.parent.mkdir()
+        runner.write_text(FAKE_RUNNER)
+        runner.chmod(0o755)
+        git = ['git', '-C', str(self.tree), '-c', 'user.name=t', '-c', 'user.email=t@t']
+        subprocess.run(['git', 'init', '-q', str(self.tree)], check=True)
+        subprocess.run([*git, 'add', '-A'], check=True)
+        subprocess.run([*git, 'commit', '-q', '-m', 'base'], check=True)
+        self.base = subprocess.run([*git, 'rev-parse', 'HEAD'], capture_output=True, text=True, check=True).stdout.strip()
+        cargo = self.bin / 'cargo'
+        cargo.write_text(FAKE_CARGO)
+        cargo.chmod(0o755)
+        self.calls = root / 'calls'
+        self.calls.write_text('')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_suites(self, suites, item, base='', step='suites'):
+        (self.logs / 'item.txt').write_text(item)
+        (self.logs / 'base.txt').write_text(base)
+        funcs = pr.SUITES_GATE.format(TREE=self.tree, LOGS=self.logs, WORK=self.work, SEED='/plain/stage3/cinch')
+        script = (f'G="git -C {self.tree}"\nBASE={self.base}\nSUITES="{suites}"\nSTO={self.tree}/build/stage-targets\n'
+                  f'cd {self.tree}\n{funcs}{step}\n')
+        env = {**os.environ, 'PATH': f'{self.bin}:{os.environ["PATH"]}', 'FAKE_ITEM': str(self.logs / 'item.txt'),
+               'FAKE_BASE': str(self.logs / 'base.txt'), 'FAKE_CALLS': str(self.calls)}
+        return subprocess.run(['bash', '-c', script], capture_output=True, text=True, env=env, check=False)
+
+    def base_runs(self):
+        return len(self.calls.read_text().splitlines())
+
+    def test_tests_failing_on_the_base_too_pass_and_are_named(self):
+        done = self.run_suites('ffi', results(a=False, b=False, c=True), results(a=False, b=False, c=True))
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn('suite ffi (seed): failing on the base too: a b', done.stdout)
+
+    def test_a_test_the_base_passes_fails_the_suite_by_name(self):
+        done = self.run_suites('ffi', results(a=False, c=False), results(a=False, c=True))
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('failing with the item, not on the base: c', done.stdout)
+
+    def test_a_test_the_item_adds_must_pass(self):
+        done = self.run_suites('ffi', results(a=False, added=False), results(a=False))
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('not on the base: added', done.stdout)
+
+    def test_a_suite_the_base_lacks_must_pass_whole_and_builds_no_base(self):
+        (self.tree / 'seed/tests/fresh.rs').write_text('')
+        done = self.run_suites('fresh', results(x=True, y=False))
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('not on the base: y', done.stdout)
+        self.assertEqual(self.base_runs(), 0)
+
+    def test_the_base_runs_once_per_revision(self):
+        self.run_suites('ffi', results(a=False), results(a=False))
+        done = self.run_suites('ffi', results(a=False), results(a=True))
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertEqual(self.base_runs(), 1)
+
+    def test_a_suite_that_passes_whole_needs_no_base(self):
+        done = self.run_suites('ffi', results(a=True, b=True))
+        self.assertEqual(done.returncode, 0)
+        self.assertIn('suite ffi (seed): 2 passed', done.stdout)
+        self.assertEqual(self.base_runs(), 0)
+
+    def test_a_suite_that_does_not_build_fails(self):
+        done = self.run_suites('ffi', 'error[E0425]: cannot find value\n')
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('suite ffi did not run (seed)', done.stdout)
+
+
+    def test_stage3_tests_failing_on_the_base_too_pass_and_are_named(self):
+        done = self.run_suites('ffi', results(a=False, b=True), results(a=False, b=True), step='suites3')
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn('suite ffi (stage3): failing on the base too: a', done.stdout)
+        self.assertIn('--compiler /plain/stage3/cinch', self.calls.read_text())
+
+    def test_stage3_a_test_the_base_passes_fails_the_suite(self):
+        done = self.run_suites('ffi', results(a=False, b=False), results(a=False, b=True), step='suites3')
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('suite ffi (stage3): failing with the item, not on the base: b', done.stdout)
+
+    def test_stage3_and_seed_base_results_are_kept_apart(self):
+        self.run_suites('ffi', results(a=False), results(a=False))
+        done = self.run_suites('ffi', results(a=False), results(a=True), step='suites3')
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertEqual(self.base_runs(), 2)
+
+    def test_stage3_a_suite_with_no_log_fails(self):
+        (self.tree / 'tooling/run-stage-targets.sh').write_text('#!/bin/sh\necho refusing\nexit 2\n')
+        done = self.run_suites('ffi', results(a=True), step='suites3')
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('suite ffi did not run (stage3)', done.stdout)
+
+
+
+@unittest.skipUnless(shutil.which('git'), 'needs git')
+class PinNote(unittest.TestCase):
+    """CHECK's note before suites-stage3, run on a throwaway repository with two commits."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = Path(self.tmp.name)
+        git = ['git', '-C', str(self.repo), '-c', 'user.name=t', '-c', 'user.email=t@t']
+        subprocess.run(['git', 'init', '-q', str(self.repo)], check=True)
+        self.revs = []
+        for text in ('pin', 'base'):
+            subprocess.run([*git, 'commit', '-q', '--allow-empty', '-m', text], check=True)
+            self.revs.append(subprocess.run([*git, 'rev-parse', 'HEAD'], capture_output=True, text=True,
+                                            check=True).stdout.strip())
+        lines = pr.CHECK.splitlines()
+        start = next(i for i, x in enumerate(lines) if 'PIN^{{commit}}' in x)
+        self.note = '\n'.join(lines[start:start + 3]).replace('{{', '{').replace('}}', '}')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_note(self, pin, base):
+        script = f'G="git -C {self.repo}"\nSUITES=ffi\nPIN={pin}\nBASE={base}\n{self.note}\n'
+        return subprocess.run(['bash', '-c', script], capture_output=True, text=True, check=True).stdout
+
+    def test_a_base_past_the_pin_is_noted(self):
+        pin, base = self.revs
+        self.assertIn(f"from the pin's plain Stage 3 ({pin[:7]}", self.run_note(pin, base))
+
+    def test_a_base_at_the_pin_says_nothing(self):
+        self.assertEqual(self.run_note(self.revs[1], self.revs[1]), '')
+
+    def test_a_short_pin_at_the_base_says_nothing(self):
+        self.assertEqual(self.run_note(self.revs[1][:9], self.revs[1]), '')
+
+
+class LibraryArtifact(unittest.TestCase):
+    """CHECK's base-artifact step and the bootstrap gate after it, run on a throwaway repository
+    with a stub `gate` and a stub builder; the Stage 3 gates read from the script's text."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.repo, self.logs = root / 'tree', root / 'logs'
+        self.logs.mkdir()
+        self.git = ['git', '-C', str(self.repo), '-c', 'user.name=t', '-c', 'user.email=t@t']
+        subprocess.run(['git', 'init', '-q', str(self.repo)], check=True)
+        builder = self.repo / 'tooling/build_base_artifact.sh'
+        builder.parent.mkdir()
+        builder.write_text('#!/bin/sh\necho building\necho "$2/provider.json"\n')
+        builder.chmod(0o755)
+        subprocess.run([*self.git, 'add', '-A'], check=True)
+        subprocess.run([*self.git, 'commit', '-q', '-m', 'base'], check=True)
+        self.base = subprocess.run([*self.git, 'rev-parse', 'HEAD'], capture_output=True, text=True,
+                                   check=True).stdout.strip()
+        lines = pr.CHECK.splitlines()
+        start = next(i for i, x in enumerate(lines) if x == 'LIBART=')
+        end = next(i for i, x in enumerate(lines) if x.startswith('gate bootstrap-check'))
+        self.step = '\n'.join(lines[start:end + 1]).replace('{{', '{').replace('}}', '}')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_item(self, path):
+        f = self.repo / path
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text('changed\n')
+        subprocess.run([*self.git, 'add', '-A'], check=True)
+        subprocess.run([*self.git, 'commit', '-q', '-m', 'item'], check=True)
+        step = self.step.replace('{TREE}', str(self.repo)).replace('{LOGS}', str(self.logs)).replace(
+            '{SEED}', '/plain/stage3/cinch')
+        gate = ('gate() { name=$1; shift; echo "gate $name $*"; '
+                'if [ $name = base-artifact ]; then "$@" > ' + str(self.logs) + '/$name.log; fi; }\n')
+        script = f'G="git -C {self.repo}"\nBASE={self.base}\ncd {self.repo}\n{gate}{step}\n'
+        return subprocess.run(['bash', '-c', script], capture_output=True, text=True, check=True).stdout
+
+    def test_a_library_item_builds_the_artifact_and_bootstrap_reads_it(self):
+        out = self.run_item('packages/stdlib/data/bytes.cinch')
+        receipt = f'{self.repo}/build/pr-base-artifact/provider.json'
+        self.assertIn('gate base-artifact', out)
+        self.assertIn(f'--seed-stage3 /plain/stage3/cinch --library-artifact {receipt} check', out)
+
+    def test_a_runtime_item_builds_the_artifact(self):
+        self.assertIn('--library-artifact', self.run_item('seed/runtime/src/small.rs'))
+
+    def test_a_compiler_item_builds_none_and_bootstrap_reads_the_pin(self):
+        out = self.run_item('compiler/cinch/runtime-ir/array.cinch')
+        self.assertNotIn('base-artifact', out)
+        self.assertIn('--seed-stage3 /plain/stage3/cinch check', out)
+
+    def test_every_stage3_gate_of_the_item_reads_the_artifact_and_the_base_run_does_not(self):
+        for text in (pr.CHECK, pr.SUITES_GATE):
+            for line in text.splitlines():
+                if 'run-stage-targets.sh --stage 3' not in line:
+                    continue
+                if '{TREE}-base' in line:
+                    self.assertNotIn('LIBART', line)
+                else:
+                    self.assertIn('${{LIBART:+--library-artifact $LIBART}}', line)
+
+
 if __name__ == '__main__':
     unittest.main()
+
+
+@unittest.skipUnless(shutil.which('flock'), 'needs flock')
+class CacheSweep(unittest.TestCase):
+    """A check sweeps the shared cache only while no build holds it, then holds it shared."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        tooling = self.root / 'tooling'
+        tooling.mkdir()
+        (tooling / 'bootstrap.sh').write_text('#!/bin/sh\necho "gc ran"\n')
+        (tooling / 'bootstrap.sh').chmod(0o755)
+        self.lock = self.root / 'cache.lock'
+        start = pr.CHECK.index('exec 9>{CACHE}.lock')
+        end = pr.CHECK.index('flock -s 9\n', start) + len('flock -s 9\n')
+        self.script = (pr.CHECK[start:end].replace('{CACHE}', str(self.root / 'cache'))
+                       + f'flock -n -x {self.lock} true && echo "lock free" || echo "lock held"\n')
+
+    def tearDown(self):
+        shutil.rmtree(self.root)
+
+    def run_check(self):
+        return subprocess.run(['bash', '-c', self.script], cwd=self.root, capture_output=True,
+                              text=True, check=True).stdout
+
+    def test_sweeps_when_alone_and_then_holds_the_cache(self):
+        out = self.run_check()
+        self.assertIn('gc ran', out)
+        self.assertIn('lock held', out)
+
+    def test_leaves_the_sweep_while_a_build_holds_the_cache(self):
+        build = subprocess.Popen(['flock', '-s', str(self.lock), 'sleep', '5'])
+        try:
+            subprocess.run(['bash', '-c', f'until ! flock -n -x {self.lock} true; do sleep 0.1; done'],
+                           check=True, timeout=5)
+            out = self.run_check()
+        finally:
+            build.kill()
+            build.wait()
+        self.assertNotIn('gc ran', out)
+        self.assertIn('left to a later run', out)

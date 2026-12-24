@@ -1,0 +1,4 @@
+tests: a store through a borrowed Bytes parameter reaches its caller
+
+A helper that only stores into its buffer changes the caller's buffer
+in place, seen through every holder of it, on the seed and on Stage 3.

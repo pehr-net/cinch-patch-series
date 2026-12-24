@@ -1,0 +1,85 @@
+From 00df837a6db48092ee9b1a570ffcf16de474321e Mon Sep 17 00:00:00 2001
+From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 23:03:43 -0600
+Subject: [PATCH] data/bytes: load-le16-at and store-le16-at
+
+A 16-bit little-endian field (a FlatBuffers vtable entry, a keyword
+table's symbol, a length prefix in a wire format) has no access of its
+own: a program reads it as two `get-u8-at` calls, each with its own bound
+check, and joins the halves. The `-at` family has 32-, 64- and 128-bit
+loads and stores but no 16-bit pair, and packages/postgres writes its own
+`read-u16-le` for the same reason.
+
+`load-le16-at` and `store-le16-at` take the obligation of the wider `-at`
+accesses, `(0 <= i, i + 2 <= len-i64 b)`. The runtime has no access of this
+width, so each is written here, as two byte accesses under one test of
+both indices. The precondition alone does not discharge `get-u8-at`'s
+obligations (the seed asks for a branch fact at `i`, Stage 3 at
+`wrapping-add-i64 i 1`), so the test stays; it is always true under the
+precondition, and once inlined behind a caller's own bound it folds away.
+
+In a loop summing u16 fields of a 4 MB buffer at `--opt 2`, the two reads
+written in this form (one test of both indices) run 26
+instructions a field on Stage 3, against 31 for two separately guarded
+`get-u8-at` reads, the loop's own counter included in both (callgrind,
+x86-64, at 078988572).
+---
+ packages/stdlib/data/bytes.cinch | 31 +++++++++++++++++++++++++++----
+ 1 file changed, 27 insertions(+), 4 deletions(-)
+
+diff --git a/packages/stdlib/data/bytes.cinch b/packages/stdlib/data/bytes.cinch
+index 3756a35..49529f6 100644
+--- a/packages/stdlib/data/bytes.cinch
++++ b/packages/stdlib/data/bytes.cinch
+@@ -21,14 +21,16 @@ import data/hash
+ import data/list
+ import data/nat hiding (rem)
+ import prim/machine (
+-  bit-and-u32, bit-or-u64, bit-xor-u64, eq-i64, eq-u32, eq-u64, eq-u8, ge-i64, gt-i64, le-i64,
+-  lt-i64, mask-i64, ne-i64, trailing-zeros-u32, u32-to-i64, u32-to-u64, u8-to-i64, u8-to-u64,
+-  wrapping-add-i64, wrapping-i64-to-u32, wrapping-i64-to-u64, wrapping-i64-to-u8, wrapping-shl-u32,
+-  wrapping-shl-u64, wrapping-sub-i64, wrapping-sub-u32, wrapping-u64-to-i64
++  bit-and-u32, bit-or-u16, bit-or-u64, bit-xor-u64, eq-i64, eq-u32, eq-u64, eq-u8, ge-i64, gt-i64,
++  le-i64, lt-i64, mask-i64, ne-i64, trailing-zeros-u32, u32-to-i64, u32-to-u64, u8-to-i64,
++  u8-to-u16, u8-to-u64, wrapping-add-i64, wrapping-i64-to-u32, wrapping-i64-to-u64,
++  wrapping-i64-to-u8, wrapping-shl-u16, wrapping-shl-u32, wrapping-shl-u64, wrapping-shr-u16,
++  wrapping-sub-i64, wrapping-sub-u32, wrapping-u16-to-u8, wrapping-u64-to-i64
+ )
+ import prim/wide (bit-and-u128, simd-u8x16-cmpeq, simd-u8x16-movemask, simd-u8x16-splat)
+ 
+ export new, len, len-i64, get, set, get-u8, set-u8, get-u8-at, set-u8-at
++export load-le16-at, store-le16-at
+ export load-le32, store-le32, load-le32-at, store-le32-at
+ export load-le64, store-le64, load-le64-at, store-le64-at
+ export load-u128, store-u128, load-u128-at, store-u128-at
+@@ -69,6 +71,27 @@ foreign import ccall "cinch.runtime.bytesStoreU128" store-u128: (i + 16 <= len b
+ foreign import ccall "cinch.runtime.bytesLoadU128At" load-u128-at: (0 <= i, i + 16 <= len-i64 b) => (b: Bytes) -> (i: I64) -> U128
+ foreign import ccall "cinch.runtime.bytesStoreU128At" store-u128-at: (0 <= i, i + 16 <= len-i64 b) => (b: Bytes) -> (i: I64) -> U128 -> Unit
+ 
++-- `load-le16-at` and `store-le16-at`: two bytes at `i`, little-endian,
++-- with the obligation of the wider `-at` loads. The runtime has no
++-- access of this width, so each is two byte accesses under one test of
++-- both indices; the precondition makes that test true, and once inlined
++-- behind a caller's own bound it folds away, leaving one bound check
++-- where two `get-u8-at` reads would leave two.
++load-le16-at: (0 <= i, i + 2 <= len-i64 b) => (b: Bytes) -> (i: I64) -> U16
++load-le16-at b i =
++  let j = wrapping-add-i64 i 1 in
++  if 0 <= j && i < len-i64 b && j < len-i64 b then
++    bit-or-u16 (u8-to-u16 (get-u8-at b i)) (wrapping-shl-u16 (u8-to-u16 (get-u8-at b j)) 8)
++  else 0
++
++store-le16-at: (0 <= i, i + 2 <= len-i64 b) => (b: Bytes) -> (i: I64) -> U16 -> Unit
++store-le16-at b i x =
++  let j = wrapping-add-i64 i 1 in
++  if 0 <= j && i < len-i64 b && j < len-i64 b then
++    let _ = set-u8-at b i (wrapping-u16-to-u8 x) in
++    set-u8-at b j (wrapping-u16-to-u8 (wrapping-shr-u16 x 8))
++  else ()
++
+ -- `bytes-data b`: the address of the buffer's payload as a machine
+ -- word. This is how a buffer reaches the operating system: a `prim`
+ -- body or a `foreign import ccall` takes the address and the length
+-- 
+2.53.0
+

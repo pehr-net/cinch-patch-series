@@ -33,7 +33,11 @@ the hub for the next one rather than taking a gap.
 - o. 86: upstream's codemod outside upstream's tree (cinch-parquet).
 - p. 87: a `prim`'s row does not cover its `uses` rows (the effects audit).
 - q. 88: two imports exporting one short name, refused at the import line (cinch-postgres).
-- r. 89 onward: free; the hub gives the next.
+- r. 89: no tactic proves a three-term wrapping-add identity (compression's checksum lemmas).
+- s. 90: under `import X as Y`, the seed refuses X's full path as a qualifier and Stage 3
+  accepts it (workspace imports).
+- t. 91: an imported indexed type alias (`InRange`) is unknown to Stage 3 (workspace imports).
+- u. 92 onward: free; the hub gives the next.
 
 1. **`process/args` documents a call shape its type refuses.** Its doc comment in
     `packages/stdlib/effect/process.cinch` and the generated library page say "call it
@@ -514,8 +518,18 @@ the hub for the next one rather than taking a gap.
     `scratch/friction/rc.cinch`, 30 lines. The same shape as item 36, which fails to compile
     where this one runs slowly: a recursive call whose argument nests a load. *Change:* lower
     a saturated primitive in a tail call's arguments to a direct call, as the let-bound form
-    already is.
+    already is. *Patch:* `stage3/0041`. The cause was not the tail call. The load's witness
+    lets make the checker bind `direct b (wrapping-add-i64 j 4)` and `wrapping-add-i64 acc` as
+    `#argument-function` aliases. Lambda-set specialization then turned each application into
+    a direct call reading the captured arguments out of the alias's closure, so both closures
+    were built every pass. Its prefix fusion only took an imported partial applied at the head
+    of the next call. With 0041 it also takes the checker's alias of a function of the same
+    program, and finds the one application inside a strict argument. The probe's `direct`
+    went from 878.0 M to 22.4 M; every nested form (the load first, last, under `I64` or
+    `Nat` fuel, in a call to another function) costs what the let-bound form costs.
     *On 078988572, 2026-12-23:* open, smaller. tests/friction/41 at --opt 2: direct 678,774,954 instructions against let_bound 63,260,130, 10.7 times (41 times at e5cec2255).
+    `stage3/0041` is now in main's spellings and passes upstream's gates on 078988572
+    (`pr.py check 0041`, cincha, 2026-12-24); its count on main is not yet measured.
 42. **The standard library's decompressors are many times slower than the Rust crates'.**
     Decompressing every page of cinch-parquet's bench file (about 40 MB out) with Cinch's
     `Text.*` codecs, against the `parquet` crate 60.2.0 in the same process, median time
@@ -545,8 +559,21 @@ the hub for the next one rather than taking a gap.
     every hot store as the primitive with its own bound took one read from 3.454 G to 2.502 G
     instructions (a502218). The inline form is refused for a constant index (`set-le64 st 0
     ...`) and for a field projection used twice as the destination (`acc.aoffs`), which keep
-    the helpers. The hand-inlined form stays only until this is patched.
+    the helpers. The hand-inlined form stays only until this is patched. *Patch:*
+    `stage3/0042`. Borrow inference's list of builtins that consume no argument named the
+    `Bytes` reads and none of the writes, though code generation already lowers every write
+    through a borrow of the buffer. With the writes listed, the imported store helper's copy
+    loop went from 71.6 M to 37.0 M, with no reference-count calls. cinch-parquet's reader at
+    905a762, with its helpers, went from 3.454 G to 2.357 G per read (the same answer), below
+    the hand-inlined a502218's 2.502 G, which 0042 takes to 2.359 G. So the helpers can come
+    back.
     *On 078988572, 2026-12-23:* not reproduced. tests/friction/43 at --opt 2: imported 101,008,861 instructions against local 101,008,857.
+    *On 078988572, 2026-12-24:* reproduced in both forms. On main's plain Stage 3, local and
+    imported each run 100,998,469 instructions, 12,582,912 of them in `rc.dup.obj`, one dup a
+    call: on main the helper defined in the calling module pays the dup too, so the two forms
+    agree. Main's `readonly-builtin` still lists no `Bytes` write. `stage3/0042` applies to main
+    unchanged and passes upstream's gates there (`pr.py check 0042`, cincha); its count on main
+    is not yet measured.
 
 44. **`cinch pkg` ignores the documented `[[dependencies]]` array form without a word.**
     Upstream's reference 29 documents `[[dependencies]]`, but Stage 3's manifest parser (pinned
@@ -607,7 +634,7 @@ the hub for the next one rather than taking a gap.
     Block_Maximum_Size). A correctness fault: data written by Cinch cannot be read by anyone
     else. Reproduction: cinch-compression `python3 infra/run.py --zstd-reduce xml 3`
     (`triage/zstd-frame.cinch`, `triage/zstd_reduce.py`).
-    *On 078988572, 2026-12-23:* not probed here; the cinch-compression session reruns its triage.
+    *On 078988572, 2026-12-24:* open. `text/zstd` compressing all of Silesia's xml at level 3 writes a frame `zstd -t` refuses (cinch-compression triage/repro-zstd.cinch, bare Stage 3).
 50. **The standard library's zlib inflater exhausts the stack on large input.** `text/zlib`'s
     inflate, which `text/gzip`'s gzip/decode also uses, exits "cinch: exhausted: stack" on
     Silesia's dickens (10,192,446 bytes, a zlib level-6 stream from Python); `text/flate`'s
@@ -619,7 +646,7 @@ the hub for the next one rather than taking a gap.
     upstream as a problem only if Pehr sends it (`reports/`).
     Addressed by the cinch-compression port, not by a patch to the stdlib; reported
     upstream as a problem only if Pehr sends it (`reports/`).
-    *On 078988572, 2026-12-23:* superseded by the cinch-compression port. Not probed.
+    *On 078988572, 2026-12-24:* superseded by the cinch-compression port; the stdlib's failure still reproduces: inflating dickens (zlib level 6) ends "cinch: exhausted: stack", exit 73 (triage/repro-zlib.cinch, bare Stage 3).
 
 52. **`cinch pkg` resolves a path dependency against the working directory, not the manifest.**
     Reference 29 says a path source's "Directory resolved relative to the declaring manifest",
@@ -751,7 +778,7 @@ the hub for the next one rather than taking a gap.
     passes it and nothing grows (`zlib-decompress-sized`, gzip's ISIZE); conformance runs in
     batches of 32 MB. *Change:* release the replaced value where the rebuilt record drops
     its last use; the rc session owns borrow inference and stores.
-    *On 078988572, 2026-12-23:* not probed here; the reproducer is cinch-compression's `run.py leak`.
+    *On 078988572, 2026-12-24:* fixed upstream by #358 (c64a11ac4). Silesia's xml, 20 calls, bare Stage 3 (cinch-compression comp/new-base 602c5c5): growth from 1 MiB peaks at 29 MB with 0 leaked (237 MB and 120 leaked on the old pin), hint-1m at 9 MB with 0 leaked (250 MB and 120), exact-size at 14 MB with 0 leaked.
 62. **The stdlib's range UTF-8 validator is not exported.** `data/bytes/utf8`'s `invalid-from
     bs end at` validates a range in place, with 16-byte SIMD ASCII blocks, but the module
     exports only `utf8/valid` (a whole `Bytes`) and `utf8/first-invalid` (from 0), and
@@ -1001,6 +1028,17 @@ the hub for the next one rather than taking a gap.
     the new library from a manifest of old names (or from the interfaces), and qualifying or
     adding `hiding` where its renames meet, so a program it writes builds.
 
+87. **A `prim`'s effect row is not checked to cover its `uses` rows.** A `prim` with a trusted
+    body may call foreign functions named in its `uses` clause, each with a closed explicit row,
+    but nothing compares those rows with the prim's own: `} uses (time: I64 -> [IO] I64)` under
+    a pure signature compiles on both compilers, and on Stage 3 the pure function reads the
+    monotonic clock (2026-12-23). The manifest records the prim in `assumptions.primitives`
+    without its callees, so their effects appear nowhere. *Change:* a prim's row includes every
+    label of its `uses` entries, on both compilers (Stage 3 `foreign.cinch` `contained-ir`, the
+    seed's `uses` check); held/effects-soundness.md, section c3.
+    *On 078988572, 2026-12-24:* open. Rerun on cincha: the pure `prim` over the `[IO]` `uses`
+    entry still compiles.
+
 88. **Two imported modules that export one short name are refused at the import line, used or
     not.** At `078988572` `data/bytes` and `data/bytes-builder` both export `len` and `new`, and
     `data/string` exports names that `data/bytes`, `data/bytes/build`, `data/bytes-builder` and
@@ -1020,6 +1058,58 @@ the hub for the next one rather than taking a gap.
     `compiler/cinch/parse/retired`); a hidden name is gone under the qualifier too. *Change:*
     none needed now the alias form is known; a clash reported at an ambiguous bare use rather
     than at the imports would spare the files that never use the name bare.
+
+89. **No tactic proves a three-term identity of wrapping additions.** At `078988572`
+    `bv_decide` proves `wrapping-add-i64 (wrapping-add-i64 a b) c == wrapping-add-i64 a
+    (wrapping-add-i64 b c)` but not the same law over three additions, `a + ((b0 + b1) + b2) ==
+    ((a + b0) + b1) + b2` in wrapping I64; it reports "could not produce an independently
+    checked certificate for this actual Core goal: disproved: actual Core projection succeeded;
+    the checked bitvector certificate was not derived", for a goal that holds. `ring` and
+    `grind` refuse it too, since neither reads `wrapping-add-i64` as ring addition modulo 2^64.
+    It stops cinch-compression's checksum lemmas (deflate:kernel/matches-reference): Adler-32's
+    eight-byte step against eight byte steps, both sums, and mod-base's folds modulo 65521
+    (`x == fold16 x + (x >> 16) * 65521` for `x >= 0`; three folds and a subtraction landing
+    below 65521 for `x < 2^48`), all refused by all three tactics; the CRC-32 table step against
+    eight bit steps, a single XOR-and-shift identity, is proved (chatg, 2026-12-24).
+    *Workaround:* none in the language found; the lemmas stay in the proof set as stated
+    assumptions, labelled so, and conformance tests them on every zlib and gzip stream.
+    *Change:* `ring` over `wrapping-add-i64` and `wrapping-mul-i64` as the ring Z/2^64, or a
+    `bv_decide` whose certificate covers a few dozen additions.
+
+90. **Under `import X as Y`, the seed refuses X's full path as a qualifier, and Stage 3
+    accepts it.** With `import data/bytes as bytes`, writing `data/bytes/len-i64 (data/bytes/new
+    3)`: at `078988572` the seed (stage0 of the bootstrap) says "cinch: 4:11: unknown name
+    data/bytes/len-i64", and Stage 3 builds it, and the program exits 0 (chatg, 2026-12-24,
+    held/0073-evidence-whole-module-imports.md, r1). The seed matches the target path only for
+    an import that is not alias-only (`view_matches_qual` in seed/src/check.rs); Stage 3's
+    `qualified-imports` (compiler/cinch/resolve/scope.cinch) adds both the alias and the path.
+    The reference says `import mod as m` is "for qualified access only (`m/a`)", which reads as
+    the seed's behaviour. So code that one compiler accepts, the other refuses. *Change:* one
+    rule on both compilers, after upstream says which is meant.
+
+91. **Stage 3 does not know a type alias imported from the library: `InRange` is an unknown
+    type.** At `078988572`, this program is refused by Stage 3 with "bootstrap.check:3:15:
+    unknown type i.algebra$2farithmetic$2eInRange (unknown type constructor or unbound type
+    variable: ...)" and run to exit 0 by the seed (stage0), chatg, 2026-12-24:
+
+    ```cinch
+    import algebra/arithmetic
+
+    three: Int -> InRange 0 6 I64
+    three x = 3
+
+    main: Int
+    main = if three 0 == 3 then 0 else 1
+    ```
+
+    Written qualified (`import algebra/arithmetic as arithmetic`, `arithmetic/InRange`) it is
+    refused the same way. The same alias declared in the program (`type Within (lo: Int) (hi:
+    Int) a = { x: a | lo <= x && x <= hi }`) builds on both. So every library module that
+    states a result with `InRange` cannot be compiled from source by Stage 3:
+    `data/time/weekday` (reached through `text/time/duration`) stops at its line 72. Not yet
+    known: whether a plain imported alias (`data/sql/kernel`'s `TxKernelPod = U32`) or an alias
+    exported by a module of the program fails too. *Change:* Stage 3 resolves an imported
+    type alias as the seed does.
 
 ## To recheck on Stage 3
 
@@ -1044,13 +1134,3 @@ own. Each joins the log above when it reproduces there, and is dropped when it d
 
 Not carried, as they concern the seed's own build, command line, code generation or
 speed: seed log items 1, 2, 3, 4, 5, 17, 18, 20, 21, 29, 35 and 40.
-87. **A `prim`'s effect row is not checked to cover its `uses` rows.** A `prim` with a trusted
-    body may call foreign functions named in its `uses` clause, each with a closed explicit row,
-    but nothing compares those rows with the prim's own: `} uses (time: I64 -> [IO] I64)` under
-    a pure signature compiles on both compilers, and on Stage 3 the pure function reads the
-    monotonic clock (2026-12-23). The manifest records the prim in `assumptions.primitives`
-    without its callees, so their effects appear nowhere. *Change:* a prim's row includes every
-    label of its `uses` entries, on both compilers (Stage 3 `foreign.cinch` `contained-ir`, the
-    seed's `uses` check); held/effects-soundness.md, section c3.
-    *On 078988572, 2026-12-24:* open. Rerun on cincha: the pure `prim` over the `[IO]` `uses`
-    entry still compiles.

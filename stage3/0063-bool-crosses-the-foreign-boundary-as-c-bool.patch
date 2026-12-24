@@ -1,0 +1,120 @@
+From 297fdfcc9c8ddbcd719bf273fda54b4344e9ac8b Mon Sep 17 00:00:00 2001
+From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 22:03:27 -0600
+Subject: [PATCH] Pass Bool across the foreign boundary as C's bool
+
+A `Bool` parameter or result of a `foreign export` or `foreign import`
+was refused: "Bool has no C representation at the foreign boundary",
+though a prim already carries `Bool` as one unsigned byte. A library
+called from C, Rust or Python then has to spell a yes-or-no as an
+integer and compare it by hand on both sides.
+
+Classify `Bool` as a one-byte unsigned scalar, as a prim's is, which
+C spells `bool` (`i8 zeroext`). C promises only that a byte it hands
+over is zero or not, while Cinch compares Bool words, so a byte coming
+in from C (an export's argument, an import's result) is made 0 or 1
+where it becomes a word (`foreign-boundary-word`). A Bool going out is
+already 0 or 1.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ compiler/cinch/foreign.cinch              |  3 +++
+ compiler/cinch/runtime-ir/alloc.cinch     | 13 ++++++++++++-
+ compiler/cinch/runtime-ir/expr.cinch      |  6 ++++--
+ compiler/cinch/runtime-ir/post-pass.cinch |  4 ++--
+ 4 files changed, 21 insertions(+), 5 deletions(-)
+
+diff --git a/compiler/cinch/foreign.cinch b/compiler/cinch/foreign.cinch
+index 2759bf457..30b09e276 100644
+--- a/compiler/cinch/foreign.cinch
++++ b/compiler/cinch/foreign.cinch
+@@ -162,6 +162,9 @@ parameter-for word-bits abstracts aggregates ty =
+   let pb = ptr-byte-width word-bits in
+   if bool/not (valid-type ty && kind-equal (type-kind ty) KType) then Err "foreign boundary needs a closed proper carrier" else case ty of
+     UCon name KType -> if name == "Unit" then Ok (ForeignParameter ty "unit" "value" 0 1 False False)
++      -- A `Bool` crosses as C's `bool`, one unsigned byte, as a prim's does; a byte C hands
++      -- Cinch is made 0 or 1 where it becomes a word (`foreign-boundary-word`).
++      else if name == "Bool" then Ok (ForeignParameter ty "scalar" "value" 1 1 False False)
+       else (case scalar-for word-bits name of
+         Some (width, signed) -> Ok (ForeignParameter ty "scalar" "value" width width signed False)
+         None -> (case lookup-aggregate name aggregates of
+diff --git a/compiler/cinch/runtime-ir/alloc.cinch b/compiler/cinch/runtime-ir/alloc.cinch
+index 43266d72b..8e55a505c 100644
+--- a/compiler/cinch/runtime-ir/alloc.cinch
++++ b/compiler/cinch/runtime-ir/alloc.cinch
+@@ -95,7 +95,7 @@ import text/show (int-to-string, nat-to-string)
+ export ExprHooks (..), allocate, allocate-typed, allocate-typed-fields, borrowed-operand,
+   bundled-let, captures-from-patterns, closure, closure-with, concrete-ctor-descriptor, decimal,
+   demand-worker, emit-load-at, emit-memcmp-eq, emit-store-at, eval-borrow-args,
+-  foreign-pointer-check, foreign-result-word, fresh-scoped, fuse-scoped-arity, fuse-scoped-call,
++  foreign-boundary-word, foreign-pointer-check, foreign-result-word, fresh-scoped, fuse-scoped-arity, fuse-scoped-call,
+   given-uses, inline-int-mul, inline-nat-mul, match-fields-for, match-parameters-for,
+   match-pattern-with-tag, materialize-value-ptr, read-slot, request-demand, runtime-source-demand,
+   runtime-source-inline, runtime-source-worker, scalar-worker-shift, self-context-uses,
+@@ -611,6 +611,17 @@ foreign-result-word w parameter value =
+     let (ready, result) = fresh narrow "%foreign" in (insn5 ready "  " result " = zext i32 " bits " to i64", result)
+   else let (next, result) = fresh w "%foreign" in
+     (insn-parts next ["  ", result, " = ", if parameter.signed then "sext " else "zext ", ty, " ", value, " to i64"], result)
++-- | A value C hands Cinch at the foreign boundary (an export's argument, an import's
++-- result) as a word. A `Bool` crosses as a one-byte scalar, and any nonzero byte is True:
++-- C promises only that, so the word is made 0 or 1 here, as Cinch compares it.
++foreign-boundary-word: Writer -> ForeignParameter -> String -> (Writer, String)
++foreign-boundary-word w parameter value =
++  if named (parameter.parameter-type) "Bool" then
++    let (next, bit) = fresh w "%foreign" in
++    let tested = insn-parts next ["  ", bit, " = icmp ne ", foreign-llvm-type parameter, " ", value, ", 0"] in
++    let (ready, result) = fresh tested "%foreign" in
++    (insn-parts ready ["  ", result, " = zext i1 ", bit, " to i64"], result)
++  else foreign-result-word w parameter value
+ -- | Lower a checked pure scalar using the existing integer operand and result ABI bridges.
+ scalar-worker-shift: Writer -> String -> ForeignParameter -> ForeignParameter -> ForeignParameter -> String -> String -> (Writer, String)
+ scalar-worker-shift w code source count result value amount =
+diff --git a/compiler/cinch/runtime-ir/expr.cinch b/compiler/cinch/runtime-ir/expr.cinch
+index 9bf84b45d..bc37f7a7d 100644
+--- a/compiler/cinch/runtime-ir/expr.cinch
++++ b/compiler/cinch/runtime-ir/expr.cinch
+@@ -37,7 +37,7 @@ import cinch/report
+ import cinch/runtime-ir/alloc (
+   ExprHooks, allocate, allocate-typed, borrowed-operand, bundled-let, captures-from-patterns,
+   closure, closure-with, decimal, demand-worker, emit-load-at, emit-memcmp-eq, eval-borrow-args,
+-  foreign-result-word, fresh-scoped, fuse-scoped-call, given-uses, inline-int-mul, inline-nat-mul,
++  foreign-boundary-word, foreign-result-word, fresh-scoped, fuse-scoped-call, given-uses, inline-int-mul, inline-nat-mul,
+   request-demand, self-context-uses, self-values-used, shaped-allocation, simple-word-let,
+   specialize-local, static-closure-with, store-typed-slots, string-literal, symbol-literal
+ )
+@@ -757,7 +757,9 @@ foreign-call definitions locals w sp name givens args = case program-foreign-bin
+                 else (case fresh entered "%foreign" of
+                   (next, name) -> (insn-parts next ["  ", name, " = call ", if boundary then foreign-c-result result else ty, " ", llvm-object-symbol call-target, "(", join arguments, ")"], name)) in
+           let exited = if blocking then line called "  call i64 @cinch_sched_blocking_exit()" else called in
+-          if ty == "void" || result.class == "aggregate" then (exited, value) else foreign-result-word exited result value
++          if ty == "void" || result.class == "aggregate" then (exited, value)
++          else if boundary then foreign-boundary-word exited result value
++          else foreign-result-word exited result value
+ external-worker: RuntimeUnit -> Writer -> Writer
+ external-worker unit w =
+   let params = external-param-types (unit.params)
+diff --git a/compiler/cinch/runtime-ir/post-pass.cinch b/compiler/cinch/runtime-ir/post-pass.cinch
+index 2cd38ab4a..4fca50300 100644
+--- a/compiler/cinch/runtime-ir/post-pass.cinch
++++ b/compiler/cinch/runtime-ir/post-pass.cinch
+@@ -50,7 +50,7 @@ import cinch/runtime-ir/llvm (class-owner, count-line-class-obj, count-line-leaf
+ import cinch/runtime-ir/ownership (apply-words, builtin-known, count-line-class, emit-bubble-walk, external-prim-isa-mask, foreign-c-result, foreign-c-type-for, foreign-marshal-one, in-loop-locals, inline-body-shape, lookup-hints, name-listed, program-imported-borrows, typed-call, wide-refusal)
+ import cinch/runtime-ir/array (cpr-plan, analyze-worker, definition-has-non-word, definition-result-llvm, par-prefix, pattern-types, peel-arrows, plain-demand, primitive-worker-isa, value-signature)
+ import cinch/runtime-ir/foreign (csr-plan, version-present, with-versions)
+-import cinch/runtime-ir/alloc (closure, demand-worker, foreign-pointer-check, foreign-result-word, match-fields-for, match-parameters-for, request-demand, runtime-source-worker, static-closure-with)
++import cinch/runtime-ir/alloc (closure, demand-worker, foreign-boundary-word, foreign-pointer-check, match-fields-for, match-parameters-for, request-demand, runtime-source-worker, static-closure-with)
+ import cinch/runtime-ir/expr (apply-terms-class, expression)
+ import cinch/runtime-ir/tail (proof-worker-stages-named, source-tail-clauses)
+ import cinch/runtime-ir/workers (dispatch-demand, workers)
+@@ -401,7 +401,7 @@ foreign-export-arguments w parameters index = case parameters of
+     else let ty = foreign-llvm-type first in
+     let (converted, value) = if ty == "void" then (w, "0") else
+           (let (ready, safe) = fresh w "%foreign" in
+-            foreign-result-word (insn6 ready "  " safe " = freeze " ty " %c" (nat-to-string index)) first safe) in
++            foreign-boundary-word (insn6 ready "  " safe " = freeze " ty " %c" (nat-to-string index)) first safe) in
+     (case foreign-export-arguments converted rest (index + 1) of
+       (done, tail) -> (done, (if ty == "i128" then "i128" else if ty == "ptr" && foreign-pointer (base (first.parameter-type)) then "ptr" else "i64", value) : tail))
+ 
+-- 
+2.53.0
+

@@ -1,0 +1,7 @@
+tests: load-le16-at and store-le16-at
+
+Two run cases for data/bytes' 16-bit access: a read at an even, an odd
+and the last offset of a four-byte buffer gives the byte at `i` as the
+low half, and a write puts its two halves at `i` and `i + 1` and leaves
+the neighbouring bytes as they were. Both hold on the seed and on
+Stage 3.

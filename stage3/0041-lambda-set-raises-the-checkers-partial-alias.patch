@@ -1,0 +1,163 @@
+Subject: [PATCH] Lambda-set specialization raises the checker's alias of a partial call
+
+An argument that keeps witness lets, such as a bounds-checked load, makes
+the checker bind the function part of the call first, as
+`#argument-function`, and apply it inside the lets. Runtime lowering fuses
+such an alias back into one saturated call (`fuse-scoped-call`), but
+lambda-set specialization runs first. Its prefix fusion (`fuse-prefix`)
+raised an alias only when it named an imported function and was applied at
+the head of the call after it. Any other application was devirtualized
+into a direct call that reads the captured arguments back out of the
+alias's closure (`#closure-env`). So the closure was still built, and
+runtime lowering could no longer fuse it.
+
+A self tail call whose argument nests a load meets both limits:
+
+    f b j acc fuel = ... f b (wrapping-add-i64 j 4)
+      (wrapping-add-i64 acc (u32-to-i64 (bytes/load-le32-at b j))) (fuel - 1)
+
+The checker binds `f b (wrapping-add-i64 j 4)`, a function of this
+program, and `wrapping-add-i64 acc`, applied inside an argument of that
+call. Each pass then allocated the first prefix, built and applied a
+closure for the second, and counted the buffer up and down.
+
+Prefix fusion now raises a partial call of a function of this program
+when the checker bound it, and finds the one application inside a strict
+argument of a call or under an evidence wrapper. The other limits stay:
+exactly one use, never under an alternative, lambda or handler, and the
+prefix arguments are still evaluated where the alias was.
+
+Over 1,048,576 passes that loop went from 678.8 M instructions to 63.3 M
+(callgrind, opt 2), the cost of the same loop with the load bound by a
+`let` first, which this change leaves as it was.
+diff --git a/compiler/cinch/lambda-set/prefix.cinch b/compiler/cinch/lambda-set/prefix.cinch
+index b2e0daf..94d582b 100644
+--- a/compiler/cinch/lambda-set/prefix.cinch
++++ b/compiler/cinch/lambda-set/prefix.cinch
+@@ -1,5 +1,7 @@
+ import algebra/semigroup
+-import cinch/core/syntax (CIf, CLet, CLocal, CUse, CoreTerm)
++import cinch/core/syntax (
++  CApply, CApplyEff, CCast, CDischarge, CForget, CIf, CLet, CLocal, CProved, CRefine, CRequire, CUse, CoreTerm
++)
+ import cinch/lambda-set/analysis (
+   LssCtx, LssLam, LssLamKnown, LssVal, lss-bind-args-lr, lss-is-pure-spine
+ )
+@@ -8,16 +10,19 @@ import cinch/ownership (term-uses-id)
+ import cinch/partial-eval/domain (pe-has-usage-arrow, pe-rebuild-spine, pe-spine)
+ import cinch/partial-eval/online (pe-wrap-lets)
+ import data/hash-map (HashMap)
+--- Eliminate an imported partial with one exact application in a strict
+--- sequence. The prefix arguments stay at their original evaluation point.
++-- Eliminate an imported partial, or the checker's alias of a partial call,
++-- with one exact application in a strict sequence. The prefix arguments stay
++-- at their original evaluation point.
+ import data/hash-map as hash-map
+ import data/list as list
+ import text/lex/token (Span)
+ 
+ export fuse-prefix, fuse-callback
+ 
+--- Walk only through strict lets. Exactly one child may consume the local.
+--- No rewrites inside an alternative, lambda, handler or escaping value.
++-- Walk only through strict lets, evidence wrappers and the arguments of a
++-- call, which are all evaluated before it. Exactly one child may consume
++-- the local. No rewrites inside an alternative, lambda, handler or escaping
++-- value.
+ #[diverges]
+ saturate: Span -> Nat -> CoreTerm -> list/List CoreTerm -> Nat -> CoreTerm -> Option CoreTerm
+ saturate sp id worker prefix arity term = case term of
+@@ -30,30 +35,78 @@ saturate sp id worker prefix arity term = case term of
+     else case saturate sp id worker prefix arity body of
+       Some rest -> Some (CLet at ty key name sc rhs rest)
+       None -> None
++  CRequire at ty body -> case saturate sp id worker prefix arity body of
++    Some rest -> Some (CRequire at ty rest)
++    None -> None
++  CProved at ty evidence body -> case saturate sp id worker prefix arity body of
++    Some rest -> Some (CProved at ty evidence rest)
++    None -> None
++  CRefine at ty evidence body -> case saturate sp id worker prefix arity body of
++    Some rest -> Some (CRefine at ty evidence rest)
++    None -> None
++  CDischarge at ty evidence kept body -> case saturate sp id worker prefix arity body of
++    Some rest -> Some (CDischarge at ty evidence kept rest)
++    None -> None
++  CForget at ty body -> case saturate sp id worker prefix arity body of
++    Some rest -> Some (CForget at ty rest)
++    None -> None
++  CCast at ty body -> case saturate sp id worker prefix arity body of
++    Some rest -> Some (CCast at ty rest)
++    None -> None
+   _ -> case pe-spine term [] of
+     (CLocal _ _ key _ [], args) | key == id && length-nat prefix + length-nat args == arity && not (any (term-uses-id id) args) ->
+       pe-rebuild-spine sp worker (prefix <> args)
+-    _ -> None
++    _ -> saturate-argument sp id worker prefix arity term
++
++-- A call that does not apply the local itself: the one argument that
++-- consumes it, saturated in place. The callee and the other arguments keep
++-- their nodes.
++#[diverges]
++saturate-argument: Span -> Nat -> CoreTerm -> list/List CoreTerm -> Nat -> CoreTerm -> Option CoreTerm
++saturate-argument sp id worker prefix arity term = case term of
++  CApply at ty f x ->
++    if term-uses-id id x then
++      (if term-uses-id id f then None
++      else case saturate sp id worker prefix arity x of
++        Some call -> Some (CApply at ty f call)
++        None -> None)
++    else case saturate-argument sp id worker prefix arity f of
++      Some call -> Some (CApply at ty call x)
++      None -> None
++  CApplyEff at ty row f x ->
++    if term-uses-id id x then
++      (if term-uses-id id f then None
++      else case saturate sp id worker prefix arity x of
++        Some call -> Some (CApplyEff at ty row f call)
++        None -> None)
++    else case saturate-argument sp id worker prefix arity f of
++      Some call -> Some (CApplyEff at ty row call x)
++      None -> None
++  _ -> None
+ 
+ -- Raise at the call site only. Follow fully applied local forwarders
+ -- until the object table proves the entire chain stops before entry.
+--- Fuel bounds cycles. Never copy a formal into the caller.
++-- Fuel bounds cycles. Never copy a formal into the caller. A partial call
++-- of a function of this program is raised only when the checker bound it
++-- (`alias`), for the one application it made.
+ #[diverges]
+-resolve-prefix: LssCtx -> Nat -> CoreTerm -> list/List CoreTerm -> Option (CoreTerm, list/List CoreTerm, Nat)
+-resolve-prefix ctx fuel head args = case head of
++resolve-prefix: LssCtx -> Nat -> Bool -> CoreTerm -> list/List CoreTerm -> Option (CoreTerm, list/List CoreTerm, Nat)
++resolve-prefix ctx fuel alias head args = case head of
+   CUse _ ty (GlobalSymbol name) role [] | not (pe-has-usage-arrow ty) ->
+     case hash-map/lookup name (ctx.defs-info) of
+       Some info | info.eligible-target ->
+         let supplied = length-nat args in
+         if role == "external" && info.is-external && supplied > 0 && supplied < info.arity then
+           Some (head, args, info.arity)
++        else if role == "value" && alias && supplied > 0 && supplied < info.arity then
++          Some (head, args, info.arity)
+         else if role == "value" && fuel > 0 && supplied == info.arity then
+           case info.forwarding-head of
+             Some target -> case (target, args) of
+               (CLocal _ _ _ _ [], callback : rest) | lss-is-pure-spine callback ->
+                 case pe-spine callback rest of
+-                  (worker, prefix) -> resolve-prefix ctx (fuel - 1) worker prefix
+-              (CUse _ _ _ _ [], _) -> resolve-prefix ctx (fuel - 1) target args
++                  (worker, prefix) -> resolve-prefix ctx (fuel - 1) False worker prefix
++              (CUse _ _ _ _ [], _) -> resolve-prefix ctx (fuel - 1) False target args
+               _ -> None
+             None -> None
+         else None
+@@ -64,7 +117,7 @@ resolve-prefix ctx fuel head args = case head of
+ fuse-prefix: LssCtx -> Nat -> CoreTerm -> Option (CoreTerm, Nat)
+ fuse-prefix ctx nid term = case term of
+   CLet sp result-ty id binder sc rhs body | lss-is-pure-spine rhs -> case pe-spine rhs [] of
+-    (head, args) -> case resolve-prefix ctx 8 head args of
++    (head, args) -> case resolve-prefix ctx 8 (binder == "#argument-function" || binder == "#dependent-function") head args of
+       Some (worker, supplied, arity) -> case lss-bind-args-lr sp nid supplied of
+         (binds, prefix, next) ->
+           let exact = saturate sp id worker prefix arity

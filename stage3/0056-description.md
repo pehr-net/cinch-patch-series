@@ -1,5 +1,3 @@
-Resolve a constructor's proof field in an imported scheme, and report its errors at the import
-
 A module can export a type whose constructor carries a bound as an erased proof field:
 
 ```cinch
@@ -30,11 +28,9 @@ seed refuses it too.
 
 Tests: `seed/tests/imported_proof_fields.rs`, with a two-module fixture under
 `seed/tests/cinch/imported_proof_fields/`: one test reads through the imported field and runs to
-exit 0; one reads past it and expects a refusal at the reader's line. Both pass on the seed and,
-through `tooling/run-stage-targets.sh --stage 3`, on Stage 3.
+exit 0; one reads past it and expects the refusal ("`h` is evidence of ..., not of ...") at the
+reader's line, 9:29. Both pass on the seed and, through `tooling/run-stage-targets.sh --stage 3`,
+on Stage 3.
 
 Checked on `078988572`: `tooling/bootstrap.sh --seed-stage3 check` (its stages, fixed point, smokes
 and interface self-check), and `imported_proof_fields` on the seed and on Stage 3.
-
-A question for review: is placing an imported scheme's diagnostics at the import the location
-you would want, or would you rather keep the scheme's own position and add the import as a note?

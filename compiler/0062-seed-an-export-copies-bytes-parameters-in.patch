@@ -1,0 +1,205 @@
+From e5b32b5d60191919ca3c4e598bc2ff876e0e634a Mon Sep 17 00:00:00 2001
+From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 22:10:55 -0600
+Subject: [PATCH] Seed: copy an export's Bytes parameter in from C's pointer
+ and length
+
+The seed half of the Stage 3 change. `foreign_contract` classifies an
+export's `Bytes` parameter as a pointer whose role is `copied`, and the
+export entry takes it as C's pointer and length and copies them into a
+fresh `Bytes` with `cinch_bytes_from_data`, which the export consumes.
+A negative length, or a null pointer with a positive length, is the
+runtime's checked fault (exit 71).
+
+Tests: `foreign_export_copies_bytes_in` calls three exports from C,
+including two byte strings around a word and an empty one with a null
+pointer, and checks C's buffer is unchanged afterwards;
+`foreign_export_refuses_a_negative_bytes_length` expects the fault.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ seed/src/check_decls.rs                       | 22 ++++++++
+ seed/src/codegen.rs                           | 12 +++++
+ .../ffi/foreign_export_copies_bytes_in.cinch  | 48 +++++++++++++++++
+ seed/tests/ffi.rs                             | 54 +++++++++++++++++++
+ 4 files changed, 136 insertions(+)
+ create mode 100644 seed/tests/cinch/ffi/foreign_export_copies_bytes_in.cinch
+
+diff --git a/seed/src/check_decls.rs b/seed/src/check_decls.rs
+index 826e1a748..b607dd331 100644
+--- a/seed/src/check_decls.rs
++++ b/seed/src/check_decls.rs
+@@ -29851,6 +29851,28 @@ impl Checker {
+                     "a foreign export cannot have a refined parameter: C callers cannot be statically checked to satisfy Cinch preconditions; accept the plain C carrier type and validate it in Cinch",
+                 ));
+             }
++            // An export's `Bytes` parameter crosses as C's pointer and
++            // length, which the export entry copies into a fresh `Bytes`
++            // the export owns, so no C pointer reaches Cinch code.
++            if !f.is_import && matches!(param_carrier, Ty::Bytes) {
++                params.push(crate::core::AbiParam {
++                    ty: "Bytes".to_string(),
++                    class: crate::core::AbiClass::Ptr,
++                    role: "copied".to_string(),
++                    allocator: String::new(),
++                    nullable: false,
++                    width: self.ptr_bytes(),
++                    align: self.ptr_bytes(),
++                    signed: false,
++                    pointee_align: 0,
++                    by_value: false,
++                    tag: 0,
++                    fields: Vec::new(),
++                    leaves: Vec::new(),
++                    value_layout: None,
++                });
++                continue;
++            }
+             params.push(
+                 self.abi_param(&param_carrier)
+                     .map_err(|e| Error::at(f.span, e.message))?,
+diff --git a/seed/src/codegen.rs b/seed/src/codegen.rs
+index 1dcbc1c64..a5d9efcb9 100644
+--- a/seed/src/codegen.rs
++++ b/seed/src/codegen.rs
+@@ -14081,6 +14081,18 @@ fn export_entry(out: &mut String, plan: &ForeignPlan, reg: &Registry, cx: &Lower
+                 let w = c_to_word(&mut b, *s, usize_bits, &n);
+                 words.push(if s.is_wide() { freeze_at(&mut b, &w, 128) } else { freeze_word(&mut b, &w) });
+             }
++            AbiClass::Ptr if p.role == "copied" => {
++                // An export's `Bytes` argument: C's pointer and length,
++                // copied into a fresh `Bytes` the export owns. The runtime's
++                // copy faults on a negative length or a null pointer with a
++                // positive length.
++                params.push(format!("ptr {n}, i64 {n}.n"));
++                let d = b.reg();
++                b.line(&format!("{d} = ptrtoint ptr {n} to i64"));
++                let d = freeze_word(&mut b, &d);
++                let len = freeze_word(&mut b, &format!("{n}.n"));
++                words.push(rt_call(&mut b, "cinch_bytes_from_data", &[format!("i64 {d}"), format!("i64 {len}")]));
++            }
+             AbiClass::Ptr => {
+                 params.push(format!("ptr{} {n}", param_attrs(p, true)));
+                 if !p.nullable {
+diff --git a/seed/tests/cinch/ffi/foreign_export_copies_bytes_in.cinch b/seed/tests/cinch/ffi/foreign_export_copies_bytes_in.cinch
+new file mode 100644
+index 000000000..9d152f6cf
+--- /dev/null
++++ b/seed/tests/cinch/ffi/foreign_export_copies_bytes_in.cinch
+@@ -0,0 +1,48 @@
++-- An export's `Bytes` parameter is C's pointer and length, copied into a
++-- fresh `Bytes` the export owns: C keeps its buffer, and no C pointer
++-- reaches Cinch code.
++foreign import ccall "cinch.runtime.bytesLenI64" bytes-len-i64: Bytes -> I64
++foreign import ccall "cinch.runtime.bytesGetU8At" bytes-get-u8-at: Bytes -> I64 -> U8
++prim add-i64: I64 -> I64 -> I64
++  llvm {
++    %r = add i64 %0, %1
++    ret i64 %r
++  }
++prim lt-i64: I64 -> I64 -> Bool
++  llvm {
++    %c = icmp slt i64 %0, %1
++    %r = zext i1 %c to i8
++    ret i8 %r
++  }
++prim ge-i64: I64 -> I64 -> Bool
++  llvm {
++    %c = icmp sge i64 %0, %1
++    %r = zext i1 %c to i8
++    ret i8 %r
++  }
++prim u8-to-i64: U8 -> I64
++  llvm {
++    %r = zext i8 %0 to i64
++    ret i64 %r
++  }
++
++#[diverges]
++sum-from: Bytes -> I64 -> I64 -> I64
++sum-from bs i acc =
++  if ge-i64 i 0 && lt-i64 i (bytes-len-i64 bs) then
++    sum-from bs (add-i64 i 1) (add-i64 acc (u8-to-i64 (bytes-get-u8-at bs i)))
++  else acc
++
++size: Bytes -> I64
++size bs = bytes-len-i64 bs
++foreign export ccall "fix_size" size: Bytes -> I64
++
++total: Bytes -> I64
++total bs = sum-from bs 0 0
++foreign export ccall "fix_total" total: Bytes -> I64
++
++-- Two byte strings and a word between them: each pair is placed by its
++-- own index.
++weigh: Bytes -> I64 -> Bytes -> I64
++weigh a k b = add-i64 (add-i64 (total a) k) (bytes-len-i64 b)
++foreign export ccall "fix_weigh" weigh: Bytes -> I64 -> Bytes -> I64
+diff --git a/seed/tests/ffi.rs b/seed/tests/ffi.rs
+index c3c746310..f15a4504a 100644
+--- a/seed/tests/ffi.rs
++++ b/seed/tests/ffi.rs
+@@ -96,6 +96,60 @@ int main(void) {
+     );
+ }
+ 
++#[test]
++fn foreign_export_copies_bytes_in() {
++    let o = c_fixture(
++        "bytes-in",
++        r#"
++#include <stdint.h>
++#include <string.h>
++extern int64_t cinch_exit_check(int64_t);
++extern int64_t fix_size(const uint8_t *, int64_t);
++extern int64_t fix_total(const uint8_t *, int64_t);
++extern int64_t fix_weigh(const uint8_t *, int64_t, int64_t, const uint8_t *, int64_t);
++int main(void) {
++    uint8_t buf[4] = {'a', 'b', 'c', 0};
++    int code = 0;
++    if (fix_size(buf, 3) != 3) code = 1;
++    else if (fix_total(buf, 3) != 294) code = 2;
++    else if (fix_size(0, 0) != 0) code = 3;
++    else if (fix_weigh(buf, 2, 1000, buf, 3) != 1198) code = 4;
++    else if (memcmp(buf, "abc", 4) != 0) code = 5;
++    return (int)cinch_exit_check(code);
++}
++"#,
++    );
++    expect_ok(
++        "export-bytes-in",
++        common::cinch_corpus::source("ffi", "foreign_export_copies_bytes_in"),
++        &[&o],
++        0,
++    );
++}
++
++/// A negative length from C is refused by the copy, as the checked fault
++/// (exit 71), before any Cinch code runs.
++#[test]
++fn foreign_export_refuses_a_negative_bytes_length() {
++    let o = c_fixture(
++        "bytes-in-negative",
++        r#"
++#include <stdint.h>
++extern int64_t fix_size(const uint8_t *, int64_t);
++int main(void) {
++    uint8_t buf[1] = {0};
++    return (int)fix_size(buf, -1);
++}
++"#,
++    );
++    expect_ok(
++        "export-bytes-in-negative",
++        common::cinch_corpus::source("ffi", "foreign_export_copies_bytes_in"),
++        &[&o],
++        71,
++    );
++}
++
+ #[test]
+ fn foreign_export_requires_the_defined_functions_type() {
+     expect_err(
+-- 
+2.53.0
+

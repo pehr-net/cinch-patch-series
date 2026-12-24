@@ -1,7 +1,7 @@
-From d2e4e68cceb0876ef7d22d760b45cd09c25a015b Mon Sep 17 00:00:00 2001
+From 5baaff923313ee4f79e79c2ec7cffbf2d37cbd2e Mon Sep 17 00:00:00 2001
 From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
-Date: Wed, 23 Dec 2026 16:06:26 -0600
-Subject: [PATCH] crypto/ml-dsa: export the internal, external-mu and
+Date: Wed, 23 Dec 2026 22:02:32 -0600
+Subject: [PATCH 1/2] crypto/ml-dsa: export the internal, external-mu and
  HashML-DSA interfaces
 
 FIPS 204 defines four ways to sign and verify: pure ML-DSA (Algorithms 2
@@ -19,10 +19,10 @@ for HashML-DSA the hash's DER OID and PH(M)), mldsa-sign-internal computes
 mu = H(tr || M', 64), and mldsa-sign-mu takes a 64-byte mu directly; each
 then derives rho'' and runs the existing rejection loop unchanged.
 Verification is split the same way. HashML-DSA takes the digest PH(M)
-from the caller with the function that made it (MlDsaPreHash, the twelve
+from the caller with the function that made it (PreHash, the twelve
 of FIPS 204 Section 5.4) and refuses a digest of the wrong length, so the
 module imports no hash beyond SHAKE and a large message can be hashed as
-a stream. New errors: MlDsaInvalidMuSize, MlDsaInvalidDigestSize.
+a stream. New errors: InvalidMuSize, InvalidDigestSize.
 
 Pure signing and verification give the same results as before. Checked
 against every ML-DSA case in ACVP-Server v1.1.0.44 (keyGen, sigGen,
@@ -34,11 +34,11 @@ on Stage 3.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- packages/stdlib/crypto/ml-dsa.cinch | 203 ++++++++++++++++++++++++----
- 1 file changed, 176 insertions(+), 27 deletions(-)
+ packages/stdlib/crypto/ml-dsa.cinch | 207 ++++++++++++++++++++++++----
+ 1 file changed, 180 insertions(+), 27 deletions(-)
 
 diff --git a/packages/stdlib/crypto/ml-dsa.cinch b/packages/stdlib/crypto/ml-dsa.cinch
-index b061e7d..fe7d8cf 100644
+index 8e251b0..5a1210a 100644
 --- a/packages/stdlib/crypto/ml-dsa.cinch
 +++ b/packages/stdlib/crypto/ml-dsa.cinch
 @@ -3,7 +3,11 @@
@@ -54,174 +54,179 @@ index b061e7d..fe7d8cf 100644
  -- flat contiguous `Bytes` buffers (`k * 1024`, `l * 1024`, and `k * l * 1024`
  -- bytes of little-endian 32-bit coefficients reduced modulo q = 8380417, zero
  -- linked-list allocations), accelerated by multi-versioned SIMD NTT/pointwise
-@@ -26,11 +30,15 @@ import text/show (nat-to-string)
- 
- export MlDsaParameters, MlDsa44, MlDsa65, MlDsa87
+@@ -33,12 +37,20 @@ import text/show (nat-to-string)
+ export Parameters, MlDsa44, MlDsa65, MlDsa87
  export mldsa-seed-size, mldsa-public-key-size, mldsa-private-key-size, mldsa-signature-size
--export MlDsaError, MlDsaInvalidSeedSize, MlDsaInvalidPublicKey, MlDsaInvalidPrivateKey, MlDsaInvalidSignature, MlDsaInvalidRandomnessSize, MlDsaContextTooLong, MlDsaSigningFailed, mldsa-error-message
-+export MlDsaError, MlDsaInvalidSeedSize, MlDsaInvalidPublicKey, MlDsaInvalidPrivateKey, MlDsaInvalidSignature, MlDsaInvalidRandomnessSize, MlDsaInvalidMuSize, MlDsaInvalidDigestSize, MlDsaContextTooLong, MlDsaSigningFailed, mldsa-error-message
- export MlDsaPrivateKey (..), MlDsaPublicKey (..)
- export mldsa-key-from-seed, mldsa-private-key, mldsa-private-key-bytes, mldsa-private-key-parameters, mldsa-public-key-of
+ export Error, InvalidSeedSize, InvalidPublicKey, InvalidPrivateKey, InvalidSignature,
+-  InvalidRandomnessSize, ContextTooLong, SigningFailed, mldsa-error-message
++  InvalidRandomnessSize, InvalidMuSize, InvalidDigestSize, ContextTooLong, SigningFailed,
++  mldsa-error-message
+ export PrivateKey (..), PublicKey (..)
+ export mldsa-key-from-seed, mldsa-private-key, mldsa-private-key-bytes,
+   mldsa-private-key-parameters, mldsa-public-key-of
  export mldsa-public-key, mldsa-public-key-bytes, mldsa-public-key-parameters
  export mldsa-sign-deterministic, mldsa-sign-with, mldsa-verify
-+export MlDsaPreHash, MlDsaPreHashSha224, MlDsaPreHashSha256, MlDsaPreHashSha384, MlDsaPreHashSha512, MlDsaPreHashSha512t224, MlDsaPreHashSha512t256
-+export MlDsaPreHashSha3x224, MlDsaPreHashSha3x256, MlDsaPreHashSha3x384, MlDsaPreHashSha3x512, MlDsaPreHashShake128, MlDsaPreHashShake256
-+export mldsa-prehash-digest-size, mldsa-hash-sign-deterministic, mldsa-hash-sign-with, mldsa-hash-verify
-+export mldsa-message-representative, mldsa-sign-internal, mldsa-verify-internal, mldsa-sign-mu, mldsa-verify-mu
++export PreHash, PreHashSha224, PreHashSha256, PreHashSha384, PreHashSha512, PreHashSha512t224,
++  PreHashSha512t256, PreHashSha3x224, PreHashSha3x256, PreHashSha3x384, PreHashSha3x512,
++  PreHashShake128, PreHashShake256
++export mldsa-prehash-digest-size, mldsa-hash-sign-deterministic, mldsa-hash-sign-with,
++  mldsa-hash-verify
++export mldsa-message-representative, mldsa-sign-internal, mldsa-verify-internal, mldsa-sign-mu,
++  mldsa-verify-mu
  
  -- ---------------------------------------------------------------------
  -- Parameters and errors.
-@@ -127,6 +135,10 @@ data MlDsaError
-   | MlDsaInvalidSignature: MlDsaError
+@@ -135,6 +147,10 @@ data Error
+   | InvalidSignature: Error
    -- | Signing randomness must be 32 bytes; carries the supplied length.
-   | MlDsaInvalidRandomnessSize: Nat -> MlDsaError
+   | InvalidRandomnessSize: Nat -> Error
 +  -- | An external message representative mu must be 64 bytes; carries the supplied length.
-+  | MlDsaInvalidMuSize: Nat -> MlDsaError
++  | InvalidMuSize: Nat -> Error
 +  -- | A HashML-DSA digest whose length is not the pre-hash function's; carries the supplied length.
-+  | MlDsaInvalidDigestSize: Nat -> MlDsaError
++  | InvalidDigestSize: Nat -> Error
    -- | The pure ML-DSA context string exceeds 255 bytes; carries the supplied length.
-   | MlDsaContextTooLong: Nat -> MlDsaError
+   | ContextTooLong: Nat -> Error
    -- | Rejection sampling exhausted the 16-bit mask counter space.
-@@ -140,6 +152,8 @@ mldsa-error-message err = case err of
-   MlDsaInvalidPrivateKey -> "mldsa: invalid private key"
-   MlDsaInvalidSignature -> "mldsa: invalid signature"
-   MlDsaInvalidRandomnessSize n -> string-concat "mldsa: invalid randomness length " (nat-to-string n)
-+  MlDsaInvalidMuSize n -> string-concat "mldsa: invalid message representative length " (nat-to-string n)
-+  MlDsaInvalidDigestSize n -> string-concat "mldsa: invalid pre-hash digest length " (nat-to-string n)
-   MlDsaContextTooLong n -> string-concat "mldsa: context string too long: " (nat-to-string n)
-   MlDsaSigningFailed -> "mldsa: signing failed"
+@@ -148,6 +164,8 @@ mldsa-error-message err = case err of
+   InvalidPrivateKey -> "mldsa: invalid private key"
+   InvalidSignature -> "mldsa: invalid signature"
+   InvalidRandomnessSize n -> concat "mldsa: invalid randomness length " (nat-to-string n)
++  InvalidMuSize n -> concat "mldsa: invalid message representative length " (nat-to-string n)
++  InvalidDigestSize n -> concat "mldsa: invalid pre-hash digest length " (nat-to-string n)
+   ContextTooLong n -> concat "mldsa: context string too long: " (nat-to-string n)
+   SigningFailed -> "mldsa: signing failed"
  
-@@ -303,20 +317,144 @@ mldsa-sign-with sk msg ctx rnd =
-   if not (bytes-len rnd == 32) then Err (MlDsaInvalidRandomnessSize (bytes-len rnd))
+@@ -311,20 +329,144 @@ mldsa-sign-with sk msg ctx rnd =
+   if bool/not (len rnd == 32) then Err (InvalidRandomnessSize (len rnd))
    else case frame-message msg ctx of
      Err e -> Err e
 -    Ok m-prime -> case sk of
--      MlDsaPrivateKey skb k-seed s1h s2h t0h pk -> case pk of
--        MlDsaPublicKey p pkb t1h ah tr ->
+-      PrivateKey skb k-seed s1h s2h t0h pk -> case pk of
+-        PublicKey p pkb t1h ah tr ->
 -          let
--            mu-in = bytes-new (bytes-len tr + bytes-len m-prime)
--            _ = if bytes-len tr <= bytes-len mu-in then bytes-copy-range mu-in tr 0 0 (bytes-len tr) else ()
--            _ = if bytes-len tr + bytes-len m-prime <= bytes-len mu-in then bytes-copy-range mu-in m-prime (bytes-len tr) 0 (bytes-len m-prime) else ()
+-            mu-in = new (len tr + len m-prime)
+-            _ = if len tr <= len mu-in then copy-range mu-in tr 0 0 (len tr) else ()
+-            _ = if len tr + len m-prime <= len mu-in then copy-range mu-in m-prime (len tr) 0 (len m-prime) else ()
 -            mu = shake256-sum mu-in 64
--            rp-in = bytes-new 128
--            _ = if 32 <= bytes-len k-seed then bytes-copy-range rp-in k-seed 0 0 32 else ()
--            _ = bytes-copy-range rp-in rnd 32 0 32
--            _ = if 64 <= bytes-len mu then bytes-copy-range rp-in mu 64 0 64 else ()
+-            rp-in = new 128
+-            _ = if 32 <= len k-seed then copy-range rp-in k-seed 0 0 32 else ()
+-            _ = copy-range rp-in rnd 32 0 32
+-            _ = if 64 <= len mu then copy-range rp-in mu 64 0 64 else ()
 -            rho-pp = shake256-sum rp-in 64
 -          in sign-attempt sk mu rho-pp 0
 +    Ok m-prime -> mldsa-sign-internal sk m-prime rnd
 +
 +-- | The message representative mu = H(tr || M', 64) for the key's tr and a framed message M' (FIPS 204 Algorithm 7 line 6, Algorithm 8 line 7).
-+mldsa-message-representative: MlDsaPublicKey -> Bytes -> Bytes
++mldsa-message-representative: PublicKey -> Bytes -> Bytes
 +mldsa-message-representative pk m-prime = case pk of
-+  MlDsaPublicKey p pkb t1h ah tr -> representative tr m-prime
++  PublicKey p pkb t1h ah tr -> representative tr m-prime
 +
 +-- | H(tr || M', 64).
 +representative: Bytes -> Bytes -> Bytes
 +representative tr m-prime =
 +  let
-+    mu-in = bytes-new (bytes-len tr + bytes-len m-prime)
-+    _ = if bytes-len tr <= bytes-len mu-in then bytes-copy-range mu-in tr 0 0 (bytes-len tr) else ()
-+    _ = if bytes-len tr + bytes-len m-prime <= bytes-len mu-in then bytes-copy-range mu-in m-prime (bytes-len tr) 0 (bytes-len m-prime) else ()
++    mu-in = new (len tr + len m-prime)
++    _ = if len tr <= len mu-in then copy-range mu-in tr 0 0 (len tr) else ()
++    _ = if len tr + len m-prime <= len mu-in then copy-range mu-in m-prime (len tr) 0 (len m-prime) else ()
 +  in shake256-sum mu-in 64
 +
 +-- | ML-DSA.Sign_internal over a caller-framed message M' with 32 bytes of randomness, all zero for the deterministic variant (FIPS 204 Algorithm 7).
-+mldsa-sign-internal: MlDsaPrivateKey -> Bytes -> Bytes -> Result MlDsaError Bytes
++mldsa-sign-internal: PrivateKey -> Bytes -> Bytes -> Result Error Bytes
 +mldsa-sign-internal sk m-prime rnd =
-+  if not (bytes-len rnd == 32) then Err (MlDsaInvalidRandomnessSize (bytes-len rnd))
++  if bool/not (len rnd == 32) then Err (InvalidRandomnessSize (len rnd))
 +  else sign-from-mu sk (mldsa-message-representative (mldsa-public-key-of sk) m-prime) rnd
 +
 +-- | ML-DSA.Sign_internal from an external 64-byte message representative mu (FIPS 204 Algorithm 7 from line 7).
-+mldsa-sign-mu: MlDsaPrivateKey -> Bytes -> Bytes -> Result MlDsaError Bytes
++mldsa-sign-mu: PrivateKey -> Bytes -> Bytes -> Result Error Bytes
 +mldsa-sign-mu sk mu rnd =
-+  if not (bytes-len rnd == 32) then Err (MlDsaInvalidRandomnessSize (bytes-len rnd))
-+  else if not (bytes-len mu == 64) then Err (MlDsaInvalidMuSize (bytes-len mu))
++  if bool/not (len rnd == 32) then Err (InvalidRandomnessSize (len rnd))
++  else if bool/not (len mu == 64) then Err (InvalidMuSize (len mu))
 +  else sign-from-mu sk mu rnd
 +
 +-- | Derive rho'' = H(K || rnd || mu, 64) and run the rejection-sampling loop; callers check that rnd is 32 bytes and mu 64.
-+sign-from-mu: MlDsaPrivateKey -> Bytes -> Bytes -> Result MlDsaError Bytes
++sign-from-mu: PrivateKey -> Bytes -> Bytes -> Result Error Bytes
 +sign-from-mu sk mu rnd = case sk of
-+  MlDsaPrivateKey skb k-seed s1h s2h t0h pk ->
++  PrivateKey skb k-seed s1h s2h t0h pk ->
 +    let
-+      rp-in = bytes-new 128
-+      _ = if 32 <= bytes-len k-seed then bytes-copy-range rp-in k-seed 0 0 32 else ()
-+      _ = if 32 <= bytes-len rnd then bytes-copy-range rp-in rnd 32 0 32 else ()
-+      _ = if 64 <= bytes-len mu then bytes-copy-range rp-in mu 64 0 64 else ()
++      rp-in = new 128
++      _ = if 32 <= len k-seed then copy-range rp-in k-seed 0 0 32 else ()
++      _ = if 32 <= len rnd then copy-range rp-in rnd 32 0 32 else ()
++      _ = if 64 <= len mu then copy-range rp-in mu 64 0 64 else ()
 +      rho-pp = shake256-sum rp-in 64
 +    in sign-attempt sk mu rho-pp 0
 +
 +-- | A pre-hash function HashML-DSA signs under (FIPS 204 Section 5.4), with its digest length.
-+data MlDsaPreHash
++data PreHash
 +  -- | SHA-224 (FIPS 180-4), 28-byte digest.
-+  | MlDsaPreHashSha224: MlDsaPreHash
++  | PreHashSha224: PreHash
 +  -- | SHA-256 (FIPS 180-4), 32-byte digest.
-+  | MlDsaPreHashSha256: MlDsaPreHash
++  | PreHashSha256: PreHash
 +  -- | SHA-384 (FIPS 180-4), 48-byte digest.
-+  | MlDsaPreHashSha384: MlDsaPreHash
++  | PreHashSha384: PreHash
 +  -- | SHA-512 (FIPS 180-4), 64-byte digest.
-+  | MlDsaPreHashSha512: MlDsaPreHash
++  | PreHashSha512: PreHash
 +  -- | SHA-512/224 (FIPS 180-4), 28-byte digest.
-+  | MlDsaPreHashSha512t224: MlDsaPreHash
++  | PreHashSha512t224: PreHash
 +  -- | SHA-512/256 (FIPS 180-4), 32-byte digest.
-+  | MlDsaPreHashSha512t256: MlDsaPreHash
++  | PreHashSha512t256: PreHash
 +  -- | SHA3-224 (FIPS 202), 28-byte digest.
-+  | MlDsaPreHashSha3x224: MlDsaPreHash
++  | PreHashSha3x224: PreHash
 +  -- | SHA3-256 (FIPS 202), 32-byte digest.
-+  | MlDsaPreHashSha3x256: MlDsaPreHash
++  | PreHashSha3x256: PreHash
 +  -- | SHA3-384 (FIPS 202), 48-byte digest.
-+  | MlDsaPreHashSha3x384: MlDsaPreHash
++  | PreHashSha3x384: PreHash
 +  -- | SHA3-512 (FIPS 202), 64-byte digest.
-+  | MlDsaPreHashSha3x512: MlDsaPreHash
++  | PreHashSha3x512: PreHash
 +  -- | SHAKE128 (FIPS 202) with 256 bits of output.
-+  | MlDsaPreHashShake128: MlDsaPreHash
++  | PreHashShake128: PreHash
 +  -- | SHAKE256 (FIPS 202) with 512 bits of output.
-+  | MlDsaPreHashShake256: MlDsaPreHash
++  | PreHashShake256: PreHash
 +
 +-- | The last byte of the hash's OID, 2.16.840.1.101.3.4.2.n.
-+prehash-oid-last: MlDsaPreHash -> Nat
++prehash-oid-last: PreHash -> Nat
 +prehash-oid-last h = case h of
-+  MlDsaPreHashSha256 -> 1
-+  MlDsaPreHashSha384 -> 2
-+  MlDsaPreHashSha512 -> 3
-+  MlDsaPreHashSha224 -> 4
-+  MlDsaPreHashSha512t224 -> 5
-+  MlDsaPreHashSha512t256 -> 6
-+  MlDsaPreHashSha3x224 -> 7
-+  MlDsaPreHashSha3x256 -> 8
-+  MlDsaPreHashSha3x384 -> 9
-+  MlDsaPreHashSha3x512 -> 10
-+  MlDsaPreHashShake128 -> 11
-+  MlDsaPreHashShake256 -> 12
++  PreHashSha256 -> 1
++  PreHashSha384 -> 2
++  PreHashSha512 -> 3
++  PreHashSha224 -> 4
++  PreHashSha512t224 -> 5
++  PreHashSha512t256 -> 6
++  PreHashSha3x224 -> 7
++  PreHashSha3x256 -> 8
++  PreHashSha3x384 -> 9
++  PreHashSha3x512 -> 10
++  PreHashShake128 -> 11
++  PreHashShake256 -> 12
 +
 +-- | The digest length in bytes the pre-hash function gives (SHAKE128 at 256 bits, SHAKE256 at 512).
-+mldsa-prehash-digest-size: MlDsaPreHash -> Nat
++mldsa-prehash-digest-size: PreHash -> Nat
 +mldsa-prehash-digest-size h = case h of
-+  MlDsaPreHashSha224 -> 28
-+  MlDsaPreHashSha256 -> 32
-+  MlDsaPreHashSha384 -> 48
-+  MlDsaPreHashSha512 -> 64
-+  MlDsaPreHashSha512t224 -> 28
-+  MlDsaPreHashSha512t256 -> 32
-+  MlDsaPreHashSha3x224 -> 28
-+  MlDsaPreHashSha3x256 -> 32
-+  MlDsaPreHashSha3x384 -> 48
-+  MlDsaPreHashSha3x512 -> 64
-+  MlDsaPreHashShake128 -> 32
-+  MlDsaPreHashShake256 -> 64
++  PreHashSha224 -> 28
++  PreHashSha256 -> 32
++  PreHashSha384 -> 48
++  PreHashSha512 -> 64
++  PreHashSha512t224 -> 28
++  PreHashSha512t256 -> 32
++  PreHashSha3x224 -> 28
++  PreHashSha3x256 -> 32
++  PreHashSha3x384 -> 48
++  PreHashSha3x512 -> 64
++  PreHashShake128 -> 32
++  PreHashShake256 -> 64
 +
 +-- | HashML-DSA message framing: 0x01 || len(ctx) || ctx || OID || PH(M), the OID in DER, from the caller's digest PH(M) (FIPS 204 Algorithms 4 and 5).
-+frame-prehash: Bytes -> Bytes -> MlDsaPreHash -> Result MlDsaError Bytes
++frame-prehash: Bytes -> Bytes -> PreHash -> Result Error Bytes
 +frame-prehash ph ctx h =
-+  let clen = bytes-len ctx in
-+  if clen > 255 then Err (MlDsaContextTooLong clen)
-+  else if not (bytes-len ph == mldsa-prehash-digest-size h) then Err (MlDsaInvalidDigestSize (bytes-len ph))
++  let clen = len ctx in
++  if clen > 255 then Err (ContextTooLong clen)
++  else if bool/not (len ph == mldsa-prehash-digest-size h) then Err (InvalidDigestSize (len ph))
 +  else
 +    let
 +      o = 2 + clen
-+      out = bytes-new (o + 11 + bytes-len ph)
++      out = new (o + 11 + len ph)
 +      _ = put out 0 1
 +      _ = put out 1 clen
-+      _ = if 2 + clen <= bytes-len out then bytes-copy-range out ctx 2 0 clen else ()
++      _ = if 2 + clen <= len out then copy-range out ctx 2 0 clen else ()
 +      _ = put out o 6
 +      _ = put out (o + 1) 9
 +      _ = put out (o + 2) 96
@@ -233,67 +238,67 @@ index b061e7d..fe7d8cf 100644
 +      _ = put out (o + 8) 4
 +      _ = put out (o + 9) 2
 +      _ = put out (o + 10) (prehash-oid-last h)
-+      _ = if o + 11 + bytes-len ph <= bytes-len out then bytes-copy-range out ph (o + 11) 0 (bytes-len ph) else ()
++      _ = if o + 11 + len ph <= len out then copy-range out ph (o + 11) 0 (len ph) else ()
 +    in Ok out
 +
 +-- | Produce a HashML-DSA signature over the digest PH(M) the caller computed with `h`, using 32 bytes of explicit randomness (FIPS 204 Algorithm 4 from line 10).
-+mldsa-hash-sign-with: MlDsaPrivateKey -> Bytes -> Bytes -> MlDsaPreHash -> Bytes -> Result MlDsaError Bytes
++mldsa-hash-sign-with: PrivateKey -> Bytes -> Bytes -> PreHash -> Bytes -> Result Error Bytes
 +mldsa-hash-sign-with sk ph ctx h rnd =
-+  if not (bytes-len rnd == 32) then Err (MlDsaInvalidRandomnessSize (bytes-len rnd))
++  if bool/not (len rnd == 32) then Err (InvalidRandomnessSize (len rnd))
 +  else case frame-prehash ph ctx h of
 +    Err e -> Err e
 +    Ok m-prime -> mldsa-sign-internal sk m-prime rnd
 +
 +-- | Produce a deterministic HashML-DSA signature over the caller's digest PH(M) (FIPS 204 Algorithm 4 with rnd = 0^32).
-+mldsa-hash-sign-deterministic: MlDsaPrivateKey -> Bytes -> Bytes -> MlDsaPreHash -> Result MlDsaError Bytes
-+mldsa-hash-sign-deterministic sk ph ctx h = mldsa-hash-sign-with sk ph ctx h (bytes-new 32)
++mldsa-hash-sign-deterministic: PrivateKey -> Bytes -> Bytes -> PreHash -> Result Error Bytes
++mldsa-hash-sign-deterministic sk ph ctx h = mldsa-hash-sign-with sk ph ctx h (new 32)
  
  -- | One rejection-sampling iteration of ML-DSA.Sign_internal starting at mask counter kappa.
  #[diverges]
-@@ -374,9 +512,29 @@ sign-attempt sk mu rho-pp kappa = with (sub = WrappingSubI64) in case sk of
+@@ -382,9 +524,29 @@ sign-attempt sk mu rho-pp kappa = with (sub = WrappingSubI64) in case sk of
  
  -- | Verify a pure ML-DSA signature over msg and ctx (FIPS 204 Algorithms 3 and 8).
- mldsa-verify: MlDsaPublicKey -> Bytes -> Bytes -> Bytes -> Bool
+ mldsa-verify: PublicKey -> Bytes -> Bytes -> Bytes -> Bool
 -mldsa-verify pk msg ctx sig = with (sub = WrappingSubI64) in case pk of
 +mldsa-verify pk msg ctx sig = case frame-message msg ctx of
 +  Err _ -> False
 +  Ok m-prime -> mldsa-verify-internal pk m-prime sig
 +
 +-- | Verify a HashML-DSA signature over the caller's digest PH(M) computed with `h`, and ctx (FIPS 204 Algorithm 5 from line 8).
-+mldsa-hash-verify: MlDsaPublicKey -> Bytes -> Bytes -> MlDsaPreHash -> Bytes -> Bool
++mldsa-hash-verify: PublicKey -> Bytes -> Bytes -> PreHash -> Bytes -> Bool
 +mldsa-hash-verify pk ph ctx h sig = case frame-prehash ph ctx h of
 +  Err _ -> False
 +  Ok m-prime -> mldsa-verify-internal pk m-prime sig
 +
 +-- | ML-DSA.Verify_internal over a caller-framed message M' (FIPS 204 Algorithm 8).
-+mldsa-verify-internal: MlDsaPublicKey -> Bytes -> Bytes -> Bool
++mldsa-verify-internal: PublicKey -> Bytes -> Bytes -> Bool
 +mldsa-verify-internal pk m-prime sig = verify-from-mu pk (mldsa-message-representative pk m-prime) sig
 +
 +-- | ML-DSA.Verify_internal from an external 64-byte message representative mu (FIPS 204 Algorithm 8 from line 8).
-+mldsa-verify-mu: MlDsaPublicKey -> Bytes -> Bytes -> Bool
-+mldsa-verify-mu pk mu sig = if not (bytes-len mu == 64) then False else verify-from-mu pk mu sig
++mldsa-verify-mu: PublicKey -> Bytes -> Bytes -> Bool
++mldsa-verify-mu pk mu sig = if bool/not (len mu == 64) then False else verify-from-mu pk mu sig
 +
 +-- | Algorithm 8 from line 8: decode and bound-check the signature, recompute w1' and compare c-tilde.
-+verify-from-mu: MlDsaPublicKey -> Bytes -> Bytes -> Bool
++verify-from-mu: PublicKey -> Bytes -> Bytes -> Bool
 +verify-from-mu pk mu sig = with (sub = WrappingSubI64) in case pk of
-   MlDsaPublicKey p pkb t1-scaled-hat ah tr ->
--    if bytes-len ctx > 255 || not (bytes-len sig == mldsa-signature-size p) then False
-+    if not (bytes-len sig == mldsa-signature-size p) then False
+   PublicKey p pkb t1-scaled-hat ah tr ->
+-    if len ctx > 255 || bool/not (len sig == mldsa-signature-size p) then False
++    if bool/not (len sig == mldsa-signature-size p) then False
      else
        let
          clen = param-ctilde-size p
-@@ -395,15 +553,6 @@ mldsa-verify pk msg ctx sig = with (sub = WrappingSubI64) in case pk of
-         let h = bytes-new (1024 * k) in
+@@ -403,15 +565,6 @@ mldsa-verify pk msg ctx sig = with (sub = WrappingSubI64) in case pk of
+         let h = new (1024 * k) in
          if hint-bit-unpack-into sig (HintLayout hint-off (param-omega p) k) h then
            let
--            cl = bytes-len ctx
--            ml = bytes-len msg
--            mu-in = bytes-new (bytes-len tr + 2 + cl + ml)
--            _ = if bytes-len tr <= bytes-len mu-in then bytes-copy-range mu-in tr 0 0 (bytes-len tr) else ()
--            _ = put mu-in (bytes-len tr) 0
--            _ = put mu-in (bytes-len tr + 1) cl
--            _ = if bytes-len tr + 2 + cl <= bytes-len mu-in then bytes-copy-range mu-in ctx (bytes-len tr + 2) 0 cl else ()
--            _ = if bytes-len tr + 2 + cl + ml <= bytes-len mu-in then bytes-copy-range mu-in msg (bytes-len tr + 2 + cl) 0 ml else ()
+-            cl = len ctx
+-            ml = len msg
+-            mu-in = new (len tr + 2 + cl + ml)
+-            _ = if len tr <= len mu-in then copy-range mu-in tr 0 0 (len tr) else ()
+-            _ = put mu-in (len tr) 0
+-            _ = put mu-in (len tr + 1) cl
+-            _ = if len tr + 2 + cl <= len mu-in then copy-range mu-in ctx (len tr + 2) 0 cl else ()
+-            _ = if len tr + 2 + cl + ml <= len mu-in then copy-range mu-in msg (len tr + 2 + cl) 0 ml else ()
 -            mu = shake256-sum mu-in 64
              c-hat = sample-in-ball ctilde (param-tau p)
              _ = poly-ntt-at c-hat 0

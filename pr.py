@@ -30,10 +30,14 @@ cache one, since on main `afc1a8f94` its stage 0 smoke fails on Linux. Then ever
 case the item adds, through `cargo test --test cinch_corpus` on the seed and again on the
 Stage 3 it built through `tooling/run-stage-targets.sh --stage 3`, the runner AGENTS.md names,
 which wraps the compiler with its library object and runtime and sends a fixture of several
-modules through `module_build` as a program's build does; the same for every
-`seed/tests/*.rs` it adds or changes; an item that changes `tools/cinch-bootstrap`
-runs that crate's `cargo test --lib`; --lib adds the seed's `cargo test --lib`, and each
---seed-test NAME one of the seed's existing test files, both in release, since a debug test
+modules through `module_build` as a program's build does, with a base artifact built from
+the tree (`tooling/build_base_artifact.sh`, as AGENTS.md has a lane do) when the item changes
+`packages/stdlib` or `seed/runtime`, read by the bootstrap gate's Stage 3 and by every Stage 3
+gate, so Stage 3 sees the item's library rather than main's; the same for every
+`seed/tests/*.rs` it adds or changes, where a suite passes when the item fails no test that
+plain upstream passes, on the seed and on Stage 3 alike (SUITES_GATE; the tests failing on both
+are named); an item that changes `tools/cinch-bootstrap` runs that crate's `cargo test --lib`;
+--lib adds the seed's `cargo test --lib`, and each --seed-test NAME one of the seed's existing test files, both in release, since a debug test
 binary carries the whole compiler unoptimised and runs for most of an hour.
 Each gate prints its wall time. On success the branch is written as a git bundle to
 target/pr-bundles/N.bundle (the product, a few kilobytes). However the check ends, the tree's
@@ -41,7 +45,12 @@ build outputs are removed (working state, several gigabytes); upstream's `cache 
 the shared build cache under 6 GiB; and it refuses to start with less than 12 GB free.
 A check holds its lane's lock (work/pr-input-LANE.lock) from before it sends the item until
 the bundle is written; a second check in the same lane refuses at once, naming the holder, and
-exits 75. Gate logs are the lane's own, in target/pr-logs-LANE.
+exits 75. Gate logs are the lane's own, in target/pr-logs-LANE. The check runs as the
+lane's own unit, so the runner's infra/stop.py lists and stops it, and the
+lock ends with it.
+The commits a check makes carry the committer date of the item's last series commit (its
+patches and tests), so rechecking an unchanged item on the same upstream base gives the same
+hash; an item with uncommitted changes gets the check's own clock, and the check says so.
 
 --branch REF checks a branch someone else wrote, as it stands: REF names a ref of the fork's
 push-only copy (`fork/pr/0014` after `git fetch fork`), its commits from main shipped as a
@@ -119,9 +128,79 @@ def seed(stage3, stack, rev):
     return f'{tree}/build/bootstrap/stage3/cinch'
 
 
+# The suites an item adds or changes, on the seed and on Stage 3, judged against plain upstream:
+# a suite file may already fail tests on the base revision, and an item that touches it reruns the
+# whole file. A suite passes when the item fails no test the base passes; a test the base lacks
+# (one the item adds, or every test of a suite it adds) must pass, and a suite that does not run
+# fails. Base results are kept per base revision in {WORK}/pr-base-suites/BASE/KIND-SUITE.failed
+# (KIND seed or stage3; a cache: the failing test names, one per line, written whole by rename),
+# built only when the item's run has a failure, from a worktree of the base beside the check's
+# tree sharing its target directory: on the seed by cargo test, on Stage 3 by the base's own
+# run-stage-targets.sh with the plain Stage 3 SEED as its compiler. Base revisions untouched for
+# 14 days are removed. The tests failing on both are reported by name.
+SUITES_GATE = """BASES={WORK}/pr-base-suites
+failed_tests() {{
+  grep -E '^test .+ \\.\\.\\. FAILED$' "$1" | sed -E 's/^test (.+) \\.\\.\\. FAILED$/\\1/' | LC_ALL=C sort -u
+}}
+ran() {{
+  [ -f "$1" ] && grep -q '^test result: ' "$1"
+}}
+base_run_seed() {{
+  CARGO_TARGET_DIR={TREE}/seed/target cargo test --offline --manifest-path {TREE}-base/seed/Cargo.toml --test $1 > $2 2>&1 || true
+}}
+base_run_stage3() {{
+  out={TREE}-base/build/stage-targets
+  rm -rf $out
+  (cd {TREE}-base && tooling/run-stage-targets.sh --stage 3 --out $out --jobs 3 --compiler {SEED} --cargo-target {TREE}/seed/target $1) > $2.runner 2>&1 || true
+  if [ -f $out/$1.log ]; then cp $out/$1.log $2; else cp $2.runner $2; fi
+  rm -f $2.runner
+}}
+base_failed() {{
+  f=$BASES/$BASE/$1-$2.failed
+  [ -f "$f" ] && return 0
+  mkdir -p $BASES/$BASE
+  find $BASES -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {{}} + 2>/dev/null || true
+  if ! $G cat-file -e "$BASE:seed/tests/$2.rs" 2>/dev/null; then
+    : > $f.$$ && mv $f.$$ $f && return 0
+  fi
+  [ -d {TREE}-base ] || $G worktree add -q --detach {TREE}-base $BASE
+  base_run_$1 $2 $f.$$.log
+  if ! ran $f.$$.log; then
+    echo "suite $2 did not run on the base ($1); last lines:"; tail -n 20 $f.$$.log; rm -f $f.$$.log; return 1
+  fi
+  failed_tests $f.$$.log > $f.$$ && mv $f.$$ $f && rm -f $f.$$.log
+}}
+judge() {{
+  if ! ran $3; then
+    [ -f $3 ] && tail -n 40 $3; echo "suite $2 did not run ($1)"; return 1
+  fi
+  failed_tests $3 > $3.failed
+  if [ -s $3.failed ]; then
+    base_failed $1 $2 || return 1
+    both=$(LC_ALL=C comm -12 $3.failed $BASES/$BASE/$1-$2.failed | tr '\\n' ' ')
+    new=$(LC_ALL=C comm -23 $3.failed $BASES/$BASE/$1-$2.failed | tr '\\n' ' ')
+    [ -z "$both" ] || echo "suite $2 ($1): failing on the base too: $both"
+    if [ -n "$new" ]; then echo "suite $2 ($1): failing with the item, not on the base: $new"; return 1; fi
+  fi
+  echo "suite $2 ($1): $(grep -c '^test .* \\.\\.\\. ok$' $3) passed"
+}}
+suites() {{
+  for t in $SUITES; do
+    cargo test --offline --manifest-path seed/Cargo.toml --test $t > {LOGS}/suite-$t.log 2>&1 || true
+    judge seed $t {LOGS}/suite-$t.log || return 1
+  done
+}}
+suites3() {{
+  rm -rf $STO
+  tooling/run-stage-targets.sh --stage 3 --out $STO --jobs 3 ${{LIBART:+--library-artifact $LIBART}} $SUITES || true
+  for t in $SUITES; do
+    judge stage3 $t $STO/$t.log || return 1
+  done
+}}
+"""
 CHECK = """set -e
 G="git -c safe.directory=*"
-trap 'rm -rf {TREE}/build {TREE}/seed/target {TREE}/tools/*/target' EXIT
+trap 'rm -rf {TREE}/build {TREE}/seed/target {TREE}/tools/*/target {TREE}-base' EXIT
 BASE=$($G -C {WATCH} rev-parse --verify 'origin/main^{{commit}}')
 rm -rf {TREE}
 $G clone -q --shared --no-checkout {WATCH} {TREE}
@@ -129,6 +208,7 @@ cd {TREE}
 $G checkout -q -b pr/$N $BASE
 echo "base $($G log -1 --format='%h %cs' $BASE)"
 export GIT_AUTHOR_NAME="$AUTHOR" GIT_AUTHOR_EMAIL="$EMAIL" GIT_COMMITTER_NAME="$AUTHOR" GIT_COMMITTER_EMAIL="$EMAIL"
+[ -z "$DATE" ] || export GIT_AUTHOR_DATE="$DATE" GIT_COMMITTER_DATE="$DATE"
 if [ -f {INPUT}/branch.bundle ]; then
   $G fetch -q {INPUT}/branch.bundle "+$BRANCH:refs/heads/given"
   $G merge-base --is-ancestor $BASE given || {{ echo "FAIL base: the branch is not on upstream main $($G log -1 --format=%h $BASE)"; exit 1; }}
@@ -155,8 +235,13 @@ export CINCH_SHARED_CACHE={CACHE} CINCH_HEAP_LIMIT=2G CINCH_CARGO_JOBS=3 CARGO_N
 # they take a fraction of the disk.
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
 # The shared build cache is a cache: upstream's own gc keeps it under 6 GiB, whole entries,
-# least recently used first, active pins kept.
-tooling/bootstrap.sh cache gc --max-gb 6 | tail -n 1
+# least recently used first, active pins kept. It runs only while no Stage 3 build or other
+# check holds the cache (an entry it evicts, a PGO profile, may be in use); the check then
+# holds the cache shared until it ends.
+exec 9>{CACHE}.lock
+if flock -x -n 9; then tooling/bootstrap.sh cache gc --max-gb 6 | tail -n 1
+else echo "cache gc left to a later run: a build is using {CACHE}"; fi
+flock -s 9
 free=$(df --output=avail -BG {WORK} | tail -1 | tr -dc 0-9)
 [ "${{free:-0}}" -ge 12 ] || {{ echo "FAIL disk: {WORK} has ${{free:-no}} GB free, a check needs 12"; exit 1; }}
 mkdir -p {LOGS}
@@ -169,7 +254,18 @@ gate() {{
 if [ "$DOCS" = 1 ]; then
   gate diff-check $G diff --check $BASE
 else
-gate bootstrap-check tooling/bootstrap.sh --seed-stage3 {SEED} check -j 3
+# A change to the standard library or the runtime reaches a Stage 3 only through a base
+# artifact built from this tree, which its build and its tests both read, as AGENTS.md has a
+# lane do (the pinned library provider is main's). The builder compiles the base with the
+# seed, which it builds in release into seed/target, and prints the receipt as its last line.
+LIBART=
+if ! $G diff --quiet $BASE -- packages/stdlib seed/runtime; then
+  rm -rf {TREE}/build/pr-base-artifact
+  gate base-artifact tooling/build_base_artifact.sh --output {TREE}/build/pr-base-artifact \\
+    --cargo-target {TREE}/seed/target
+  LIBART=$(tail -n 1 {LOGS}/base-artifact.log)
+fi
+gate bootstrap-check tooling/bootstrap.sh --seed-stage3 {SEED} ${{LIBART:+--library-artifact $LIBART}} check -j 3
 corpus() {{
   for c in $CASES; do
     CINCH_CORPUS_CASE={TREE}/$c cargo test --offline --manifest-path seed/Cargo.toml --test cinch_corpus \\
@@ -177,26 +273,24 @@ corpus() {{
     echo "case $c held"
   done
 }}
-suites() {{
-  for t in $SUITES; do cargo test --offline --manifest-path seed/Cargo.toml --test $t || return 1; done
-}}
-[ -z "$CASES" ] || gate corpus-seed corpus
+""" + SUITES_GATE + """[ -z "$CASES" ] || gate corpus-seed corpus
 [ -z "$SUITES" ] || gate suites-seed suites
+[ -z "$SUITES" ] || grep -h "failing on the base too" {LOGS}/suites-seed.log || true
 STO={TREE}/build/stage-targets
 corpus3() {{
   for c in $CASES; do
     rm -rf $STO
-    CINCH_CORPUS_CASE={TREE}/$c tooling/run-stage-targets.sh --stage 3 --out $STO --jobs 3 --filter one_corpus_case cinch_corpus \
+    CINCH_CORPUS_CASE={TREE}/$c tooling/run-stage-targets.sh --stage 3 --out $STO --jobs 3 ${{LIBART:+--library-artifact $LIBART}} --filter one_corpus_case cinch_corpus \
       || {{ tail -n 40 $STO/cinch_corpus.log; echo "case $c failed"; return 1; }}
     echo "case $c held"
   done
 }}
-suites3() {{
-  rm -rf $STO
-  tooling/run-stage-targets.sh --stage 3 --out $STO --jobs 3 $SUITES || {{ tail -n 40 $STO/*.log; return 1; }}
-}}
 [ -z "$CASES" ] || gate corpus-stage3 corpus3
+if [ -n "$SUITES" ] && [ "$($G rev-parse --verify -q "$PIN^{{commit}}")" != "$BASE" ]; then
+  echo "note: Stage 3 base results come from the pin's plain Stage 3 ($($G rev-parse --short "$PIN" 2>/dev/null || echo $PIN)) with the tests of base $($G rev-parse --short $BASE)"
+fi
 [ -z "$SUITES" ] || gate suites-stage3 suites3
+[ -z "$SUITES" ] || grep -h "failing on the base too" {LOGS}/suites-stage3.log || true
 [ "$LIB" = 1 ] && gate seed-lib cargo test --offline --release --manifest-path seed/Cargo.toml --lib
 for t in $SEEDTESTS; do gate seed-test-$t cargo test --offline --release --manifest-path seed/Cargo.toml --test $t --no-fail-fast; done
 $G diff --quiet $BASE -- tools/cinch-bootstrap || gate crate-lib cargo test --offline --manifest-path tools/cinch-bootstrap/Cargo.toml --lib
@@ -251,6 +345,21 @@ def item(n):
     if not patches:
         sys.exit(f'no patch numbered {n} in main, stage3 or compiler')
     return patches, tests
+
+
+def item_date(patches, tests):
+    """The date a check gives the commits it makes: the committer date of the last series commit
+    touching the item's patches or tests, so a recheck of an unchanged item on the same upstream
+    base makes the same commits, and the hash approved is the hash checked, whichever check it
+    came from. An item with uncommitted changes gets no fixed date (the check's own clock), since
+    its hash will not be reproduced."""
+    paths = [str(p.relative_to(REPO)) for p in patches] + ([str(tests.relative_to(REPO))] if tests.is_dir() else [])
+    git = ['git', '-C', str(REPO)]
+    dirty = subprocess.run([*git, 'status', '--porcelain', '--', *paths], capture_output=True, text=True, check=True).stdout
+    if dirty.strip():
+        return ''
+    return subprocess.run([*git, 'log', '-1', '--format=%cI', '--', *paths],
+                          capture_output=True, text=True, check=True).stdout.strip()
 
 
 def pack(patches, tests):
@@ -311,21 +420,24 @@ def main():
             info.size = len(bundle)
             tar.addfile(info, io.BytesIO(bundle))
         payload, branch = buf.getvalue(), ref
+        date = ''
         print('branch:', args.branch, ref)
     else:
         patches, tests = item(n)
         print('item:', ', '.join(f'{p.parent.name}/{p.name}' for p in patches), '+ tests' if tests.is_dir() else '(no tests)')
         payload, branch = pack(patches, tests), ''
+        date = item_date(patches, tests)
+        print('date:', date or "none fixed: the item has uncommitted changes, so this check's commits will not be reproduced")
     put = f'rm -rf {INPUT} && install -d -o cinch -g cinch {INPUT} && sudo -u cinch tar -xz --no-same-owner -C {INPUT}'
     author, email = conf.PR['author']
     compiler = seed(stage3, stack, conf.CINCH['commit'])
     print('seed:', compiler)
     script = CHECK.format(TREE=TREE, WATCH=stage3.WATCH, INPUT=INPUT, CACHE=stage3.CACHE, LOGS=f'{sandbox.TARGET}/pr-logs{sandbox.LANE}',
                           BUNDLES=BUNDLES, WORK=sandbox.WORK, SEED=compiler)
-    head = f'N={n}\nSEEDTESTS={shlex.quote(" ".join(args.seed_test))}\nLIB={int(args.lib)}\nDOCS={int(n.startswith("d"))}\nAUTHOR={shlex.quote(author)}\nEMAIL={shlex.quote(email)}\nBRANCH={shlex.quote(branch)}\n'
+    head = f'N={n}\nSEEDTESTS={shlex.quote(" ".join(args.seed_test))}\nLIB={int(args.lib)}\nDOCS={int(n.startswith("d"))}\nAUTHOR={shlex.quote(author)}\nEMAIL={shlex.quote(email)}\nBRANCH={shlex.quote(branch)}\nDATE={shlex.quote(date)}\nPIN={shlex.quote(conf.CINCH['commit'])}\n'
     holder = (f'pr.py check {n} from {socket.gethostname()}:{REPO}, pid {os.getpid()}, '
               f'since {time.strftime("%Y-%m-%d %H:%M:%S %Z")}')
-    line = guarded(f'{INPUT}.lock', holder, put, sandbox.unit(sandbox.BUILD, head + script))
+    line = guarded(f'{INPUT}.lock', holder, put, sandbox.unit(sandbox.BUILD, head + script, owned=True))
     code = hosts.ssh(stack, 'sudo bash -c ' + shlex.quote(line), input=payload).returncode
     sys.exit(code)
 
