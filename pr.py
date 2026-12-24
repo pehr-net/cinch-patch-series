@@ -37,6 +37,9 @@ gate, so Stage 3 sees the item's library rather than main's; the same for every
 `seed/tests/*.rs` it adds or changes, where a suite passes when the item fails no test that
 plain upstream passes, on the seed and on Stage 3 alike (SUITES_GATE; the tests failing on both
 are named); an item that changes `tools/cinch-bootstrap` runs that crate's `cargo test --lib`;
+the series' refusal corpus, `refuse/`, goes through the same Stage 3 runner, every case but
+those whose `-- needs:` line names another item, so a refusal a build should make and does not
+fails the check;
 --lib adds the seed's `cargo test --lib`, and each --seed-test NAME one of the seed's existing test files, both in release, since a debug test
 binary carries the whole compiler unoptimised and runs for most of an hour.
 Each gate prints its wall time. On success the branch is written as a git bundle to
@@ -289,6 +292,23 @@ corpus3() {{
 if [ -n "$SUITES" ] && [ "$($G rev-parse --verify -q "$PIN^{{commit}}")" != "$BASE" ]; then
   echo "note: Stage 3 base results come from the pin's plain Stage 3 ($($G rev-parse --short "$PIN" 2>/dev/null || echo $PIN)) with the tests of base $($G rev-parse --short $BASE)"
 fi
+# The series' refusal corpus (refuse/): each case this item's build can be held to, through
+# the same runner, measuring the item's commit with the one copied case beside it. A case naming
+# another item on its `-- needs:` line waits for that item.
+refuse3() {{
+  d=seed/tests/cinch/series_refuse
+  for c in $(find {INPUT}/refuse -name '*.cinch' | sort); do
+    needs=$(grep -m1 '^-- needs:' $c | sed 's/^-- needs://')
+    other=""; for k in $needs; do [ "$k" = "$N" ] || other="$other $k"; done
+    [ -z "$other" ] || {{ echo "case $c awaits$other"; continue; }}
+    rm -rf $d $STO; mkdir -p $d; cp $c $d/
+    CINCH_CORPUS_CASE={TREE}/$d/$(basename $c) tooling/run-stage-targets.sh --allow-dirty --stage 3 --out $STO --jobs 3 ${{LIBART:+--library-artifact $LIBART}} --filter one_corpus_case cinch_corpus \
+      || {{ tail -n 40 $STO/cinch_corpus.log; rm -rf $d; echo "case $c failed"; return 1; }}
+    echo "case $c held"
+  done
+  rm -rf $d
+}}
+[ -d {INPUT}/refuse ] && gate refuse-stage3 refuse3
 [ -z "$SUITES" ] || gate suites-stage3 suites3
 [ -z "$SUITES" ] || grep -h "failing on the base too" {LOGS}/suites-stage3.log || true
 [ "$LIB" = 1 ] && gate seed-lib cargo test --offline --release --manifest-path seed/Cargo.toml --lib
@@ -372,6 +392,7 @@ def pack(patches, tests):
             info = tarfile.TarInfo(f'messages/{stem}.txt')
             info.size = len(data)
             tar.addfile(info, io.BytesIO(data))
+        tar.add(REPO / 'refuse', 'refuse', filter=lambda t: t if t.isdir() or t.name.endswith('.cinch') else None)
         if tests.is_dir():
             tar.add(tests, 'tests/tree', filter=lambda t: None if t.name.endswith('MESSAGE') else t)
             data = with_trailer((tests / 'MESSAGE').read_text()).encode()

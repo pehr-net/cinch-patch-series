@@ -1,0 +1,11 @@
+-- expect: check
+-- needs: 0058
+-- The control: the same promise, stated as an assumption the manifest records.
+import data/core
+import data/machine
+
+#[trust-contract("the runtime clamps the reading to 0..=i64::MAX")]
+foreign import ccall "cinch_clock_monotonic_ns" monotonic: [IO] InRange 0 9223372036854775807 I64
+
+main: Int
+main = 0
