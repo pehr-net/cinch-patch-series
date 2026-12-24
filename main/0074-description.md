@@ -68,4 +68,9 @@ arithmetic.
 Checked on main `078988572` (x86-64 Linux):
 - `tooling/bootstrap.sh --seed-stage3 check`;
 - the three tests through `cargo test` on the seed;
-- the same on Stage 3 through `tooling/run-stage-targets.sh --stage 3`.
+- the same on Stage 3 through `tooling/run-stage-targets.sh --stage 3`;
+- the tests alone on `078988572`, without the change: `nat_from_i64_wrapper_tags_in_place`
+  fails on Stage 3 (`tests/attributes.rs:456`), where the wrapper's body is
+  `%v0 = call i64 @cinch_nat_from_i64(i64 %arg0)` and nothing else, and passes on the seed,
+  whose `nat_from_i64_word` already tags in place below `2^63 - 1`. The corpus cases pass there
+  on both: they hold the conversion exact, which it was before.
