@@ -50,6 +50,6 @@ pinned library provider, which predates this change. To see it here, build a bas
 this tree with `tooling/build_base_artifact.sh` and pass its receipt as `--library-artifact` to
 `tooling/bootstrap.sh build --stage 3` and to `tooling/run-stage-targets.sh`.
 
-Checked at `078988572` on x86-64 Linux: `tooling/bootstrap.sh check` passes; the new test fails
-without the change and passes with it; and the program, on Stage 3 with a base artifact built as
-above, exits 0 without the change and 1 with it.
+Checked at `078988572` on x86-64 Linux: `tooling/bootstrap.sh check` passes with a base artifact
+built from this tree; the new test fails without the change and passes with it; and the program,
+on Stage 3 with a base artifact built as above, exits 0 without the change and 1 with it.
