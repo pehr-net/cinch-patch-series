@@ -98,16 +98,10 @@ change.
 The proof decides the access and is not recorded in Core as a certificate, as a
 subtraction's is: an index is not an operation `refresh-certificates` re-proves.
 
-An index bounded by a branch (`if i < 4 then fixedArrayGet a i else 0`) is accepted, since the
-branch's fact is in scope. That is the seed's rule for every operation obligation, and the
-seed takes the branch for a `Nat` index. For a `Usize` index the seed refuses the same branch,
-though its comparison facts cover machine integers (`fact_numeric`); that is a gap in the
-seed, outside this change, so the branch case uses a `Nat` index.
-
-The tests are nine cases in `seed/tests/cinch/fixed_array_index`. Each accessor with an
+The tests are eight cases in `seed/tests/cinch/fixed_array_index`. Each accessor with an
 unbounded index is refused, as is a read under `i <= 4` on a four-element array. Literals 0
-and 3 run, literal 4 is refused, an index bounded by the caller's precondition `(i < 4) =>`
-runs at 3, and so does a `Nat` index under `if i < 4`. Each case holds on the seed and on
-Stage 3.
+and 3 run, literal 4 is refused, and an index bounded by the caller's precondition `(i < 4) =>`
+runs at 3. Each case holds on the seed and on Stage 3. Stage 3 also accepts a `Usize` index
+under `if i < 4`, which the seed refuses, so no case uses that form.
 
 CHECKS

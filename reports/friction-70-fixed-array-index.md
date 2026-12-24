@@ -129,10 +129,12 @@ uncaught (programs: the pull-request description):
 | 4 | not 7, exit 3; valgrind: conditional jump on an uninitialised value | sum 0, exit 0; valgrind silent |
 | 16 | not 7, exit 3; valgrind silent | sum 0, exit 0; valgrind silent |
 
-With 0057 both are refused at the index. The seed refuses both, and also every
-branch-guarded index (`if i < 4 then fixedArrayGet a i`); it accepts a literal or a
-precondition only. Stage 3 with 0057 accepts the branch form, which the pull request asks
-about.
+With 0057 both are refused at the index. The seed refuses both. An index under
+`if i < 4` is accepted by Stage 3 with 0057, and by the seed when it is a `Nat`; the seed
+refuses a `Usize` one. That is not particular to FixedArray: with a function that requires
+`(i < 4) =>` called under `if i < 4`, plain upstream's seed accepts `i` as `Nat`, `U64` or
+`I64` (exit 0) and refuses `Usize` (exit 1, "no evidence for `i < 4` is in scope here"). The
+seed's refusal of `Usize` branch facts is a separate finding, not part of 0057.
 
 ## e. Tests that mark the edge of the working zone
 
