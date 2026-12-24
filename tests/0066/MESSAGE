@@ -1,0 +1,7 @@
+tests: a runtime intrinsic that reaches the OS is declared with [IO]
+
+Five intrinsics, one from each family that reaches the operating system
+(the environment, files, sockets, processes, entropy), declared under
+their former pure contract are refused on both compilers with the words
+both use; the environment read declared with `[IO]` runs under an `[IO]`
+`main`, and `bytesEq`, which reaches nothing, is still declared pure.

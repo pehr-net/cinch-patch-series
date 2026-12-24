@@ -1,0 +1,6 @@
+-- expect: run 7
+-- Friction 12: a library module whose proof mentions an imported function builds.
+import fixture/seven
+
+main: Int
+main = seven

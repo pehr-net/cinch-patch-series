@@ -7,21 +7,25 @@ gates on the VM, and bring it to the push-only copy of the fork on the workstati
     python3 pr.py check dN          # documentation patch N (docs/N-*.patch)
     python3 pr.py check N --branch fork/pr/N   # a branch as the fork holds it
 
-An item is everything numbered N: `stage3/N-*.patch` and `compiler/N-*.patch`
-(a pair, one change to each compiler), each committed with its own message, then
+An item is everything numbered N: `main/N-*.patch` where the item has a form rebased onto
+upstream main (the pin's forms stay in stage3/ and compiler/ for the series build), else
+`stage3/N-*.patch` and `compiler/N-*.patch` (a pair, one change to each compiler), each
+committed with its own message, then
 `tests/N/`, laid out as upstream's tree (`seed/tests/cinch/<suite>/<case>.cinch`),
 committed with the message in its `MESSAGE` file. A documentation item, `dN`, is
 `docs/N-*.patch` alone, and its only gate is that it applies and passes
-`git diff --check`. Authorship and trailer: the private runner's conf.PR.
+`git diff --check`. Authorship and trailer: the runner's conf.PR.
 
-Runs from this checkout, with the private runner's scripts and conf (this repository's conf.INFRA).
+Runs from this checkout, with the scripts and settings of the private runner whose checkout
+CINCH_SERIES_RUNNER names: its infra/ holds hosts.py, sandbox.py, stage3.py and conf.py.
 
 check runs in the build sandbox, with no network: it clones upstream main from the --watch
-clone into work/cinch-pr (working state, replaced by the next check), commits the item on
+clone into work/cinch-pr-LANE (working state, replaced by the lane's next check; one check per lane at a time), commits the item on
 branch pr/N, and runs the gates upstream's AGENTS.md asks of a lane: `tooling/bootstrap.sh
 --seed-stage3 SEED check` (stages 2 and 3 from an earlier Stage 3, their fixed point, smokes
-and the interface self-check). SEED is plain main's Stage 3 from the private runner's `infra/stage3.py build`, in
-work/cinch-stage3, standing in for upstream's cached N-1: a cold check never passes here to
+and the interface self-check). SEED is plain main's Stage 3 from the runner's `infra/stage3.py build`: the lane's
+own work/cinch-stage3-LANE when it holds a whole Stage 3, else the main lane's work/cinch-stage3
+when that is whole at the pin, read only (stage3.py's plain_tree; the check prints which), standing in for upstream's cached N-1: a cold check never passes here to
 cache one, since on main `afc1a8f94` its stage 0 smoke fails on Linux. Then every
 case the item adds, through `cargo test --test cinch_corpus` on the seed and again on the
 Stage 3 it built through `tooling/run-stage-targets.sh --stage 3`, the runner AGENTS.md names,
@@ -35,6 +39,11 @@ Each gate prints its wall time. On success the branch is written as a git bundle
 target/pr-bundles/N.bundle (the product, a few kilobytes). However the check ends, the tree's
 build outputs are removed (working state, several gigabytes); upstream's `cache gc` keeps
 the shared build cache under 6 GiB; and it refuses to start with less than 12 GB free.
+A check holds its lane's lock (work/pr-input-LANE.lock) from before it sends the item until
+the bundle is written; a second check in the same lane refuses at once, naming the holder, and
+exits 75. Gate logs are the lane's own, in target/pr-logs-LANE. The check runs as the
+lane's own unit, so the runner's infra/stop.py lists and stops it, and the
+lock ends with it.
 
 --branch REF checks a branch someone else wrote, as it stands: REF names a ref of the fork's
 push-only copy (`fork/pr/0014` after `git fetch fork`), its commits from main shipped as a
@@ -48,32 +57,69 @@ import io
 import re
 import os
 import shlex
+import socket
 import subprocess
 import sys
 import tarfile
-import importlib.util
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent
+# The runner checkout whose infra/ supplies the scripts a check runs through (hosts, sandbox,
+# stage3) and their settings (conf, with PR: authorship, trailer and the fork's push-only copy).
+RUNNER = 'CINCH_SERIES_RUNNER'
 
 
-def _series_conf():
-    'This repository\'s conf.py, under a name of its own: `conf` is the private runner\'s.'
-    spec = importlib.util.spec_from_file_location('series_conf', REPO / 'conf.py')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+def runner():
+    """Import the runner's modules from $CINCH_SERIES_RUNNER/infra into this module, and the
+    places on the VM that follow from its sandbox. Only check and take need them, so the item
+    logic and its tests run without a runner."""
+    global conf, hosts, sandbox, stage3, TREE, INPUT, BUNDLES  # noqa: PLW0603
+    root = os.environ.get(RUNNER)
+    if not root:
+        sys.exit(f'{RUNNER}: set it to the runner checkout whose infra/ holds hosts.py, sandbox.py, stage3.py and conf.py')
+    sys.path.insert(0, str(Path(root).expanduser().resolve() / 'infra'))
+    import conf  # noqa: PLC0415
+    import hosts  # noqa: PLC0415
+    import sandbox  # noqa: PLC0415
+    import stage3  # noqa: PLC0415
+    # One tree, input and bundle folder per lane (the runner checkout pr.py runs through), so
+    # checks from different lanes on one machine never share files. Two checks from one lane still do.
+    TREE = f'{sandbox.WORK}/cinch-pr{sandbox.LANE}'
+    INPUT = f'{sandbox.WORK}/pr-input{sandbox.LANE}'
+    BUNDLES = f'{sandbox.TARGET}/pr-bundles{sandbox.LANE}'
+
+# A check holds its lane's lock on the VM from before it writes the lane's input until its bundle
+# is written (the run line returns), so a second check in the same lane can never replace the
+# first one's input or tree. The second refuses at once, naming the holder, rather than wait an
+# hour unseen; BUSY is its exit status. The lock is fd 7 of the shell that runs PUT and RUN, so
+# it ends with that shell: when the check ends, or when the workstation's ssh is cut.
+BUSY = 75
+GUARD = """exec 7>>{LOCK}
+if ! flock -n 7; then
+  echo "busy: a check already holds this lane: $(cat {LOCK}.holder 2>/dev/null || echo 'unknown holder')"
+  exit {BUSY}
+fi
+printf '%s\\n' {HOLDER} > {LOCK}.holder
+{PUT}
+{RUN}"""
 
 
-sys.path.insert(0, str((REPO / _series_conf().INFRA).resolve() / "infra"))
-import conf  # noqa: E402 - the private runner's, found through conf.INFRA
-import hosts  # noqa: E402
-import sandbox  # noqa: E402
-import stage3  # noqa: E402
+def guarded(lock, holder, put, run):
+    """GUARD's shell text: take `lock` (refusing if it is held), name `holder` beside it, run
+    `put` (which reads the item from stdin) and then `run`, holding the lock until `run` ends."""
+    return GUARD.format(LOCK=shlex.quote(lock), HOLDER=shlex.quote(holder), BUSY=BUSY,
+                        PUT=f'{put} || {{ echo "could not send the item"; exit 1; }}', RUN=run)
 
-TREE = f'{sandbox.WORK}/cinch-pr'
-INPUT = f'{sandbox.WORK}/pr-input'
-BUNDLES = f'{sandbox.TARGET}/pr-bundles'
+
+def seed(stage3, stack, rev):
+    """The SEED compiler for a check: the plain Stage 3 tree stage3.py chooses for this lane at
+    `rev` (the lane's own, or the main lane's read only), or the lane's own tree with a runner
+    whose stage3.py has no choice to make."""
+    choose = getattr(stage3, 'plain_tree', None)
+    tree = choose(stack, rev) if choose else stage3.TREE
+    return f'{tree}/build/bootstrap/stage3/cinch'
+
 
 CHECK = """set -e
 G="git -c safe.directory=*"
@@ -200,10 +246,12 @@ def item(n):
         if not patches:
             sys.exit(f'no patch numbered {n[1:]} in docs')
         return patches, REPO / 'tests' / n
-    patches = sorted([*(REPO / 'stage3').glob(f'{n}-*.patch'), *(REPO / 'compiler').glob(f'{n}-*.patch')])
+    patches = sorted((REPO / 'main').glob(f'{n}-*.patch'))
+    if not patches:
+        patches = sorted([*(REPO / 'stage3').glob(f'{n}-*.patch'), *(REPO / 'compiler').glob(f'{n}-*.patch')])
     tests = REPO / 'tests' / n
     if not patches:
-        sys.exit(f'no patch numbered {n} in stage3 or compiler')
+        sys.exit(f'no patch numbered {n} in main, stage3 or compiler')
     return patches, tests
 
 
@@ -227,8 +275,9 @@ def pack(patches, tests):
 
 
 def main():
+    runner()
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    ap.add_argument('step', choices=('check', 'take'), help='check writes work/cinch-pr and a bundle on the VM; take fetches it here')
+    ap.add_argument('step', choices=('check', 'take'), help='check writes work/cinch-pr-LANE and a bundle on the VM; take fetches it here')
     ap.add_argument('n', help='the item number, as in the patch file names (0013)')
     ap.add_argument('--lib', action='store_true', help="check: also run the seed's cargo test --lib, in release")
     ap.add_argument('--branch', metavar='REF',
@@ -269,14 +318,18 @@ def main():
         patches, tests = item(n)
         print('item:', ', '.join(f'{p.parent.name}/{p.name}' for p in patches), '+ tests' if tests.is_dir() else '(no tests)')
         payload, branch = pack(patches, tests), ''
-    put = f'sudo rm -rf {INPUT} && sudo install -d -o cinch -g cinch {INPUT} && sudo -u cinch tar -xz --no-same-owner -C {INPUT}'
-    if hosts.ssh(stack, put, input=payload).returncode:
-        sys.exit(f'could not send the item to {stack}')
+    put = f'rm -rf {INPUT} && install -d -o cinch -g cinch {INPUT} && sudo -u cinch tar -xz --no-same-owner -C {INPUT}'
     author, email = conf.PR['author']
-    script = CHECK.format(TREE=TREE, WATCH=stage3.WATCH, INPUT=INPUT, CACHE=stage3.CACHE, LOGS=f'{sandbox.TARGET}/pr-logs',
-                          BUNDLES=BUNDLES, WORK=sandbox.WORK, SEED=f'{stage3.TREE}/build/bootstrap/stage3/cinch')
+    compiler = seed(stage3, stack, conf.CINCH['commit'])
+    print('seed:', compiler)
+    script = CHECK.format(TREE=TREE, WATCH=stage3.WATCH, INPUT=INPUT, CACHE=stage3.CACHE, LOGS=f'{sandbox.TARGET}/pr-logs{sandbox.LANE}',
+                          BUNDLES=BUNDLES, WORK=sandbox.WORK, SEED=compiler)
     head = f'N={n}\nSEEDTESTS={shlex.quote(" ".join(args.seed_test))}\nLIB={int(args.lib)}\nDOCS={int(n.startswith("d"))}\nAUTHOR={shlex.quote(author)}\nEMAIL={shlex.quote(email)}\nBRANCH={shlex.quote(branch)}\n'
-    sys.exit(hosts.ssh(stack, sandbox.unit(sandbox.BUILD, head + script)).returncode)
+    holder = (f'pr.py check {n} from {socket.gethostname()}:{REPO}, pid {os.getpid()}, '
+              f'since {time.strftime("%Y-%m-%d %H:%M:%S %Z")}')
+    line = guarded(f'{INPUT}.lock', holder, put, sandbox.unit(sandbox.BUILD, head + script, owned=True))
+    code = hosts.ssh(stack, 'sudo bash -c ' + shlex.quote(line), input=payload).returncode
+    sys.exit(code)
 
 
 if __name__ == '__main__':

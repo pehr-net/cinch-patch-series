@@ -1,0 +1,929 @@
+Subject: [PATCH] seed: a runtime intrinsic that reaches the OS carries [IO] in its contract
+
+The seed's half of the change of the same name, for the series' seed
+build: the same library, package and compiler declarations as the Stage 3
+half, so a seed built from this directory alone admits its own standard
+library. `prim_scheme` gives the intrinsics that reach the operating
+system (every `Net`, `Pty` and `Proc` operation but `processArg`, which
+reads the runtime's own argument vector, and the file, environment,
+signal and entropy members of `PlatformOp`) `[IO]` on their last arrow,
+so the declaration check's exact comparison refuses a declaration without
+it, and one whose last arrow carries no `IO` is refused in the words Stage
+3 uses. The corpus fixtures that declared one of them pure declare
+`[IO]`, and the range-facts case that calls `randomBytes` from `main`
+gives `main` the row.
+diff --git a/compiler/cinch/bench-runner.cinch b/compiler/cinch/bench-runner.cinch
+index 2fa26c6..808d39f 100644
+--- a/compiler/cinch/bench-runner.cinch
++++ b/compiler/cinch/bench-runner.cinch
+@@ -80,7 +80,7 @@ import text/scan (
+ )
+ import text/show (int-to-string, nat-to-string)
+ 
+-foreign import ccall "cinch.runtime.fsMkdir" bench-fs-mkdir: Bytes -> Bool -> I64
++foreign import ccall "cinch.runtime.fsMkdir" bench-fs-mkdir: Bytes -> Bool -> [IO] I64
+ 
+ export BenchRunIgnored, BenchIgnoredDefault, BenchIgnoredAll, BenchIgnoredOnly
+ export BenchOutputFormat, BenchFormatHuman, BenchFormatJson, BenchFormatCsv
+diff --git a/compiler/cinch/builtin.cinch b/compiler/cinch/builtin.cinch
+index 631b89a..d12014e 100644
+--- a/compiler/cinch/builtin.cinch
++++ b/compiler/cinch/builtin.cinch
+@@ -261,33 +261,33 @@ platform-intrinsic symbol = case symbol of
+   "cinch.runtime.intWordCount" -> Some ("Int -> I64", "cinch_int_word_count", [4], 0)
+   "cinch.runtime.intWordAt" -> Some ("Int -> I64 -> U64", "cinch_int_word_at", [4, 0], 0)
+   "cinch.runtime.textSha256" -> Some ("Bytes -> Bytes", "cinch_text_sha256", [1], 0)
+-  "cinch.runtime.randomBytes" -> Some ("Nat -> Bytes", "cinch_random_bytes", [2], 0)
+-  "cinch.runtime.fsMkdir" -> Some ("Bytes -> Bool -> I64", "cinch_fs_mkdir", [1, 0], 0)
+-  "cinch.runtime.fsRemove" -> Some ("Bytes -> Bool -> I64", "cinch_fs_remove", [1, 0], 0)
+-  "cinch.runtime.fsTempDir" -> Some ("Unit -> Bytes", "cinch_fs_temp_dir", [3], 0)
+-  "cinch.runtime.envGet" -> Some ("Bytes -> Result I64 Bytes", "cinch_env_get", [1], 4)
+-  "cinch.runtime.envSet" -> Some ("Bytes -> Bytes -> Result I64 Unit", "cinch_env_set", [1, 1], 5)
+-  "cinch.runtime.envUnset" -> Some ("Bytes -> Result I64 Unit", "cinch_env_unset", [1], 5)
+-  "cinch.runtime.envList" -> Some ("Unit -> Result I64 Bytes", "cinch_env_list", [3], 4)
+-  "cinch.runtime.fsOpen" -> Some ("Bytes -> I64 -> I64 -> Result I64 I64", "cinch_fs_open", [1, 0, 0], 2)
+-  "cinch.runtime.fsFileRead" -> Some ("I64 -> Nat -> Result I64 Bytes", "cinch_fs_file_read", [0, 2], 4)
+-  "cinch.runtime.fsFileWrite" -> Some ("I64 -> Bytes -> Result I64 Nat", "cinch_fs_file_write", [0, 1], 3)
+-  "cinch.runtime.fsFileSeek" -> Some ("I64 -> I64 -> I64 -> Result I64 I64", "cinch_fs_file_seek", [0, 0, 0], 2)
+-  "cinch.runtime.fsFileReadAt" -> Some ("I64 -> I64 -> Nat -> Result I64 Bytes", "cinch_fs_file_read_at", [0, 0, 2], 4)
+-  "cinch.runtime.fsFileFlush" -> Some ("I64 -> Result I64 Unit", "cinch_fs_file_flush", [0], 5)
+-  "cinch.runtime.fsFileTruncate" -> Some ("I64 -> I64 -> Result I64 Unit", "cinch_fs_file_truncate", [0, 0], 5)
+-  "cinch.runtime.fsFileClose" -> Some ("I64 -> Result I64 Unit", "cinch_fs_file_close", [0], 5)
+-  "cinch.runtime.fsStatExt" -> Some ("Bytes -> Bool -> Result I64 Bytes", "cinch_fs_stat_ext", [1, 0], 4)
+-  "cinch.runtime.fsSymlink" -> Some ("Bytes -> Bytes -> Result I64 Unit", "cinch_fs_symlink", [1, 1], 5)
+-  "cinch.runtime.fsReadlink" -> Some ("Bytes -> Result I64 Bytes", "cinch_fs_readlink", [1], 4)
+-  "cinch.runtime.fsChmod" -> Some ("Bytes -> I64 -> Result I64 Unit", "cinch_fs_chmod", [1, 0], 5)
+-  "cinch.runtime.fsGetwd" -> Some ("Unit -> Result I64 Bytes", "cinch_fs_getwd", [3], 4)
+-  "cinch.runtime.fsChdir" -> Some ("Bytes -> Result I64 Unit", "cinch_fs_chdir", [1], 5)
+-  "cinch.runtime.fsCanonicalize" -> Some ("Bytes -> Result I64 Bytes", "cinch_fs_canonicalize", [1], 4)
++  "cinch.runtime.randomBytes" -> Some ("Nat -> [IO] Bytes", "cinch_random_bytes", [2], 0)
++  "cinch.runtime.fsMkdir" -> Some ("Bytes -> Bool -> [IO] I64", "cinch_fs_mkdir", [1, 0], 0)
++  "cinch.runtime.fsRemove" -> Some ("Bytes -> Bool -> [IO] I64", "cinch_fs_remove", [1, 0], 0)
++  "cinch.runtime.fsTempDir" -> Some ("Unit -> [IO] Bytes", "cinch_fs_temp_dir", [3], 0)
++  "cinch.runtime.envGet" -> Some ("Bytes -> [IO] Result I64 Bytes", "cinch_env_get", [1], 4)
++  "cinch.runtime.envSet" -> Some ("Bytes -> Bytes -> [IO] Result I64 Unit", "cinch_env_set", [1, 1], 5)
++  "cinch.runtime.envUnset" -> Some ("Bytes -> [IO] Result I64 Unit", "cinch_env_unset", [1], 5)
++  "cinch.runtime.envList" -> Some ("Unit -> [IO] Result I64 Bytes", "cinch_env_list", [3], 4)
++  "cinch.runtime.fsOpen" -> Some ("Bytes -> I64 -> I64 -> [IO] Result I64 I64", "cinch_fs_open", [1, 0, 0], 2)
++  "cinch.runtime.fsFileRead" -> Some ("I64 -> Nat -> [IO] Result I64 Bytes", "cinch_fs_file_read", [0, 2], 4)
++  "cinch.runtime.fsFileWrite" -> Some ("I64 -> Bytes -> [IO] Result I64 Nat", "cinch_fs_file_write", [0, 1], 3)
++  "cinch.runtime.fsFileSeek" -> Some ("I64 -> I64 -> I64 -> [IO] Result I64 I64", "cinch_fs_file_seek", [0, 0, 0], 2)
++  "cinch.runtime.fsFileReadAt" -> Some ("I64 -> I64 -> Nat -> [IO] Result I64 Bytes", "cinch_fs_file_read_at", [0, 0, 2], 4)
++  "cinch.runtime.fsFileFlush" -> Some ("I64 -> [IO] Result I64 Unit", "cinch_fs_file_flush", [0], 5)
++  "cinch.runtime.fsFileTruncate" -> Some ("I64 -> I64 -> [IO] Result I64 Unit", "cinch_fs_file_truncate", [0, 0], 5)
++  "cinch.runtime.fsFileClose" -> Some ("I64 -> [IO] Result I64 Unit", "cinch_fs_file_close", [0], 5)
++  "cinch.runtime.fsStatExt" -> Some ("Bytes -> Bool -> [IO] Result I64 Bytes", "cinch_fs_stat_ext", [1, 0], 4)
++  "cinch.runtime.fsSymlink" -> Some ("Bytes -> Bytes -> [IO] Result I64 Unit", "cinch_fs_symlink", [1, 1], 5)
++  "cinch.runtime.fsReadlink" -> Some ("Bytes -> [IO] Result I64 Bytes", "cinch_fs_readlink", [1], 4)
++  "cinch.runtime.fsChmod" -> Some ("Bytes -> I64 -> [IO] Result I64 Unit", "cinch_fs_chmod", [1, 0], 5)
++  "cinch.runtime.fsGetwd" -> Some ("Unit -> [IO] Result I64 Bytes", "cinch_fs_getwd", [3], 4)
++  "cinch.runtime.fsChdir" -> Some ("Bytes -> [IO] Result I64 Unit", "cinch_fs_chdir", [1], 5)
++  "cinch.runtime.fsCanonicalize" -> Some ("Bytes -> [IO] Result I64 Bytes", "cinch_fs_canonicalize", [1], 4)
+   "cinch.runtime.mapPackageBytes" -> Some ("I64 -> I64 -> Result I64 Bytes", "cinch_map_package_bytes", [0, 0], 4)
+   "cinch.runtime.packageText" -> Some ("Bytes -> I64 -> I64 -> Result I64 String", "cinch_package_text", [1, 0, 0], 4)
+   "cinch.runtime.packageOffset" -> Some ("Nat -> I64", "cinch_nat_to_i64", [4], 0)
+-  "cinch.runtime.signalSend" -> Some ("I64 -> I64 -> I64", "cinch_signal_send", [0, 0], 0)
++  "cinch.runtime.signalSend" -> Some ("I64 -> I64 -> [IO] I64", "cinch_signal_send", [0, 0], 0)
+   -- The bump arena (`seed/runtime/src/arena.rs`): the handle is a
+   -- machine word at both ends, so neither entry takes or answers a
+   -- counted word.
+@@ -298,46 +298,46 @@ platform-intrinsic symbol = case symbol of
+   "cinch.runtime.arenaEscapeRun" -> Some ("forall e a r. I64 -> (I64 -> a) -> (a -> r) -> (e -> r) -> (Unit -> r) -> r", "cinch_arena_escape_run", [0, 1, 1, 1, 1], 0)
+   "cinch.runtime.bytesEnsureUnique" -> Some ("Bytes -> Bytes", "cinch_bytes_ensure_unique", [1], 0)
+   "cinch.runtime.arenaEscapeAbort" -> Some ("forall e a. I64 -> e -> a", "cinch_arena_escape_abort", [0, 0], 0)
+-  "cinch.runtime.netTcpConnect" -> Some ("Bytes -> I64 -> Result I64 I64", "cinch_net_tcp_connect", [1, 0], 2)
+-  "cinch.runtime.netTcpConnectUntil" -> Some ("Bytes -> I64 -> I64 -> I64 -> Result I64 I64", "cinch_net_tcp_connect_until", [1, 0, 0, 0], 2)
+-  "cinch.runtime.netTcpConnectTimeout" -> Some ("Bytes -> I64 -> I64 -> Result I64 I64", "cinch_net_tcp_connect_timeout", [1, 0, 0], 2)
+-  "cinch.runtime.netSetReadTimeout" -> Some ("I64 -> I64 -> Result I64 Unit", "cinch_net_set_read_timeout", [0, 0], 5)
+-  "cinch.runtime.netSetWriteTimeout" -> Some ("I64 -> I64 -> Result I64 Unit", "cinch_net_set_write_timeout", [0, 0], 5)
+-  "cinch.runtime.netTcpListen" -> Some ("Bytes -> I64 -> Result I64 I64", "cinch_net_tcp_listen", [1, 0], 2)
+-  "cinch.runtime.netTcpAccept" -> Some ("I64 -> Result I64 I64", "cinch_net_tcp_accept", [0], 2)
+-  "cinch.runtime.netListenerAddr" -> Some ("I64 -> Result I64 Bytes", "cinch_net_listener_addr", [0], 4)
+-  "cinch.runtime.netListenerClose" -> Some ("I64 -> Result I64 Unit", "cinch_net_listener_close", [0], 5)
+-  "cinch.runtime.netUdpSend" -> Some ("Bytes -> I64 -> Bytes -> Result I64 Nat", "cinch_net_udp_send", [1, 0, 1], 3)
+-  "cinch.runtime.netUdpBind" -> Some ("Bytes -> I64 -> Result I64 I64", "cinch_net_udp_bind", [1, 0], 2)
+-  "cinch.runtime.netUdpRecvFrom" -> Some ("I64 -> Nat -> Result I64 Bytes", "cinch_net_udp_recv_from", [0, 2], 4)
+-  "cinch.runtime.netUdpSendTo" -> Some ("I64 -> Bytes -> I64 -> Bytes -> Result I64 Nat", "cinch_net_udp_send_to", [0, 1, 0, 1], 3)
+-  "cinch.runtime.netUdpAddr" -> Some ("I64 -> Result I64 Bytes", "cinch_net_udp_addr", [0], 4)
+-  "cinch.runtime.netUdpClose" -> Some ("I64 -> Result I64 Unit", "cinch_net_udp_close", [0], 5)
+-  "cinch.runtime.netUnixConnect" -> Some ("Bytes -> Result I64 I64", "cinch_net_unix_connect", [1], 2)
+-  "cinch.runtime.netUnixListen" -> Some ("Bytes -> Result I64 I64", "cinch_net_unix_listen", [1], 2)
+-  "cinch.runtime.netUnixDgramSend" -> Some ("Bytes -> Bytes -> Result I64 Nat", "cinch_net_unix_dgram_send", [1, 1], 3)
+-  "cinch.runtime.netRead" -> Some ("I64 -> Nat -> Result I64 Bytes", "cinch_net_read", [0, 2], 4)
+-  "cinch.runtime.netReadUntil" -> Some ("I64 -> Nat -> I64 -> I64 -> Result I64 Bytes", "cinch_net_read_until", [0, 2, 0, 0], 4)
+-  "cinch.runtime.netWrite" -> Some ("I64 -> Bytes -> Result I64 Nat", "cinch_net_write", [0, 1], 3)
+-  "cinch.runtime.netWriteUntil" -> Some ("I64 -> Bytes -> I64 -> I64 -> Result I64 Nat", "cinch_net_write_until", [0, 1, 0, 0], 3)
+-  "cinch.runtime.netClose" -> Some ("I64 -> Result I64 Unit", "cinch_net_close", [0], 5)
+-  "cinch.runtime.netResolve" -> Some ("Bytes -> I64 -> Result I64 Bytes", "cinch_net_resolve", [1, 0], 4)
+-  "cinch.runtime.processArgCount" -> Some ("Unit -> Nat", "cinch_argv_count", [3], 1)
+-  "cinch.runtime.processSpawn" -> Some ("Bytes -> Bytes -> Bytes -> Bytes -> Result I64 I64", "cinch_process_spawn", [1, 1, 1, 1], 2)
+-  "cinch.runtime.processWriteStdin" -> Some ("I64 -> Bytes -> Result I64 Nat", "cinch_process_write_stdin", [0, 1], 3)
+-  "cinch.runtime.processCloseStdin" -> Some ("I64 -> Result I64 Unit", "cinch_process_close_stdin", [0], 5)
+-  "cinch.runtime.processRead" -> Some ("I64 -> I64 -> Nat -> Result I64 Bytes", "cinch_process_read", [0, 0, 2], 4)
+-  "cinch.runtime.processWait" -> Some ("I64 -> Result I64 Nat", "cinch_process_wait", [0], 3)
+-  "cinch.runtime.processClose" -> Some ("I64 -> Result I64 Unit", "cinch_process_close", [0], 5)
+-  "cinch.runtime.processPid" -> Some ("I64 -> Result I64 I64", "cinch_process_pid", [0], 2)
+-  "cinch.runtime.processKill" -> Some ("I64 -> I64 -> Result I64 Unit", "cinch_process_kill", [0, 0], 5)
+-  "cinch.runtime.ptyOpen" -> Some ("Unit -> Result I64 I64", "cinch_pty_open", [3], 2)
+-  "cinch.runtime.ptySpawn" -> Some ("I64 -> Bytes -> Bytes -> Bytes -> Bytes -> Result I64 I64", "cinch_pty_spawn", [0, 1, 1, 1, 1], 2)
+-  "cinch.runtime.ptyRead" -> Some ("I64 -> Nat -> Result I64 Bytes", "cinch_pty_read", [0, 2], 4)
+-  "cinch.runtime.ptyWrite" -> Some ("I64 -> Bytes -> Result I64 Nat", "cinch_pty_write", [0, 1], 3)
+-  "cinch.runtime.ptyWait" -> Some ("I64 -> Result I64 Nat", "cinch_pty_wait", [0], 3)
+-  "cinch.runtime.ptyClose" -> Some ("I64 -> Result I64 Unit", "cinch_pty_close", [0], 5)
+-  "cinch.runtime.ptyResize" -> Some ("I64 -> Nat -> Nat -> Result I64 Unit", "cinch_pty_resize", [0, 2, 2], 5)
++  "cinch.runtime.netTcpConnect" -> Some ("Bytes -> I64 -> [IO] Result I64 I64", "cinch_net_tcp_connect", [1, 0], 2)
++  "cinch.runtime.netTcpConnectUntil" -> Some ("Bytes -> I64 -> I64 -> I64 -> [IO] Result I64 I64", "cinch_net_tcp_connect_until", [1, 0, 0, 0], 2)
++  "cinch.runtime.netTcpConnectTimeout" -> Some ("Bytes -> I64 -> I64 -> [IO] Result I64 I64", "cinch_net_tcp_connect_timeout", [1, 0, 0], 2)
++  "cinch.runtime.netSetReadTimeout" -> Some ("I64 -> I64 -> [IO] Result I64 Unit", "cinch_net_set_read_timeout", [0, 0], 5)
++  "cinch.runtime.netSetWriteTimeout" -> Some ("I64 -> I64 -> [IO] Result I64 Unit", "cinch_net_set_write_timeout", [0, 0], 5)
++  "cinch.runtime.netTcpListen" -> Some ("Bytes -> I64 -> [IO] Result I64 I64", "cinch_net_tcp_listen", [1, 0], 2)
++  "cinch.runtime.netTcpAccept" -> Some ("I64 -> [IO] Result I64 I64", "cinch_net_tcp_accept", [0], 2)
++  "cinch.runtime.netListenerAddr" -> Some ("I64 -> [IO] Result I64 Bytes", "cinch_net_listener_addr", [0], 4)
++  "cinch.runtime.netListenerClose" -> Some ("I64 -> [IO] Result I64 Unit", "cinch_net_listener_close", [0], 5)
++  "cinch.runtime.netUdpSend" -> Some ("Bytes -> I64 -> Bytes -> [IO] Result I64 Nat", "cinch_net_udp_send", [1, 0, 1], 3)
++  "cinch.runtime.netUdpBind" -> Some ("Bytes -> I64 -> [IO] Result I64 I64", "cinch_net_udp_bind", [1, 0], 2)
++  "cinch.runtime.netUdpRecvFrom" -> Some ("I64 -> Nat -> [IO] Result I64 Bytes", "cinch_net_udp_recv_from", [0, 2], 4)
++  "cinch.runtime.netUdpSendTo" -> Some ("I64 -> Bytes -> I64 -> Bytes -> [IO] Result I64 Nat", "cinch_net_udp_send_to", [0, 1, 0, 1], 3)
++  "cinch.runtime.netUdpAddr" -> Some ("I64 -> [IO] Result I64 Bytes", "cinch_net_udp_addr", [0], 4)
++  "cinch.runtime.netUdpClose" -> Some ("I64 -> [IO] Result I64 Unit", "cinch_net_udp_close", [0], 5)
++  "cinch.runtime.netUnixConnect" -> Some ("Bytes -> [IO] Result I64 I64", "cinch_net_unix_connect", [1], 2)
++  "cinch.runtime.netUnixListen" -> Some ("Bytes -> [IO] Result I64 I64", "cinch_net_unix_listen", [1], 2)
++  "cinch.runtime.netUnixDgramSend" -> Some ("Bytes -> Bytes -> [IO] Result I64 Nat", "cinch_net_unix_dgram_send", [1, 1], 3)
++  "cinch.runtime.netRead" -> Some ("I64 -> Nat -> [IO] Result I64 Bytes", "cinch_net_read", [0, 2], 4)
++  "cinch.runtime.netReadUntil" -> Some ("I64 -> Nat -> I64 -> I64 -> [IO] Result I64 Bytes", "cinch_net_read_until", [0, 2, 0, 0], 4)
++  "cinch.runtime.netWrite" -> Some ("I64 -> Bytes -> [IO] Result I64 Nat", "cinch_net_write", [0, 1], 3)
++  "cinch.runtime.netWriteUntil" -> Some ("I64 -> Bytes -> I64 -> I64 -> [IO] Result I64 Nat", "cinch_net_write_until", [0, 1, 0, 0], 3)
++  "cinch.runtime.netClose" -> Some ("I64 -> [IO] Result I64 Unit", "cinch_net_close", [0], 5)
++  "cinch.runtime.netResolve" -> Some ("Bytes -> I64 -> [IO] Result I64 Bytes", "cinch_net_resolve", [1, 0], 4)
++  "cinch.runtime.processArgCount" -> Some ("Unit -> [IO] Nat", "cinch_argv_count", [3], 1)
++  "cinch.runtime.processSpawn" -> Some ("Bytes -> Bytes -> Bytes -> Bytes -> [IO] Result I64 I64", "cinch_process_spawn", [1, 1, 1, 1], 2)
++  "cinch.runtime.processWriteStdin" -> Some ("I64 -> Bytes -> [IO] Result I64 Nat", "cinch_process_write_stdin", [0, 1], 3)
++  "cinch.runtime.processCloseStdin" -> Some ("I64 -> [IO] Result I64 Unit", "cinch_process_close_stdin", [0], 5)
++  "cinch.runtime.processRead" -> Some ("I64 -> I64 -> Nat -> [IO] Result I64 Bytes", "cinch_process_read", [0, 0, 2], 4)
++  "cinch.runtime.processWait" -> Some ("I64 -> [IO] Result I64 Nat", "cinch_process_wait", [0], 3)
++  "cinch.runtime.processClose" -> Some ("I64 -> [IO] Result I64 Unit", "cinch_process_close", [0], 5)
++  "cinch.runtime.processPid" -> Some ("I64 -> [IO] Result I64 I64", "cinch_process_pid", [0], 2)
++  "cinch.runtime.processKill" -> Some ("I64 -> I64 -> [IO] Result I64 Unit", "cinch_process_kill", [0, 0], 5)
++  "cinch.runtime.ptyOpen" -> Some ("Unit -> [IO] Result I64 I64", "cinch_pty_open", [3], 2)
++  "cinch.runtime.ptySpawn" -> Some ("I64 -> Bytes -> Bytes -> Bytes -> Bytes -> [IO] Result I64 I64", "cinch_pty_spawn", [0, 1, 1, 1, 1], 2)
++  "cinch.runtime.ptyRead" -> Some ("I64 -> Nat -> [IO] Result I64 Bytes", "cinch_pty_read", [0, 2], 4)
++  "cinch.runtime.ptyWrite" -> Some ("I64 -> Bytes -> [IO] Result I64 Nat", "cinch_pty_write", [0, 1], 3)
++  "cinch.runtime.ptyWait" -> Some ("I64 -> [IO] Result I64 Nat", "cinch_pty_wait", [0], 3)
++  "cinch.runtime.ptyClose" -> Some ("I64 -> [IO] Result I64 Unit", "cinch_pty_close", [0], 5)
++  "cinch.runtime.ptyResize" -> Some ("I64 -> Nat -> Nat -> [IO] Result I64 Unit", "cinch_pty_resize", [0, 2, 2], 5)
+   _ -> None
+ 
+ -- Visible spelling and canonical kernel identity. Runtime.newIO is the
+diff --git a/compiler/cinch/cxx/build.cinch b/compiler/cinch/cxx/build.cinch
+index 45e0202..4c8373c 100644
+--- a/compiler/cinch/cxx/build.cinch
++++ b/compiler/cinch/cxx/build.cinch
+@@ -32,9 +32,9 @@ import text/show (nat-to-string)
+ 
+ export run-cxx-build, library-entry-name, write-file-with-dirs, ensure-dir
+ 
+-foreign import ccall "cinch.runtime.fsMkdir" raw-mkdir: Bytes -> Bool -> I64
++foreign import ccall "cinch.runtime.fsMkdir" raw-mkdir: Bytes -> Bool -> [IO] I64
+ 
+-ensure-dir: String -> Unit
++ensure-dir: String -> [IO] Unit
+ ensure-dir dir =
+   if dir == "" || dir == "." then ()
+   else case raw-mkdir (to-bytes dir) True of _ -> ()
+diff --git a/compiler/cinch/doc/cli.cinch b/compiler/cinch/doc/cli.cinch
+index 1480427..dddd35b 100644
+--- a/compiler/cinch/doc/cli.cinch
++++ b/compiler/cinch/doc/cli.cinch
+@@ -31,7 +31,7 @@ import text/show (nat-to-string)
+ 
+ export run-doc-cli, run-doc-cli-with-runner
+ 
+-foreign import ccall "cinch.runtime.fsMkdir" raw-mkdir: Bytes -> Bool -> I64
++foreign import ccall "cinch.runtime.fsMkdir" raw-mkdir: Bytes -> Bool -> [IO] I64
+ 
+ write-str: String -> [IO] Unit
+ write-str s = case ioWrite (to-bytes s) of _ -> ()
+diff --git a/compiler/cinch/hotpatch/cli.cinch b/compiler/cinch/hotpatch/cli.cinch
+index 8ebe271..81f6f68 100644
+--- a/compiler/cinch/hotpatch/cli.cinch
++++ b/compiler/cinch/hotpatch/cli.cinch
+@@ -39,7 +39,7 @@ import text/show (int-to-string, nat-to-string)
+ 
+ export run-hotpatch-cli
+ 
+-foreign import ccall "cinch.runtime.fsMkdir" raw-mkdir: Bytes -> Bool -> I64
++foreign import ccall "cinch.runtime.fsMkdir" raw-mkdir: Bytes -> Bool -> [IO] I64
+ 
+ hotpatch-usage: String
+ hotpatch-usage =
+diff --git a/compiler/cinch/infer/alloc.cinch b/compiler/cinch/infer/alloc.cinch
+index 386af4a..edc009d 100644
+--- a/compiler/cinch/infer/alloc.cinch
++++ b/compiler/cinch/infer/alloc.cinch
+@@ -803,9 +803,30 @@ register-other-monomorphic-intrinsic word-bits is-jpl decls sp symbol name synta
+                     else case runtime-builtin-operation symbol of
+                       Some operation -> if checked-runtime-builtin-scheme sp operation sc then prepared
+                         else add-error sp "runtime intrinsic has a noncanonical signature or an unproved result refinement" prepared
+-                      None -> unify sp (erase-intrinsic-param-guards (scheme-body sc)) ty prepared)
++                      None -> if bool/not (last-arrow-pure ty) && last-arrow-pure (erase-intrinsic-param-guards (scheme-body sc))
++                        then add-error sp (concat-all ["runtime intrinsic ", symbol, " reaches the operating system and must be declared with [IO]"]) prepared
++                        else unify sp (erase-intrinsic-param-guards (scheme-body sc)) ty prepared)
+           other -> (env, add-error sp "invalid kernel intrinsic contract" checked)
+         other -> (env, add-error sp "runtime intrinsic cannot be polymorphic or constrained" checked)
++-- | Whether a type's last arrow carries no effect label: a canonical contract whose
++-- last arrow names one (`[IO]` on an intrinsic that reaches the operating system)
++-- admits no declaration that drops it.
++last-arrow-pure: UType -> Bool
++last-arrow-pure ty = case ty of
++  UFun domain more -> arrow-tail-pure more True
++  UFunEff domain row more -> arrow-tail-pure more (row-labelless row)
++  other -> False
++arrow-tail-pure: UType -> Bool -> Bool
++arrow-tail-pure more here = case more of
++  UFun d m -> last-arrow-pure more
++  UFunEff d r m -> last-arrow-pure more
++  other -> here
++row-labelless: UType -> Bool
++row-labelless row = case row of
++  URow labels -> (case labels of
++    UArg label rest -> False
++    other -> True)
++  other -> False
+ index-imported-foreign: String -> Json -> HashMap String (list/List Json) -> HashMap String (list/List Json)
+ index-imported-foreign owner rows indexed = case rows of
+   JArr row rest -> let prior = index-imported-foreign owner rest indexed in
+diff --git a/compiler/cinch/pipeline/cli.cinch b/compiler/cinch/pipeline/cli.cinch
+index 6ae6722..b410945 100644
+--- a/compiler/cinch/pipeline/cli.cinch
++++ b/compiler/cinch/pipeline/cli.cinch
+@@ -173,9 +173,9 @@ export write-failure, write-interface-output, write-interface-output-hashed, wri
+ export write-module, write-proof-cache-entries, write-proof-cache-files, write-resident-output
+ export write-runtime-module, write-runtime-output, write-stream-text
+ 
+-foreign import ccall "cinch.runtime.randomBytes" package-stage-entropy: Nat -> Bytes
+-foreign import ccall "cinch.runtime.fsMkdir" make-package-stage: Bytes -> Bool -> I64
+-foreign import ccall "cinch.runtime.fsRemove" remove-package-stage: Bytes -> Bool -> I64
++foreign import ccall "cinch.runtime.randomBytes" package-stage-entropy: Nat -> [IO] Bytes
++foreign import ccall "cinch.runtime.fsMkdir" make-package-stage: Bytes -> Bool -> [IO] I64
++foreign import ccall "cinch.runtime.fsRemove" remove-package-stage: Bytes -> Bool -> [IO] I64
+ 
+ -- Check-only preserves all frontend checks while stopping before emission.
+ -- Compile-only emits and links without running the generated program.
+diff --git a/compiler/cinch/pipeline/serve-daemon.cinch b/compiler/cinch/pipeline/serve-daemon.cinch
+index cbdc7a5..052dcfd 100644
+--- a/compiler/cinch/pipeline/serve-daemon.cinch
++++ b/compiler/cinch/pipeline/serve-daemon.cinch
+@@ -26,14 +26,14 @@ import text/show (int-to-string, nat-to-string)
+ 
+ export run-serve-daemon-cli, default-socket-path
+ 
+-foreign import ccall "cinch.runtime.netUnixListen" raw-unix-listen: Bytes -> Result I64 I64
+-foreign import ccall "cinch.runtime.netUnixConnect" raw-unix-connect: Bytes -> Result I64 I64
+-foreign import ccall "cinch.runtime.netTcpAccept" raw-net-accept: I64 -> Result I64 I64
+-foreign import ccall "cinch.runtime.netRead" raw-net-read: I64 -> Nat -> Result I64 Bytes
+-foreign import ccall "cinch.runtime.netWrite" raw-net-write: I64 -> Bytes -> Result I64 Nat
+-foreign import ccall "cinch.runtime.netClose" raw-net-close: I64 -> Result I64 Unit
+-foreign import ccall "cinch.runtime.netListenerClose" raw-listener-close: I64 -> Result I64 Unit
+-foreign import ccall "cinch.runtime.fsRemove" raw-fs-remove: Bytes -> Bool -> I64
++foreign import ccall "cinch.runtime.netUnixListen" raw-unix-listen: Bytes -> [IO] Result I64 I64
++foreign import ccall "cinch.runtime.netUnixConnect" raw-unix-connect: Bytes -> [IO] Result I64 I64
++foreign import ccall "cinch.runtime.netTcpAccept" raw-net-accept: I64 -> [IO] Result I64 I64
++foreign import ccall "cinch.runtime.netRead" raw-net-read: I64 -> Nat -> [IO] Result I64 Bytes
++foreign import ccall "cinch.runtime.netWrite" raw-net-write: I64 -> Bytes -> [IO] Result I64 Nat
++foreign import ccall "cinch.runtime.netClose" raw-net-close: I64 -> [IO] Result I64 Unit
++foreign import ccall "cinch.runtime.netListenerClose" raw-listener-close: I64 -> [IO] Result I64 Unit
++foreign import ccall "cinch.runtime.fsRemove" raw-fs-remove: Bytes -> Bool -> [IO] I64
+ 
+ req-ping: U8
+ req-ping = 1
+@@ -66,13 +66,13 @@ encode-frame tag payload =
+       b3 = push-bytes b2 payload
+   in finish b3
+ 
+-send-frame: I64 -> U8 -> Bytes -> Result String Unit
++send-frame: I64 -> U8 -> Bytes -> [IO] Result String Unit
+ send-frame fd tag payload =
+   case raw-net-write fd (encode-frame tag payload) of
+     Ok _ -> Ok ()
+     Err _ -> Err "socket write failed"
+ 
+-recv-frame: I64 -> Result String (U8, Bytes)
++recv-frame: I64 -> [IO] Result String (U8, Bytes)
+ recv-frame fd = case raw-net-read fd 5 of
+   Err _ -> Err "socket read header failed"
+   Ok hdr ->
+@@ -95,7 +95,7 @@ ignore-res r = case r of
+   Ok _ -> ()
+   Err _ -> ()
+ 
+-reply-and-close: I64 -> U8 -> String -> Unit
++reply-and-close: I64 -> U8 -> String -> [IO] Unit
+ reply-and-close fd tag msg =
+   let _ = ignore-res (send-frame fd tag (to-bytes msg))
+   in ignore-res (raw-net-close fd)
+diff --git a/compiler/cinch/pkg/install.cinch b/compiler/cinch/pkg/install.cinch
+index 74f39db..4a1e2e2 100644
+--- a/compiler/cinch/pkg/install.cinch
++++ b/compiler/cinch/pkg/install.cinch
+@@ -29,7 +29,7 @@ export PkgFlags (..), SourceRequest, ReqRegistry, ReqPath, ReqGit, ReqProject
+ export default-flags, parse-pkg-flags, resolve-source-request
+ export run-pkg-add, run-pkg-install, run-pkg-publish
+ 
+-foreign import ccall "cinch.runtime.fsMkdir" raw-mkdir: Bytes -> Bool -> I64
++foreign import ccall "cinch.runtime.fsMkdir" raw-mkdir: Bytes -> Bool -> [IO] I64
+ 
+ data PkgFlags = {
+   pf-registry: String,
+@@ -133,7 +133,7 @@ resolve-source-request cmd fl pos =
+ 
+ -- --------------------------------------------------- filesystem helpers
+ 
+-ensure-dir: String -> Unit
++ensure-dir: String -> [IO] Unit
+ ensure-dir d =
+   if d == "" || d == "." then ()
+   else case raw-mkdir (to-bytes d) True of _ -> ()
+diff --git a/compiler/cinch/repl/runtime.cinch b/compiler/cinch/repl/runtime.cinch
+index 888d2b5..44e6def 100644
+--- a/compiler/cinch/repl/runtime.cinch
++++ b/compiler/cinch/repl/runtime.cinch
+@@ -27,7 +27,7 @@ import text/show (nat-to-string)
+ export RuntimePrint, PrintShow, PrintUnit, PrintBytes, PrintOpaque
+ export classify-runtime-print, run-runtime-probe
+ 
+-foreign import ccall "cinch.runtime.fsMkdir" raw-mkdir: Bytes -> Bool -> I64
++foreign import ccall "cinch.runtime.fsMkdir" raw-mkdir: Bytes -> Bool -> [IO] I64
+ 
+ data RuntimePrint
+   | PrintShow: RuntimePrint
+@@ -86,7 +86,7 @@ collect-imports-lines lines seen acc = case lines of
+          else collect-imports-lines rest seen acc
+     else collect-imports-lines rest seen acc
+ 
+-ensure-dir: String -> Unit
++ensure-dir: String -> [IO] Unit
+ ensure-dir d =
+   if d == "" || d == "." then ()
+   else case raw-mkdir (to-bytes d) True of _ -> ()
+diff --git a/packages/postgres/src/postgres/io.cinch b/packages/postgres/src/postgres/io.cinch
+index ab8da0a..f419334 100644
+--- a/packages/postgres/src/postgres/io.cinch
++++ b/packages/postgres/src/postgres/io.cinch
+@@ -78,15 +78,15 @@ export raw-copy-in-binary, raw-copy-out-binary
+ export raw-listen, raw-notify, raw-drain-notifications
+ 
+ -- | Runtime TCP / Unix socket intrinsics (`seed/runtime/src/net.rs`, zero external C dependencies).
+-foreign import ccall "cinch.runtime.netTcpConnect" rt-tcp-connect: Bytes -> I64 -> Result I64 I64
++foreign import ccall "cinch.runtime.netTcpConnect" rt-tcp-connect: Bytes -> I64 -> [IO] Result I64 I64
+ -- | Connect to a POSIX Unix-domain stream socket (`e.g. /tmp/.s.PGSQL.5432`).
+-foreign import ccall "cinch.runtime.netUnixConnect" rt-unix-connect: Bytes -> Result I64 I64
++foreign import ccall "cinch.runtime.netUnixConnect" rt-unix-connect: Bytes -> [IO] Result I64 I64
+ -- | Read up to `max_bytes` from runtime socket handle `fd`.
+-foreign import ccall "cinch.runtime.netRead" rt-net-read: I64 -> Nat -> Result I64 Bytes
++foreign import ccall "cinch.runtime.netRead" rt-net-read: I64 -> Nat -> [IO] Result I64 Bytes
+ -- | Write bytes from `buf` to runtime socket handle `fd`, returning bytes written.
+-foreign import ccall "cinch.runtime.netWrite" rt-net-write: I64 -> Bytes -> Result I64 Nat
++foreign import ccall "cinch.runtime.netWrite" rt-net-write: I64 -> Bytes -> [IO] Result I64 Nat
+ -- | Close runtime socket handle `fd`.
+-foreign import ccall "cinch.runtime.netClose" rt-net-close: I64 -> Result I64 Unit
++foreign import ccall "cinch.runtime.netClose" rt-net-close: I64 -> [IO] Result I64 Unit
+ 
+ -- | Target PostgreSQL server address (TCP host:port, Unix domain socket, or deterministic in-memory test pipe).
+ data Endpoint
+@@ -193,7 +193,7 @@ memory-pipe-stream mp = ByteStream {
+ 
+ -- | Loop `rt-net-write` until all bytes in `buf[off..]` are flushed to `fd`.
+ #[diverges]
+-write-fd-all: I64 -> Bytes -> I64 -> Result (Error wire/ServerError) Unit
++write-fd-all: I64 -> Bytes -> I64 -> [IO] Result (Error wire/ServerError) Unit
+ write-fd-all fd buf off =
+   let total = len-i64 buf in
+   if off >= total then Ok ()
+diff --git a/packages/stdlib/effect/env.cinch b/packages/stdlib/effect/env.cinch
+index fb150fc..4676dbd 100644
+--- a/packages/stdlib/effect/env.cinch
++++ b/packages/stdlib/effect/env.cinch
+@@ -40,13 +40,13 @@ error-message err = case err of
+   IoError -> "env: platform I/O error"
+ 
+ -- | Raw runtime environment intrinsics.
+-foreign import ccall "cinch.runtime.envGet" raw-env-get: Bytes -> Result I64 Bytes
++foreign import ccall "cinch.runtime.envGet" raw-env-get: Bytes -> [IO] Result I64 Bytes
+ -- | Set an environment variable in the runtime process table.
+-foreign import ccall "cinch.runtime.envSet" raw-env-set: Bytes -> Bytes -> Result I64 Unit
++foreign import ccall "cinch.runtime.envSet" raw-env-set: Bytes -> Bytes -> [IO] Result I64 Unit
+ -- | Remove an environment variable from the runtime process table.
+-foreign import ccall "cinch.runtime.envUnset" raw-env-unset: Bytes -> Result I64 Unit
++foreign import ccall "cinch.runtime.envUnset" raw-env-unset: Bytes -> [IO] Result I64 Unit
+ -- | Read all environment entries as NUL-separated `KEY=VALUE` bytes.
+-foreign import ccall "cinch.runtime.envList" raw-env-list: Unit -> Result I64 Bytes
++foreign import ccall "cinch.runtime.envList" raw-env-list: Unit -> [IO] Result I64 Bytes
+ 
+ -- | Map a raw platform error code to `EnvError`.
+ env-error-of: I64 -> Error
+diff --git a/packages/stdlib/effect/file-utils.cinch b/packages/stdlib/effect/file-utils.cinch
+index 8afeb82..7d13e23 100644
+--- a/packages/stdlib/effect/file-utils.cinch
++++ b/packages/stdlib/effect/file-utils.cinch
+@@ -80,9 +80,9 @@ data Error
+ -- The mutating filesystem intrinsics (`cinch.runtime.*`;
+ -- `seed/runtime/src/platform.rs`). Each reports the raw word: 0,
+ -- or a negated error code from the shared vocabulary.
+-foreign import ccall "cinch.runtime.fsMkdir" raw-mkdir: Bytes -> Bool -> I64
+-foreign import ccall "cinch.runtime.fsRemove" raw-remove: Bytes -> Bool -> I64
+-foreign import ccall "cinch.runtime.fsTempDir" raw-temp-dir: Unit -> Bytes
++foreign import ccall "cinch.runtime.fsMkdir" raw-mkdir: Bytes -> Bool -> [IO] I64
++foreign import ccall "cinch.runtime.fsRemove" raw-remove: Bytes -> Bool -> [IO] I64
++foreign import ccall "cinch.runtime.fsTempDir" raw-temp-dir: Unit -> [IO] Bytes
+ 
+ -- A path's text as the boundary's `Bytes` (Effect.Fs's bridge).
+ path-bytes: Path -> Bytes
+@@ -185,7 +185,7 @@ touch p = case fs/metadata p of
+ -- The platform temp directory as a path (its text is UTF-8; a
+ -- non-UTF-8 temp path is the unnamed `FileUtilsIoError`). Pure: it
+ -- reads the platform's choice, it creates nothing.
+-temp-base: Result Error Path
++temp-base: [IO] Result Error Path
+ temp-base = case from-bytes (raw-temp-dir ()) of
+   Some s -> Ok (from-string s)
+   None -> Err IoError
+diff --git a/packages/stdlib/effect/file.cinch b/packages/stdlib/effect/file.cinch
+index e40f759..a5073eb 100644
+--- a/packages/stdlib/effect/file.cinch
++++ b/packages/stdlib/effect/file.cinch
+@@ -113,35 +113,35 @@ stat-is-symlink: Stat -> Bool
+ stat-is-symlink st = case stat-kind st of StatSymlink -> True; other -> False
+ 
+ -- | Runtime streaming file and extended filesystem intrinsics.
+-foreign import ccall "cinch.runtime.fsOpen" raw-fs-open: Bytes -> I64 -> I64 -> Result I64 I64
++foreign import ccall "cinch.runtime.fsOpen" raw-fs-open: Bytes -> I64 -> I64 -> [IO] Result I64 I64
+ -- | Read up to `max` bytes from a live file handle.
+-foreign import ccall "cinch.runtime.fsFileRead" raw-fs-file-read: I64 -> Nat -> Result I64 Bytes
++foreign import ccall "cinch.runtime.fsFileRead" raw-fs-file-read: I64 -> Nat -> [IO] Result I64 Bytes
+ -- | Write bytes to a live file handle.
+-foreign import ccall "cinch.runtime.fsFileWrite" raw-fs-file-write: I64 -> Bytes -> Result I64 Nat
++foreign import ccall "cinch.runtime.fsFileWrite" raw-fs-file-write: I64 -> Bytes -> [IO] Result I64 Nat
+ -- | Reposition a live file handle cursor.
+-foreign import ccall "cinch.runtime.fsFileSeek" raw-fs-file-seek: I64 -> I64 -> I64 -> Result I64 I64
++foreign import ccall "cinch.runtime.fsFileSeek" raw-fs-file-seek: I64 -> I64 -> I64 -> [IO] Result I64 I64
+ -- | Positional read at offset without advancing the handle cursor.
+-foreign import ccall "cinch.runtime.fsFileReadAt" raw-fs-file-read-at: I64 -> I64 -> Nat -> Result I64 Bytes
++foreign import ccall "cinch.runtime.fsFileReadAt" raw-fs-file-read-at: I64 -> I64 -> Nat -> [IO] Result I64 Bytes
+ -- | Flush/sync buffered data for a live file handle.
+-foreign import ccall "cinch.runtime.fsFileFlush" raw-fs-file-flush: I64 -> Result I64 Unit
++foreign import ccall "cinch.runtime.fsFileFlush" raw-fs-file-flush: I64 -> [IO] Result I64 Unit
+ -- | Truncate or extend a live file handle to `size` bytes.
+-foreign import ccall "cinch.runtime.fsFileTruncate" raw-fs-file-truncate: I64 -> I64 -> Result I64 Unit
++foreign import ccall "cinch.runtime.fsFileTruncate" raw-fs-file-truncate: I64 -> I64 -> [IO] Result I64 Unit
+ -- | Close a live file handle.
+-foreign import ccall "cinch.runtime.fsFileClose" raw-fs-file-close: I64 -> Result I64 Unit
++foreign import ccall "cinch.runtime.fsFileClose" raw-fs-file-close: I64 -> [IO] Result I64 Unit
+ -- | Stat or lstat a path, returning a 32-byte little-endian metadata record.
+-foreign import ccall "cinch.runtime.fsStatExt" raw-fs-stat-ext: Bytes -> Bool -> Result I64 Bytes
++foreign import ccall "cinch.runtime.fsStatExt" raw-fs-stat-ext: Bytes -> Bool -> [IO] Result I64 Bytes
+ -- | Create a symbolic link at `link` pointing to `target`.
+-foreign import ccall "cinch.runtime.fsSymlink" raw-fs-symlink: Bytes -> Bytes -> Result I64 Unit
++foreign import ccall "cinch.runtime.fsSymlink" raw-fs-symlink: Bytes -> Bytes -> [IO] Result I64 Unit
+ -- | Read the target path of a symbolic link.
+-foreign import ccall "cinch.runtime.fsReadlink" raw-fs-readlink: Bytes -> Result I64 Bytes
++foreign import ccall "cinch.runtime.fsReadlink" raw-fs-readlink: Bytes -> [IO] Result I64 Bytes
+ -- | Change POSIX permission bits on a path.
+-foreign import ccall "cinch.runtime.fsChmod" raw-fs-chmod: Bytes -> I64 -> Result I64 Unit
++foreign import ccall "cinch.runtime.fsChmod" raw-fs-chmod: Bytes -> I64 -> [IO] Result I64 Unit
+ -- | Query the process current working directory.
+-foreign import ccall "cinch.runtime.fsGetwd" raw-fs-getwd: Unit -> Result I64 Bytes
++foreign import ccall "cinch.runtime.fsGetwd" raw-fs-getwd: Unit -> [IO] Result I64 Bytes
+ -- | Change the process current working directory.
+-foreign import ccall "cinch.runtime.fsChdir" raw-fs-chdir: Bytes -> Result I64 Unit
++foreign import ccall "cinch.runtime.fsChdir" raw-fs-chdir: Bytes -> [IO] Result I64 Unit
+ -- | Resolve all symbolic links and relative segments to a canonical absolute path.
+-foreign import ccall "cinch.runtime.fsCanonicalize" raw-fs-canonicalize: Bytes -> Result I64 Bytes
++foreign import ccall "cinch.runtime.fsCanonicalize" raw-fs-canonicalize: Bytes -> [IO] Result I64 Bytes
+ 
+ -- | Map a positive platform error code to `Effect.Fs.FsError`.
+ fs-err-code: I64 -> fs/Error
+diff --git a/packages/stdlib/effect/net.cinch b/packages/stdlib/effect/net.cinch
+index 5ad74b7..9167fa1 100644
+--- a/packages/stdlib/effect/net.cinch
++++ b/packages/stdlib/effect/net.cinch
+@@ -16,11 +16,10 @@
+ --
+ -- The boundary words themselves are the `cinch.runtime.net*` units
+ -- (machine scalars and `Bytes`; see the runtime module's header for the
+--- return-code convention). Those units are pure at the boundary, as
+--- every `cinch.runtime.*` intrinsic is (a primitive's declared type is
+--- its `sig()`, which carries no effect row); this module's wrappers are
+--- where the `IO` discipline lives, exactly as the primitive-type
+--- home wraps `bytesNew`.
++-- return-code convention). Those units carry `[IO]` at the boundary, as
++-- every `cinch.runtime.*` intrinsic that reaches the operating system
++-- does (the intrinsic's contract states the row, and a declaration must
++-- match it); this module's wrappers give them their typed vocabulary.
+ --
+ -- Module scheme (design/base-library.md): `Effect.*` is the effect
+ -- system's vocabulary, and a socket is a runtime capability.
+@@ -134,33 +133,32 @@ udp-socket-handle: UdpSocket -> I64
+ udp-socket-handle u = case u of
+   UdpSocket h -> h
+ 
+--- The runtime words (see this module's header for why they are
+--- pure-typed). Each result is the boundary's word as a `Result`: the
++-- The runtime words (see this module's header). Each result is the boundary's word as a `Result`: the
+ -- `Err` payload is the named code's own number.
+-foreign import ccall "cinch.runtime.netTcpConnect" raw-net-connect: Bytes -> I64 -> Result I64 I64
+-foreign import ccall "cinch.runtime.netTcpConnectUntil" raw-net-connect-until: Bytes -> I64 -> I64 -> I64 -> Result I64 I64
+-foreign import ccall "cinch.runtime.netTcpConnectTimeout" raw-net-connect-timeout: Bytes -> I64 -> I64 -> Result I64 I64
+-foreign import ccall "cinch.runtime.netSetReadTimeout" raw-net-set-read-timeout: I64 -> I64 -> Result I64 Unit
+-foreign import ccall "cinch.runtime.netSetWriteTimeout" raw-net-set-write-timeout: I64 -> I64 -> Result I64 Unit
+-foreign import ccall "cinch.runtime.netTcpListen" raw-net-listen: Bytes -> I64 -> Result I64 I64
+-foreign import ccall "cinch.runtime.netTcpAccept" raw-net-accept: I64 -> Result I64 I64
+-foreign import ccall "cinch.runtime.netListenerAddr" raw-net-listener-addr: I64 -> Result I64 Bytes
+-foreign import ccall "cinch.runtime.netListenerClose" raw-net-listener-close: I64 -> Result I64 Unit
+-foreign import ccall "cinch.runtime.netUdpSend" raw-net-udp-send: Bytes -> I64 -> Bytes -> Result I64 Nat
+-foreign import ccall "cinch.runtime.netUdpBind" raw-net-udp-bind: Bytes -> I64 -> Result I64 I64
+-foreign import ccall "cinch.runtime.netUdpRecvFrom" raw-net-udp-recv-from: I64 -> Nat -> Result I64 Bytes
+-foreign import ccall "cinch.runtime.netUdpSendTo" raw-net-udp-send-to: I64 -> Bytes -> I64 -> Bytes -> Result I64 Nat
+-foreign import ccall "cinch.runtime.netUdpAddr" raw-net-udp-addr: I64 -> Result I64 Bytes
+-foreign import ccall "cinch.runtime.netUdpClose" raw-net-udp-close: I64 -> Result I64 Unit
+-foreign import ccall "cinch.runtime.netUnixConnect" raw-net-unix-connect: Bytes -> Result I64 I64
+-foreign import ccall "cinch.runtime.netUnixListen" raw-net-unix-listen: Bytes -> Result I64 I64
+-foreign import ccall "cinch.runtime.netUnixDgramSend" raw-net-unix-dgram-send: Bytes -> Bytes -> Result I64 Nat
+-foreign import ccall "cinch.runtime.netRead" raw-net-read: I64 -> Nat -> Result I64 Bytes
+-foreign import ccall "cinch.runtime.netReadUntil" raw-net-read-until: I64 -> Nat -> I64 -> I64 -> Result I64 Bytes
+-foreign import ccall "cinch.runtime.netWrite" raw-net-write: I64 -> Bytes -> Result I64 Nat
+-foreign import ccall "cinch.runtime.netWriteUntil" raw-net-write-until: I64 -> Bytes -> I64 -> I64 -> Result I64 Nat
+-foreign import ccall "cinch.runtime.netClose" raw-net-close: I64 -> Result I64 Unit
+-foreign import ccall "cinch.runtime.netResolve" raw-net-resolve: Bytes -> I64 -> Result I64 Bytes
++foreign import ccall "cinch.runtime.netTcpConnect" raw-net-connect: Bytes -> I64 -> [IO] Result I64 I64
++foreign import ccall "cinch.runtime.netTcpConnectUntil" raw-net-connect-until: Bytes -> I64 -> I64 -> I64 -> [IO] Result I64 I64
++foreign import ccall "cinch.runtime.netTcpConnectTimeout" raw-net-connect-timeout: Bytes -> I64 -> I64 -> [IO] Result I64 I64
++foreign import ccall "cinch.runtime.netSetReadTimeout" raw-net-set-read-timeout: I64 -> I64 -> [IO] Result I64 Unit
++foreign import ccall "cinch.runtime.netSetWriteTimeout" raw-net-set-write-timeout: I64 -> I64 -> [IO] Result I64 Unit
++foreign import ccall "cinch.runtime.netTcpListen" raw-net-listen: Bytes -> I64 -> [IO] Result I64 I64
++foreign import ccall "cinch.runtime.netTcpAccept" raw-net-accept: I64 -> [IO] Result I64 I64
++foreign import ccall "cinch.runtime.netListenerAddr" raw-net-listener-addr: I64 -> [IO] Result I64 Bytes
++foreign import ccall "cinch.runtime.netListenerClose" raw-net-listener-close: I64 -> [IO] Result I64 Unit
++foreign import ccall "cinch.runtime.netUdpSend" raw-net-udp-send: Bytes -> I64 -> Bytes -> [IO] Result I64 Nat
++foreign import ccall "cinch.runtime.netUdpBind" raw-net-udp-bind: Bytes -> I64 -> [IO] Result I64 I64
++foreign import ccall "cinch.runtime.netUdpRecvFrom" raw-net-udp-recv-from: I64 -> Nat -> [IO] Result I64 Bytes
++foreign import ccall "cinch.runtime.netUdpSendTo" raw-net-udp-send-to: I64 -> Bytes -> I64 -> Bytes -> [IO] Result I64 Nat
++foreign import ccall "cinch.runtime.netUdpAddr" raw-net-udp-addr: I64 -> [IO] Result I64 Bytes
++foreign import ccall "cinch.runtime.netUdpClose" raw-net-udp-close: I64 -> [IO] Result I64 Unit
++foreign import ccall "cinch.runtime.netUnixConnect" raw-net-unix-connect: Bytes -> [IO] Result I64 I64
++foreign import ccall "cinch.runtime.netUnixListen" raw-net-unix-listen: Bytes -> [IO] Result I64 I64
++foreign import ccall "cinch.runtime.netUnixDgramSend" raw-net-unix-dgram-send: Bytes -> Bytes -> [IO] Result I64 Nat
++foreign import ccall "cinch.runtime.netRead" raw-net-read: I64 -> Nat -> [IO] Result I64 Bytes
++foreign import ccall "cinch.runtime.netReadUntil" raw-net-read-until: I64 -> Nat -> I64 -> I64 -> [IO] Result I64 Bytes
++foreign import ccall "cinch.runtime.netWrite" raw-net-write: I64 -> Bytes -> [IO] Result I64 Nat
++foreign import ccall "cinch.runtime.netWriteUntil" raw-net-write-until: I64 -> Bytes -> I64 -> I64 -> [IO] Result I64 Nat
++foreign import ccall "cinch.runtime.netClose" raw-net-close: I64 -> [IO] Result I64 Unit
++foreign import ccall "cinch.runtime.netResolve" raw-net-resolve: Bytes -> I64 -> [IO] Result I64 Bytes
+ 
+ -- The final raw word is `honor_cancel`: 1 observes task cancellation,
+ -- 0 permits deadline-bounded cleanup; every other value is invalid.
+diff --git a/packages/stdlib/effect/process.cinch b/packages/stdlib/effect/process.cinch
+index bbfec7e..c04f4b8 100644
+--- a/packages/stdlib/effect/process.cinch
++++ b/packages/stdlib/effect/process.cinch
+@@ -22,9 +22,10 @@
+ -- `cinch.runtime.process*` units take `Bytes` words for the program,
+ -- the NUL-separated argument and environment words and every payload
+ -- (a long-lived child is a value stream, not a byte-at-a-time bridge).
+--- Those units are pure at the boundary, as every `cinch.runtime.*`
+--- intrinsic is; the `IO` discipline lives in this module's wrappers,
+--- exactly as the primitive-type home wraps `bytesNew`.
++-- Those units carry `[IO]` at the boundary, as every `cinch.runtime.*`
++-- intrinsic that reaches the operating system does, so no declaration
++-- of one reads as pure; this module's wrappers give them their typed
++-- vocabulary (`Child`, `ProcessError`).
+ --
+ -- This module also closes the argv gap that made a real bootstrap tool
+ -- impossible: `cinch_argv_*` (`cinch_argv_init`, then
+@@ -292,12 +293,12 @@ add-env h kvs = case kvs of
+ -- boundary's `Result`: word 0 is the program name, the count includes
+ -- it, and an index takes evidence that it is below the count (the
+ -- `bytes-get` shape).
+-foreign import ccall "cinch.runtime.processArgCount" raw-arg-count: Unit -> Nat
++foreign import ccall "cinch.runtime.processArgCount" raw-arg-count: Unit -> [IO] Nat
+ 
+ -- The count as a name an obligation can mention (a fact term is a
+ -- name or a pure application to names, never to `()`); it is the
+ -- same number on every read, since the capture is taken once.
+-arg-count: Nat
++arg-count: [IO] Nat
+ arg-count = raw-arg-count ()
+ 
+ foreign import ccall "cinch.runtime.processArg" raw-arg: (i < arg-count) => (i: Nat) -> Bytes
+@@ -352,14 +353,14 @@ child-handle c = case c of
+ -- result is the boundary word as a `Result` whose `Err` payload is
+ -- the named code's own number (the POSITIVE code here, unlike the
+ -- one-shot words above, whose codes arrive negated).
+-foreign import ccall "cinch.runtime.processSpawn" raw-process-spawn: Bytes -> Bytes -> Bytes -> Bytes -> Result I64 I64
+-foreign import ccall "cinch.runtime.processWriteStdin" raw-process-write-stdin: I64 -> Bytes -> Result I64 Nat
+-foreign import ccall "cinch.runtime.processCloseStdin" raw-process-close-stdin: I64 -> Result I64 Unit
+-foreign import ccall "cinch.runtime.processRead" raw-process-read: I64 -> I64 -> Nat -> Result I64 Bytes
+-foreign import ccall "cinch.runtime.processWait" raw-process-wait: I64 -> Result I64 Nat
+-foreign import ccall "cinch.runtime.processClose" raw-process-close: I64 -> Result I64 Unit
+-foreign import ccall "cinch.runtime.processPid" raw-process-pid: I64 -> Result I64 I64
+-foreign import ccall "cinch.runtime.processKill" raw-process-kill: I64 -> I64 -> Result I64 Unit
++foreign import ccall "cinch.runtime.processSpawn" raw-process-spawn: Bytes -> Bytes -> Bytes -> Bytes -> [IO] Result I64 I64
++foreign import ccall "cinch.runtime.processWriteStdin" raw-process-write-stdin: I64 -> Bytes -> [IO] Result I64 Nat
++foreign import ccall "cinch.runtime.processCloseStdin" raw-process-close-stdin: I64 -> [IO] Result I64 Unit
++foreign import ccall "cinch.runtime.processRead" raw-process-read: I64 -> I64 -> Nat -> [IO] Result I64 Bytes
++foreign import ccall "cinch.runtime.processWait" raw-process-wait: I64 -> [IO] Result I64 Nat
++foreign import ccall "cinch.runtime.processClose" raw-process-close: I64 -> [IO] Result I64 Unit
++foreign import ccall "cinch.runtime.processPid" raw-process-pid: I64 -> [IO] Result I64 I64
++foreign import ccall "cinch.runtime.processKill" raw-process-kill: I64 -> I64 -> [IO] Result I64 Unit
+ 
+ -- The boundary code as the named vocabulary (the constructors the
+ -- one-shot words use; only the sign of the code differs, and the
+diff --git a/packages/stdlib/effect/pty.cinch b/packages/stdlib/effect/pty.cinch
+index b03f092..636bea2 100644
+--- a/packages/stdlib/effect/pty.cinch
++++ b/packages/stdlib/effect/pty.cinch
+@@ -24,11 +24,10 @@
+ --
+ -- The boundary words themselves are the `cinch.runtime.pty*` units
+ -- (machine scalars and `Bytes`; see the runtime module's header for the
+--- return-code convention). Those units are pure at the boundary, as
+--- every `cinch.runtime.*` intrinsic is (a primitive's declared type is
+--- its `sig()`, which carries no effect row); this module's wrappers are
+--- where the `IO` discipline lives, exactly as the primitive-type home
+--- wraps `bytesNew`.
++-- return-code convention). Those units carry `[IO]` at the boundary, as
++-- every `cinch.runtime.*` intrinsic that reaches the operating system
++-- does (the intrinsic's contract states the row, and a declaration must
++-- match it); this module's wrappers give them their typed vocabulary.
+ --
+ -- THE LAW SHAPE (what the slice's tests pin):
+ --   1. round trip: bytes written to the master reach the child's stdin,
+@@ -177,13 +176,13 @@ command-with-env prog args env = Command prog args env
+ -- every payload cross as `Bytes`, and each result is the boundary word
+ -- as a `Result` whose `Err` payload is the named code's own number
+ -- (the POSITIVE code, as the net and piped-child units carry it).
+-foreign import ccall "cinch.runtime.ptyOpen" raw-pty-open: Unit -> Result I64 I64
+-foreign import ccall "cinch.runtime.ptySpawn" raw-pty-spawn: I64 -> Bytes -> Bytes -> Bytes -> Bytes -> Result I64 I64
+-foreign import ccall "cinch.runtime.ptyWrite" raw-pty-write: I64 -> Bytes -> Result I64 Nat
+-foreign import ccall "cinch.runtime.ptyRead" raw-pty-read: I64 -> Nat -> Result I64 Bytes
+-foreign import ccall "cinch.runtime.ptyWait" raw-pty-wait: I64 -> Result I64 Nat
+-foreign import ccall "cinch.runtime.ptyClose" raw-pty-close: I64 -> Result I64 Unit
+-foreign import ccall "cinch.runtime.ptyResize" raw-pty-resize: I64 -> Nat -> Nat -> Result I64 Unit
++foreign import ccall "cinch.runtime.ptyOpen" raw-pty-open: Unit -> [IO] Result I64 I64
++foreign import ccall "cinch.runtime.ptySpawn" raw-pty-spawn: I64 -> Bytes -> Bytes -> Bytes -> Bytes -> [IO] Result I64 I64
++foreign import ccall "cinch.runtime.ptyWrite" raw-pty-write: I64 -> Bytes -> [IO] Result I64 Nat
++foreign import ccall "cinch.runtime.ptyRead" raw-pty-read: I64 -> Nat -> [IO] Result I64 Bytes
++foreign import ccall "cinch.runtime.ptyWait" raw-pty-wait: I64 -> [IO] Result I64 Nat
++foreign import ccall "cinch.runtime.ptyClose" raw-pty-close: I64 -> [IO] Result I64 Unit
++foreign import ccall "cinch.runtime.ptyResize" raw-pty-resize: I64 -> Nat -> Nat -> [IO] Result I64 Unit
+ 
+ -- The boundary code as the named vocabulary. The `Err` payload is the
+ -- POSITIVE code (only the sign differs from the one-shot process
+diff --git a/packages/stdlib/effect/random.cinch b/packages/stdlib/effect/random.cinch
+index fe6c4ec..1668148 100644
+--- a/packages/stdlib/effect/random.cinch
++++ b/packages/stdlib/effect/random.cinch
+@@ -42,7 +42,7 @@ data Error
+ -- The checker pins this signature exactly (`Nat -> Bytes`), so the
+ -- declaration carries the intrinsic's own empty row, and this module's
+ -- capability lives on the surfaces below (see the header).
+-foreign import ccall "cinch.runtime.randomBytes" raw-random-bytes: Nat -> Bytes
++foreign import ccall "cinch.runtime.randomBytes" raw-random-bytes: Nat -> [IO] Bytes
+ 
+ -- | Exact private conversion from `U64` to `Nat` for Stage-0 `randomBytes`.
+ u64-to-nat: U64 -> Nat
+diff --git a/packages/stdlib/effect/signal.cinch b/packages/stdlib/effect/signal.cinch
+index c19fe54..b81d0bf 100644
+--- a/packages/stdlib/effect/signal.cinch
++++ b/packages/stdlib/effect/signal.cinch
+@@ -116,7 +116,7 @@ number s = case s of
+ -- `cinch.runtime.*` intrinsic keeps its known monomorphic signature
+ -- (decision D6), so no effect row is spelled here (the capability is
+ -- on the public wrapper).
+-foreign import ccall "cinch.runtime.signalSend" raw-signal-send: I64 -> I64 -> I64
++foreign import ccall "cinch.runtime.signalSend" raw-signal-send: I64 -> I64 -> [IO] I64
+ 
+ -- The raw result as the named vocabulary (the two cases the boundary
+ -- can actually produce).
+diff --git a/seed/src/check_decls.rs b/seed/src/check_decls.rs
+index 826e1a7..17e15d2 100644
+--- a/seed/src/check_decls.rs
++++ b/seed/src/check_decls.rs
+@@ -37,6 +37,39 @@ fn managed_prim_scheme_ty(op: crate::managed::ManagedOp) -> Ty {
+     }
+ }
+ 
++/// Whether a runtime intrinsic reaches the operating system: files and
++/// directories, the environment, sockets, processes, terminals, signals and
++/// entropy. Its contract carries `[IO]` on its last arrow, so a declaration that
++/// omits the row is refused like any other mismatch. `processArg` reads the
++/// runtime's own argument vector and stays pure, as in Stage 3's table.
++fn prim_reaches_os(op: PrimOp) -> bool {
++    use crate::core::{PlatformOp as P, ProcOp};
++    match op {
++        PrimOp::Platform(p) => matches!(
++            p,
++            P::RandomBytes | P::FsMkdir | P::FsRemove | P::FsTempDir | P::EnvGet | P::EnvSet
++                | P::EnvUnset | P::EnvList | P::FsOpen | P::FsFileRead | P::FsFileWrite
++                | P::FsFileSeek | P::FsFileReadAt | P::FsFileFlush | P::FsFileTruncate
++                | P::FsFileClose | P::FsStatExt | P::FsSymlink | P::FsReadlink | P::FsChmod
++                | P::FsGetwd | P::FsChdir | P::FsCanonicalize | P::SignalSend
++        ),
++        PrimOp::Net(_) | PrimOp::Pty(_) => true,
++        PrimOp::Proc(p) => !matches!(p, ProcOp::Arg),
++        _ => false,
++    }
++}
++
++/// Whether a declared intrinsic type's last arrow carries `IO`.
++fn last_arrow_has_io(ty: &Ty) -> bool {
++    match ty {
++        Ty::Fun(_, _, row, b) => match b.as_ref() {
++            Ty::Fun(..) => last_arrow_has_io(b),
++            _ => row.labels.iter().any(|l| l.head.as_str() == "IO"),
++        },
++        _ => false,
++    }
++}
++
+ fn prim_scheme(op: PrimOp) -> Scheme {
+     let (args, res) = op.sig();
+     let ty = if let PrimOp::MVar { op, .. } = op {
+@@ -72,6 +105,10 @@ fn prim_scheme(op: PrimOp) -> Scheme {
+         let _ = op;
+         let labels = vec![EffLabel::plain("Channel")];
+         Ty::funs(&args, Ty::fun_eff(last, EffRow::closed(labels), res))
++    } else if prim_reaches_os(op) && !args.is_empty() {
++        let mut args = args;
++        let last = args.pop().expect("operating-system intrinsic argument");
++        Ty::funs(&args, Ty::fun_eff(last, EffRow::closed(vec![EffLabel::plain("IO")]), res))
+     } else {
+         Ty::funs(&args, res)
+     };
+@@ -8702,6 +8739,15 @@ impl Checker {
+                         // equivalence.
+                         let plain = Self::intrinsic_abi_shape(Self::subst_ty(&plain, &rename));
+                         if plain != expected.ty {
++                            if prim_reaches_os(op) && !last_arrow_has_io(&plain) {
++                                return Err(Error::at(
++                                    f.span,
++                                    crate::diagnostic!(
++                                        "runtime intrinsic {} reaches the operating system and must be declared with [IO]",
++                                        f.symbol
++                                    ),
++                                ));
++                            }
+                             return Err(Error::at(
+                                 f.span,
+                                 crate::diagnostic!(
+diff --git a/seed/tests/cinch/cinch_stage4/arenas.cinch b/seed/tests/cinch/cinch_stage4/arenas.cinch
+index ec45aa9..3b18781 100644
+--- a/seed/tests/cinch/cinch_stage4/arenas.cinch
++++ b/seed/tests/cinch/cinch_stage4/arenas.cinch
+@@ -2,7 +2,7 @@ foreign import ccall "cinch.runtime.arenaNew" enter: I64 -> I64
+ foreign import ccall "cinch.runtime.arenaLeave" leave: I64 -> I64
+ foreign import ccall "cinch.runtime.arenaEnterPhase" phase: I64 -> I64
+ foreign import ccall "cinch.runtime.arenaExitPhase" finish: I64 -> I64
+-foreign import ccall "cinch.runtime.processArgCount" count: Unit -> Nat
++foreign import ccall "cinch.runtime.processArgCount" count: Unit -> [IO] Nat
+ 
+ data Chain
+   | End: Chain
+diff --git a/seed/tests/cinch/cinch_stage4/copy.cinch b/seed/tests/cinch/cinch_stage4/copy.cinch
+index 06cb848..272511b 100644
+--- a/seed/tests/cinch/cinch_stage4/copy.cinch
++++ b/seed/tests/cinch/cinch_stage4/copy.cinch
+@@ -1,4 +1,4 @@
+-foreign import ccall "cinch.runtime.processArgCount" count: Unit -> Nat
++foreign import ccall "cinch.runtime.processArgCount" count: Unit -> [IO] Nat
+ foreign import ccall "cinch.runtime.processArg" argument: Nat -> Bytes
+ foreign import ccall "cinch.runtime.bytesLen" size: Bytes -> Nat
+ foreign import ccall "cinch.runtime.bytesNew" create: Nat -> Bytes
+diff --git a/seed/tests/cinch/cinch_stage4/naturals.cinch b/seed/tests/cinch/cinch_stage4/naturals.cinch
+index edf93b9..694be5d 100644
+--- a/seed/tests/cinch/cinch_stage4/naturals.cinch
++++ b/seed/tests/cinch/cinch_stage4/naturals.cinch
+@@ -1,4 +1,4 @@
+-foreign import ccall "cinch.runtime.processArgCount" count: Unit -> Nat
++foreign import ccall "cinch.runtime.processArgCount" count: Unit -> [IO] Nat
+ foreign import ccall "cinch.runtime.natCmp" compare: Nat -> Nat -> I64
+ foreign import ccall "cinch.runtime.intCmp" signed: Int -> Int -> I64
+ foreign import ccall "cinch.runtime.natDiv" quotient: Nat -> Nat -> Nat
+diff --git a/seed/tests/cinch/cinch_stage4/platform_paths.cinch b/seed/tests/cinch/cinch_stage4/platform_paths.cinch
+index 87fe281..eb4d3a8 100644
+--- a/seed/tests/cinch/cinch_stage4/platform_paths.cinch
++++ b/seed/tests/cinch/cinch_stage4/platform_paths.cinch
+@@ -1,6 +1,6 @@
+-foreign import ccall "cinch.runtime.fsMkdir" make: Bytes -> Bool -> I64
+-foreign import ccall "cinch.runtime.fsRemove" remove: Bytes -> Bool -> I64
+-foreign import ccall "cinch.runtime.randomBytes" random: Nat -> Bytes
++foreign import ccall "cinch.runtime.fsMkdir" make: Bytes -> Bool -> [IO] I64
++foreign import ccall "cinch.runtime.fsRemove" remove: Bytes -> Bool -> [IO] I64
++foreign import ccall "cinch.runtime.randomBytes" random: Nat -> [IO] Bytes
+ foreign import ccall "cinch.runtime.processArg" argument: Nat -> Bytes
+ 
+ main = do
+diff --git a/seed/tests/cinch/cinch_stage4/runtime.cinch b/seed/tests/cinch/cinch_stage4/runtime.cinch
+index f5c1efa..7d661d4 100644
+--- a/seed/tests/cinch/cinch_stage4/runtime.cinch
++++ b/seed/tests/cinch/cinch_stage4/runtime.cinch
+@@ -1,4 +1,4 @@
+-foreign import ccall "cinch.runtime.processArgCount" count: Unit -> Nat
++foreign import ccall "cinch.runtime.processArgCount" count: Unit -> [IO] Nat
+ foreign import ccall "cinch.runtime.processArg" argument: Nat -> Bytes
+ foreign import ccall "cinch.runtime.bytesLen" size: Bytes -> Nat
+ foreign import ccall "cinch.runtime.bytesNew" create: Nat -> Bytes
+diff --git a/seed/tests/cinch/cinch_stage4/signed_words.cinch b/seed/tests/cinch/cinch_stage4/signed_words.cinch
+index d141332..441c5d7 100644
+--- a/seed/tests/cinch/cinch_stage4/signed_words.cinch
++++ b/seed/tests/cinch/cinch_stage4/signed_words.cinch
+@@ -1,4 +1,4 @@
+-foreign import ccall "cinch.runtime.processArgCount" count: Unit -> Nat
++foreign import ccall "cinch.runtime.processArgCount" count: Unit -> [IO] Nat
+ foreign import ccall "cinch.runtime.intAdd" add: Int -> Int -> Int
+ foreign import ccall "cinch.runtime.intSub" subtract: Int -> Int -> Int
+ foreign import ccall "cinch.runtime.intMul" multiply: Int -> Int -> Int
+diff --git a/seed/tests/cinch/cinch_stage4/slot_copy.cinch b/seed/tests/cinch/cinch_stage4/slot_copy.cinch
+index 526364b..910a700 100644
+--- a/seed/tests/cinch/cinch_stage4/slot_copy.cinch
++++ b/seed/tests/cinch/cinch_stage4/slot_copy.cinch
+@@ -1,4 +1,4 @@
+-foreign import ccall "cinch.runtime.processArgCount" count: Unit -> Nat
++foreign import ccall "cinch.runtime.processArgCount" count: Unit -> [IO] Nat
+ foreign import ccall "cinch.runtime.processArg" argument: Nat -> Bytes
+ foreign import ccall "cinch.runtime.bytesLen" size: Bytes -> Nat
+ foreign import ccall "cinch.runtime.slotsNew" fresh: forall a. U64 -> Array a
+diff --git a/seed/tests/cinch/cinch_stage4/slot_slice.cinch b/seed/tests/cinch/cinch_stage4/slot_slice.cinch
+index 3b7a991..87f68b0 100644
+--- a/seed/tests/cinch/cinch_stage4/slot_slice.cinch
++++ b/seed/tests/cinch/cinch_stage4/slot_slice.cinch
+@@ -1,4 +1,4 @@
+-foreign import ccall "cinch.runtime.processArgCount" count: Unit -> Nat
++foreign import ccall "cinch.runtime.processArgCount" count: Unit -> [IO] Nat
+ foreign import ccall "cinch.runtime.processArg" argument: Nat -> Bytes
+ foreign import ccall "cinch.runtime.bytesLen" size: Bytes -> Nat
+ foreign import ccall "cinch.runtime.slotsNew" fresh: forall a. U64 -> Array a
+diff --git a/seed/tests/cinch/cinch_stage4/slots.cinch b/seed/tests/cinch/cinch_stage4/slots.cinch
+index 0025eb4..64340f7 100644
+--- a/seed/tests/cinch/cinch_stage4/slots.cinch
++++ b/seed/tests/cinch/cinch_stage4/slots.cinch
+@@ -1,4 +1,4 @@
+-foreign import ccall "cinch.runtime.processArgCount" count: Unit -> Nat
++foreign import ccall "cinch.runtime.processArgCount" count: Unit -> [IO] Nat
+ foreign import ccall "cinch.runtime.processArg" argument: Nat -> Bytes
+ foreign import ccall "cinch.runtime.bytesLen" size: Bytes -> Nat
+ foreign import ccall "cinch.runtime.slotsNew" fresh: forall a. U64 -> Array a
+diff --git a/seed/tests/cinch/cinch_stage4/wide.cinch b/seed/tests/cinch/cinch_stage4/wide.cinch
+index 55fd211..0651c24 100644
+--- a/seed/tests/cinch/cinch_stage4/wide.cinch
++++ b/seed/tests/cinch/cinch_stage4/wide.cinch
+@@ -1,4 +1,4 @@
+-foreign import ccall "cinch.runtime.processArgCount" count: Unit -> Nat
++foreign import ccall "cinch.runtime.processArgCount" count: Unit -> [IO] Nat
+ foreign import ccall "cinch.runtime.processArg" argument: Nat -> Bytes
+ foreign import ccall "cinch.runtime.bytesLen" size: Bytes -> Nat
+ foreign import ccall "cinch.runtime.bytesNew" create: Nat -> Bytes
+diff --git a/seed/tests/cinch/lib_file_utils/random_standin.cinch b/seed/tests/cinch/lib_file_utils/random_standin.cinch
+index f6cbb3c..d3f4781 100644
+--- a/seed/tests/cinch/lib_file_utils/random_standin.cinch
++++ b/seed/tests/cinch/lib_file_utils/random_standin.cinch
+@@ -7,7 +7,7 @@ import data/string hiding (sb-is-empty, sb-len, sb-new, find-substring-from, fin
+ 
+ export random-bytes, hex-of-bytes, random-hex
+ 
+-foreign import ccall "cinch.runtime.randomBytes" random-bytes: Nat -> Bytes
++foreign import ccall "cinch.runtime.randomBytes" random-bytes: Nat -> [IO] Bytes
+ 
+ hex-chars: List Char
+ hex-chars = Cons '0' (Cons '1' (Cons '2' (Cons '3' (Cons '4' (Cons '5' (Cons '6' (Cons '7' (Cons '8' (Cons '9' (Cons 'a' (Cons 'b' (Cons 'c' (Cons 'd' (Cons 'e' (Cons 'f' Nil)))))))))))))))
+diff --git a/seed/tests/cinch/range_facts/an_intrinsic_given_a_huge_nat_answers_totally.cinch b/seed/tests/cinch/range_facts/an_intrinsic_given_a_huge_nat_answers_totally.cinch
+index d2d5471..b4fe349 100644
+--- a/seed/tests/cinch/range_facts/an_intrinsic_given_a_huge_nat_answers_totally.cinch
++++ b/seed/tests/cinch/range_facts/an_intrinsic_given_a_huge_nat_answers_totally.cinch
+@@ -1,7 +1,7 @@
+ -- expect: run 73
+ import data/bytes as bytes
+ import data/nat as nat
+-foreign import ccall "cinch.runtime.randomBytes" raw-random: Nat -> Bytes
++foreign import ccall "cinch.runtime.randomBytes" raw-random: Nat -> [IO] Bytes
+ 
+-main: Int
++main: [IO] Int
+ main = if bytes/len (raw-random (nat/mul 9223372036854775807 4)) == 0 then 0 else 1
+diff --git a/seed/tests/cinch/runtime_prims/prims.cinch b/seed/tests/cinch/runtime_prims/prims.cinch
+index 9fd1e42..5ee83e9 100644
+--- a/seed/tests/cinch/runtime_prims/prims.cinch
++++ b/seed/tests/cinch/runtime_prims/prims.cinch
+@@ -9,8 +9,8 @@ export random-bytes, fs-mkdir, fs-remove, fs-temp-dir, signal-send
+ 
+ 
+ 
+-foreign import ccall "cinch.runtime.randomBytes" random-bytes: Nat -> Bytes
+-foreign import ccall "cinch.runtime.fsMkdir" fs-mkdir: Bytes -> Bool -> I64
+-foreign import ccall "cinch.runtime.fsRemove" fs-remove: Bytes -> Bool -> I64
+-foreign import ccall "cinch.runtime.fsTempDir" fs-temp-dir: Unit -> Bytes
+-foreign import ccall "cinch.runtime.signalSend" signal-send: I64 -> I64 -> I64
++foreign import ccall "cinch.runtime.randomBytes" random-bytes: Nat -> [IO] Bytes
++foreign import ccall "cinch.runtime.fsMkdir" fs-mkdir: Bytes -> Bool -> [IO] I64
++foreign import ccall "cinch.runtime.fsRemove" fs-remove: Bytes -> Bool -> [IO] I64
++foreign import ccall "cinch.runtime.fsTempDir" fs-temp-dir: Unit -> [IO] Bytes
++foreign import ccall "cinch.runtime.signalSend" signal-send: I64 -> I64 -> [IO] I64

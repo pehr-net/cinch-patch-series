@@ -1,0 +1,8 @@
+-- expect: check
+-- Friction 39: text/pretty is in the tree's packages/stdlib at 078988572 and not in the
+-- library its pin names (ca54f9440); a program importing it builds.
+import data/core
+import text/pretty (empty)
+
+main: Int
+main = 0

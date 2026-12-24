@@ -1,0 +1,20 @@
+-- expect: run 0
+-- Friction 56, measured: a varint reader returning (value, next) as a pair, 1,000 varints
+-- 2,000 times. Against cell.cinch's count (516 M against 395 M at e5cec2255).
+import data/bytes as bytes
+import data/core
+import data/machine
+
+varint-pair: Bytes -> I64 -> (I64, I64)
+varint-pair b p =
+  if 0 <= p && p < bytes/len-i64 b then (u8-to-i64 (bytes/get-u8-at b p), wrapping-add-i64 p 1) else (0, p)
+
+sum-pair: Bytes -> I64 -> I64 -> Nat -> I64
+sum-pair b p acc k = if k == 0 then acc else
+  let (v, q) = varint-pair b p in sum-pair b q (wrapping-add-i64 acc v) (k - 1)
+
+rounds: Bytes -> Nat -> I64 -> I64
+rounds b r acc = if r == 0 then acc else rounds b (r - 1) (wrapping-add-i64 acc (sum-pair b 0 0 1000))
+
+main: Int
+main = if eq-i64 (rounds (bytes/new 1000) 2000 0) 0 then 0 else 1

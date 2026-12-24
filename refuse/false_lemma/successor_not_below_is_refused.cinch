@@ -1,0 +1,9 @@
+-- expect: refuse "omega"
+-- n + 1 <= n holds for no natural number.
+import data/core
+
+proof below-self: (n: Nat) -> n + 1 <= n
+below-self n = by omega
+
+main: Unit -> Int
+main _ = 0

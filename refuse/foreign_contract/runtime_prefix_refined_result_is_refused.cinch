@@ -1,0 +1,13 @@
+-- expect: refuse "refined return type"
+-- A refined result from C is an assumption; a symbol's name is not a contract.
+import data/core
+import data/machine
+import prim/machine
+
+foreign import ccall "cinch_int_cmp" never-zero: I64 -> I64 -> [IO] { r: U64 | r /= 0 }
+
+quotient: Unit -> [IO] U64
+quotient _ = do { d <- never-zero 1 1 ; raw-div-u64 7 d }
+
+main: Int
+main = 0

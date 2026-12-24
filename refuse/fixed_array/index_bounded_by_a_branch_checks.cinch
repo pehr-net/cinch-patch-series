@@ -1,0 +1,10 @@
+-- expect: check
+-- The control: a branch fact bounds the index.
+import data/core
+import data/machine
+
+pick: Usize -> U64
+pick i = let a = fixedArrayRepeat 4 (7: U64) in if lt-usize i 4 then fixedArrayGet a i else 0
+
+main: Unit -> Int
+main _ = if eq-u64 (pick 3) 7 then 0 else 1

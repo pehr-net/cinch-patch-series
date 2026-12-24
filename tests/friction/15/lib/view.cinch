@@ -1,0 +1,14 @@
+import data/core
+
+export View, make, size, at
+
+data View = { n: Nat }
+
+make: Nat -> View
+make k = View { n = k }
+
+size: View -> Nat
+size v = v.n
+
+at: (i < size v) => (v: View) -> (i: Nat) -> Int
+at v i = 0

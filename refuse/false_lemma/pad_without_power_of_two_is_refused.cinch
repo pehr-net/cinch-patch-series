@@ -1,0 +1,13 @@
+-- expect: refuse "bv_decide"
+-- cinch-flatbuffers' pad-aligns with its power-of-two hypothesis dropped is false (a = 3, u = 1).
+import data/core
+import data/machine
+
+pad-for: I64 -> I64 -> I64
+pad-for u a = bit-and-i64 (wrapping-sub-i64 0 u) (wrapping-sub-i64 a 1)
+
+proof pad-aligns-any: (u: I64) -> (a: I64) -> bit-and-i64 (wrapping-add-i64 u (pad-for u a)) (wrapping-sub-i64 a 1) == 0
+pad-aligns-any u a = by bv_decide
+
+main: Unit -> Int
+main _ = 0

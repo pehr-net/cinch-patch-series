@@ -1,0 +1,14 @@
+-- expect: check
+-- Friction 15: a region-quantified Nat measure bounds a precondition.
+import data/core
+
+data Box (s: Region) = { n: Nat }
+
+size: forall {s: Region}. Box s -> Nat
+size b = b.n
+
+at: forall {s: Region}. (i < size b) => (b: Box s) -> (i: Nat) -> Int
+at b i = 0
+
+main: Int
+main = 0

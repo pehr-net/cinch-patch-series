@@ -1,0 +1,60 @@
+-- expect: run 0
+-- Tuples of two and three fields, one holding Bytes, and a record, each
+-- returned from a function that is not inlined and destructured at once, in
+-- tail position and out of it, with a wildcard field. Every field must reach
+-- the caller as built; a wrong field or a freed Bytes changes the sum.
+import data/bytes as bytes
+
+data Step = { value: I64, next: I64 }
+
+#[noinline]
+pair: I64 -> (I64, I64)
+pair x = if lt-i64 x 10 then (x, wrapping-add-i64 x 1) else (wrapping-sub-i64 x 10, 0)
+
+#[noinline]
+triple: I64 -> (I64, I64, I64)
+triple x = if lt-i64 x 10 then (x, wrapping-add-i64 x 1, 7) else (wrapping-sub-i64 x 10, 0, 9)
+
+#[noinline]
+held: Bytes -> I64 -> (I64, Bytes)
+held b x = if lt-i64 x 10 then (wrapping-add-i64 x 1, b) else (0, b)
+
+#[noinline]
+make-step: I64 -> Step
+make-step x = if lt-i64 x 10 then Step { value = x, next = wrapping-add-i64 x 1 } else Step { value = wrapping-sub-i64 x 10, next = 0 }
+
+#[decreases(n)]
+pairs: Nat -> I64 -> I64 -> I64
+pairs n p acc = if n == 0 then acc else
+  let (v, q) = pair p in pairs (n - 1) q (wrapping-add-i64 acc v)
+
+#[decreases(n)]
+triples: Nat -> I64 -> I64 -> I64
+triples n p acc = if n == 0 then acc else
+  let (v, q, w) = triple p in triples (n - 1) q (wrapping-add-i64 acc (wrapping-add-i64 v w))
+
+#[decreases(n)]
+helds: Nat -> Bytes -> I64 -> I64 -> I64
+helds n b p acc = if n == 0 then wrapping-add-i64 acc (bytes/len-i64 b) else
+  let (q, c) = held b p in helds (n - 1) c q (wrapping-add-i64 acc q)
+
+#[decreases(n)]
+records: Nat -> I64 -> I64 -> I64
+records n p acc = if n == 0 then acc else case make-step p of
+  Step { value = v, next = q } -> records (n - 1) q (wrapping-add-i64 acc v)
+
+#[noinline]
+apart: I64 -> I64
+apart x =
+  let (v, _) = pair x in
+  let (a, b, c) = triple x in
+  wrapping-add-i64 v (wrapping-add-i64 a (wrapping-add-i64 b c))
+
+main: Int
+main =
+  let s1 = pairs 25 0 0 in
+  let s2 = triples 25 0 0 in
+  let s3 = helds 25 (bytes/new 5) 0 0 in
+  let s4 = records 25 0 0 in
+  let s5 = apart 4 in
+  if eq-i64 s1 s4 && eq-i64 s1 93 && eq-i64 s2 272 && eq-i64 s3 121 && eq-i64 s5 20 then 0 else 1

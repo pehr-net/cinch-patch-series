@@ -1,0 +1,10 @@
+-- expect: refuse "decreases"
+-- The measure grows on the recursive call.
+import data/core
+
+#[decreases(k)]
+climb: Nat -> Nat
+climb k = if k == 0 then 0 else climb (k + 1)
+
+main: Unit -> Int
+main _ = 0

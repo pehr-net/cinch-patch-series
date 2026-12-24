@@ -1,0 +1,18 @@
+-- expect: check
+-- Friction 63: a decreasing measure end - i with a step of 1 to 4.
+import data/core
+import data/bytes as bytes
+import data/machine
+
+width: Bytes -> I64 -> I64 -> I64
+width b i end = if wrapping-sub-i64 end i < 4 then 1 else 4
+
+#[decreases(end - i)]
+walk: Bytes -> I64 -> I64 -> Bool
+walk b i end = if i < end then
+    let w = width b i end in
+    if w <= 0 then False else walk b (wrapping-add-i64 i w) end
+  else True
+
+main: Int
+main = if walk (bytes/new 9) 0 9 then 0 else 1

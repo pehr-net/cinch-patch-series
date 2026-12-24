@@ -1,7 +1,7 @@
-From d90745245d37b3b2477c726f2731f2aa7e532e2a Mon Sep 17 00:00:00 2001
+From 2a58d83bf322430fed099027d2fc19b03c5f5fa8 Mon Sep 17 00:00:00 2001
 From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
-Date: Wed, 23 Dec 2026 15:42:36 -0600
-Subject: [PATCH 2/3] pkg: install a git dependency from the store's git cache
+Date: Wed, 23 Dec 2026 22:06:50 -0600
+Subject: [PATCH] pkg: install a git dependency from the store's git cache
 
 Reference 29 says a git source is "cloned at `rev` into
 `<store>/git-packages/`" and that `cinch pkg` caches clean checkouts at
@@ -41,31 +41,32 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 tooling/tests/test_stage3_pkg_git_cache.rs
 
 diff --git a/compiler/cinch/pkg/install.cinch b/compiler/cinch/pkg/install.cinch
-index 7c2e564f0..d53b48c2b 100644
+index 74f39db3b..5ea027314 100644
 --- a/compiler/cinch/pkg/install.cinch
 +++ b/compiler/cinch/pkg/install.cinch
-@@ -7,16 +7,18 @@ import cinch/document (Json, JArr, JArrEnd, JObj, JObjEnd, JStr, ordered-json-by
- import cinch/pkg/lock (LockEntry, read-lock-entries, upsert-lock-entry, base64-encode-str, write-slsa-provenance)
- import cinch/pkg/manifest (PackageDep, PackageManifest, compute-package-identity, manifest-to-json, parse-package-manifest, pkg-source-paths, safe-relative-path, semver-valid, validate-pkg-name)
- import cinch/interface (sha256-hex)
+@@ -12,6 +12,8 @@ import cinch/pkg/manifest (
+   PackageDep, PackageManifest, compute-package-identity, manifest-to-json, parse-package-manifest,
+   pkg-source-paths, safe-relative-path, semver-valid, validate-pkg-name
+ )
 +import cinch/soa/index (nat-to-u64-clamped)
 +import cinch/target (host-profile)
  import data/bool (not)
  import data/list (List, reverse)
- import data/option (Option, None, Some)
- import data/path (path-dirname, path-from-string, path-join, path-to-string)
- import data/string (string-from-bytes, string-to-bytes)
- import effect/env (env-lookup)
--import effect/fs (FileIsDirectory, file-meta-kind, fs-metadata, fs-read, fs-write)
-+import effect/fs (FileIsDirectory, file-meta-kind, fs-metadata, fs-read, fs-rename, fs-write)
- import effect/process (command, process-run)
+ import data/option (None, Option, Some)
+@@ -19,10 +21,10 @@ import data/path (dirname, from-string, to-string)
+ import data/path as path
+ import data/string (from-bytes, to-bytes)
+ import effect/env as env
+-import effect/fs (IsDirectory, file-meta-kind, metadata, read, write)
++import effect/fs (IsDirectory, file-meta-kind, metadata, read, rename, write)
+ import effect/process (command, run)
  import text/parse (Parsed)
 -import text/scan (string-contains, string-ends-with, string-split-on, string-strip)
 +import text/scan (string-contains, string-ends-with, string-split-on, string-strip, string-take)
  import text/show (nat-to-string)
  
  export PkgFlags (..), SourceRequest, ReqRegistry, ReqPath, ReqGit, ReqProject
-@@ -215,26 +217,83 @@ install-local-dir project src-dir skind sref srev =
+@@ -221,26 +223,83 @@ install-local-dir project src-dir skind sref srev =
  
  -- --------------------------------------------------- git & registry
  
@@ -73,9 +74,9 @@ index 7c2e564f0..d53b48c2b 100644
 +-- as the seed's `store_root` finds it.
 +store-root: [IO] String
 +store-root = do
-+  store-e <- env-lookup "CINCH_STORE"
-+  xdg-e <- env-lookup "XDG_CACHE_HOME"
-+  home-e <- env-lookup "HOME"
++  store-e <- env/lookup "CINCH_STORE"
++  xdg-e <- env/lookup "XDG_CACHE_HOME"
++  home-e <- env/lookup "HOME"
 +  let home = case home-e of Ok (Some h) -> h; _ -> ""
 +  case store-e of
 +    Ok (Some st) | st /= "" -> st
@@ -86,16 +87,16 @@ index 7c2e564f0..d53b48c2b 100644
 +        _ -> home <> "/.cache/cinch/store"
 +
 +git-run: List String -> [IO] Bool
-+git-run args = case process-run (command (path-from-string "git") args) "" of
++git-run args = case run (command (from-string "git") args) "" of
 +  Ok (0, _) -> True
 +  _ -> False
 +
 +remove-tree: String -> [IO] Unit
-+remove-tree p = case process-run (command (path-from-string "rm") ["-rf", p]) "" of _ -> ()
++remove-tree p = case run (command (from-string "rm") ["-rf", p]) "" of _ -> ()
 +
 +git-clean: String -> [IO] Bool
-+git-clean dir = case process-run (command (path-from-string "git") ["-C", dir, "status", "--porcelain"]) "" of
-+  Ok (0, bs) -> case string-from-bytes bs of
++git-clean dir = case run (command (from-string "git") ["-C", dir, "status", "--porcelain"]) "" of
++  Ok (0, bs) -> case from-bytes bs of
 +    Some s -> string-strip s == ""
 +    None -> False
 +  _ -> False
@@ -109,7 +110,7 @@ index 7c2e564f0..d53b48c2b 100644
 +git-checkout url rev = do
 +  root <- store-root
 +  let cache = root <> "/git-packages"
-+      key = string-take (nat-to-u64-clamped 32) (sha256-hex (string-to-bytes (url <> "\n" <> rev)))
++      key = string-take (nat-to-u64-clamped 32) (sha256-hex (to-bytes (url <> "\n" <> rev)))
 +      dir = cache <> "/" <> key
 +      tmp = dir <> ".tmp"
 +  cached <- is-dir (dir <> "/.git")
@@ -134,7 +135,7 @@ index 7c2e564f0..d53b48c2b 100644
 +            False -> do
 +              _ <- remove-tree tmp
 +              Err ("failed to checkout git revision `" <> rev <> "` from `" <> url <> "`")
-+            True -> case fs-rename (path-from-string tmp) (path-from-string dir) of
++            True -> case rename (from-string tmp) (from-string dir) of
 +              Ok () -> Ok dir
 +              Err _ -> do
 +                _ <- remove-tree tmp
@@ -142,23 +143,23 @@ index 7c2e564f0..d53b48c2b 100644
 +
  install-git: String -> String -> String -> [IO] Result String String
  install-git project url rev = do
--  ws <- case process-run (command (path-from-string "mktemp") ["-d", "/tmp/cinch-pkg-git-XXXXXX"]) "" of
--    Ok (0, bs) -> case string-from-bytes bs of Some s -> string-strip s; None -> "/tmp/cinch-pkg-git"
+-  ws <- case run (command (from-string "mktemp") ["-d", "/tmp/cinch-pkg-git-XXXXXX"]) "" of
+-    Ok (0, bs) -> case from-bytes bs of Some s -> string-strip s; None -> "/tmp/cinch-pkg-git"
 -    _ -> "/tmp/cinch-pkg-git"
--  c <- process-run (command (path-from-string "git") ["clone", "--no-checkout", url, ws]) ""
+-  c <- run (command (from-string "git") ["clone", "--no-checkout", url, ws]) ""
 -  case c of
 -    Ok (0, _) -> do
--      co <- process-run (command (path-from-string "git") ["-C", ws, "checkout", rev]) ""
+-      co <- run (command (from-string "git") ["-C", ws, "checkout", rev]) ""
 -      case co of
 -        Ok (0, _) -> do
 -          res <- install-local-dir project ws "git" url (Some rev)
--          _ <- case process-run (command (path-from-string "rm") ["-rf", ws]) "" of _ -> ()
+-          _ <- case run (command (from-string "rm") ["-rf", ws]) "" of _ -> ()
 -          res
 -        _ -> do
--          _ <- case process-run (command (path-from-string "rm") ["-rf", ws]) "" of _ -> ()
+-          _ <- case run (command (from-string "rm") ["-rf", ws]) "" of _ -> ()
 -          Err ("failed to checkout git revision `" <> rev <> "` from `" <> url <> "`")
 -    _ -> do
--      _ <- case process-run (command (path-from-string "rm") ["-rf", ws]) "" of _ -> ()
+-      _ <- case run (command (from-string "rm") ["-rf", ws]) "" of _ -> ()
 -      Err ("failed to clone git package `" <> url <> "`")
 +  co <- git-checkout url rev
 +  case co of

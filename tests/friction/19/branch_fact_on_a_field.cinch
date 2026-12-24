@@ -1,0 +1,15 @@
+-- expect: check
+-- Friction 19: a branch on a field establishes the fact for the field.
+import data/core
+import data/nat as nat
+
+data B = { count: I64 }
+
+pos: (0 <= x) => (x: I64) -> Nat
+pos x = nat/from-i64 x
+
+f: B -> Nat
+f b = if b.count < 0 then 0 else pos b.count
+
+main: Int
+main = 0

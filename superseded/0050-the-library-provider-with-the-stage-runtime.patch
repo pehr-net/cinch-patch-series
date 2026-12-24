@@ -1,0 +1,46 @@
+From 23fd32b5f8ec51b63e2a55634da1400ef979deb6 Mon Sep 17 00:00:00 2001
+From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 18:59:24 -0600
+Subject: [PATCH] pins: the library provider with the stage's runtime
+
+A Stage 3 program links the runtime of the library provider
+compiler/pins/library-provider.lock.json names, not the runtime the
+tree carries. The pin names 00f57ec7a (2026-12-18); seed/runtime has
+moved on since, among other commits with 54af62faa's dispose fast path,
+a0d48bfbd's disposal out of the scan loop, 28b1e787c's small-block free
+path and d5e048dbf's one-bit TObj count skip, none of which a program
+built by this stage runs.
+
+The provider now names afc1a8f94, whose seed/runtime is this
+revision's, byte for byte, with the source hash the bootstrap's
+collect_seed_sources gives for it. It is the stage's parent rather than
+the stage itself because the stage's merge brought text/lex.cinch's
+SIMD scanner, which Stage 3's checker refuses during profile training
+(lex.cinch:2218, "(ui + ulen) <= bytes-len b" not established under
+the guard that states it); afc1a8f94's library checks.
+---
+ compiler/pins/library-provider.lock.json | 10 +++++-----
+ 1 file changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/compiler/pins/library-provider.lock.json b/compiler/pins/library-provider.lock.json
+index 2c8c6d7..9e97980 100644
+--- a/compiler/pins/library-provider.lock.json
++++ b/compiler/pins/library-provider.lock.json
+@@ -1,9 +1,9 @@
+ {
+-  "commit": "00f57ec7a7a8b350b4b67afa4ad82fc52bc828d4",
+-  "description": "ABI 10 library-provider with managed resources, structured exceptions and complete method layouts.",
+-  "revision": "00f57ec7a7a8b350b4b67afa4ad82fc52bc828d4",
++  "commit": "afc1a8f94197e7930b1c14a82b44cc1e15d95964",
++  "description": "ABI 10 library-provider with the runtime of the stage revision.",
++  "revision": "afc1a8f94197e7930b1c14a82b44cc1e15d95964",
+   "runtime_abi": 10,
+   "schema": 1,
+-  "source_hash": "81c30a4762c45fc24d279abe30faa07326ea10df0ede20884e41773756701705",
+-  "source_sha256": "81c30a4762c45fc24d279abe30faa07326ea10df0ede20884e41773756701705"
++  "source_hash": "d55e3151d2f7b43c67ae1c2039ef247f8b90caec060869e47609517120b2410c",
++  "source_sha256": "d55e3151d2f7b43c67ae1c2039ef247f8b90caec060869e47609517120b2410c"
+ }
+-- 
+2.53.0
+

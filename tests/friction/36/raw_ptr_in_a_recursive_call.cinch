@@ -1,0 +1,14 @@
+-- expect: check
+-- Friction 36: a RawPtr parameter of a recursive function whose call nests a load.
+import data/core
+import data/machine
+import foreign/ptr
+
+foreign import ccall "strlen" c-strlen: RawPtr -> U64
+
+sum-from: RawPtr -> Nat -> I64 -> I64 -> I64
+sum-from p k i acc = if k == 0 then acc else
+  sum-from p (k - 1) (wrapping-add-i64 i 1) (wrapping-add-i64 acc (wrapping-u64-to-i64 (c-strlen p)))
+
+main: Int
+main = 0

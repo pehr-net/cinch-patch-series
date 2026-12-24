@@ -1,0 +1,11 @@
+-- expect: refuse "passed as a value"
+-- Friction 24: a foreign import passed to a function; the refusal says it is not a value.
+import data/core
+
+foreign import ccall "labs" c-abs: I64 -> [Foreign Libc] I64
+
+twice: (I64 -> I64) -> I64 -> I64
+twice f x = f (f x)
+
+main: Int
+main = if eq-i64 (twice c-abs (0 - 3)) 3 then 0 else 1

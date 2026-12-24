@@ -1,0 +1,7 @@
+-- expect: refuse "runtime intrinsic cinch.runtime.envGet reaches the operating system" "[IO]"
+-- Reading the environment, declared without its effect, would give a pure function that effect.
+import data/result
+foreign import ccall "cinch.runtime.envGet" peek: Bytes -> Result I64 Bytes
+
+main: Int
+main = 0

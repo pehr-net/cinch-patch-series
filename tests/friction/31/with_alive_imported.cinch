@@ -1,0 +1,8 @@
+-- expect: check
+-- Friction 31: foreign/managed exports keep-alive and with-alive, and a program imports them.
+import data/core
+import data/bytes as bytes
+import foreign/managed (keep-alive, with-alive)
+
+main: Int
+main = let b = bytes/new 4 in let _ = keep-alive b in 0

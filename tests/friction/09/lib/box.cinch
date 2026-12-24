@@ -1,0 +1,14 @@
+import data/core
+
+export Box, make, len, get
+
+data Box = { count: I64 }
+
+make: I64 -> Box
+make n = Box { count = n }
+
+len: Box -> I64
+len b = b.count
+
+get: (0 <= i, i < len b) => (b: Box) -> (i: I64) -> I64
+get b i = i
