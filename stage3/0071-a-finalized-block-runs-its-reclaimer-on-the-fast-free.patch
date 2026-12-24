@@ -1,4 +1,4 @@
-From e8f933c0d6fec2676d5e43b448656753f35c525f Mon Sep 17 00:00:00 2001
+From 959c16db7768963fc471f19b2d8e20d3527648a9 Mon Sep 17 00:00:00 2001
 From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 10:00:00 +0000
 Subject: [PATCH] Run a finalized block's reclaimer when the small heap frees
@@ -17,6 +17,14 @@ without `CINCH_RC_DEBUG`), a finalized block released on its own thread
 is returned to its page without finalizing: its reclaimer never runs, and
 the reclaimer closure and the payload stay live. A program that wraps a
 file or a foreign handle in `Managed` never releases it.
+
+A program shows it: a `Managed` value whose reclaimer sets a byte that
+the program reads after the value is gone reads 0, and under
+`CINCH_LEAK_CHECK=1` the run reports the reclaimer closure and payload as
+leaked. With `CINCH_RC_DEBUG=1`, which turns the fast free off, or with
+this change, it reads 1. Seen with a Stage 3 program against a local base
+artifact built from this tree (`cinch-build-base-artifact`,
+`--library-artifact`).
 
 Both fast paths now leave a finalized block to `dispose`, as they already
 leave an escaped one. Nothing else changes: other kinds keep the fast

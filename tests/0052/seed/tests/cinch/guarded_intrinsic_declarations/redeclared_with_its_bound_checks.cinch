@@ -1,0 +1,10 @@
+-- expect: check
+-- Declared again with exactly the bound data/bytes gives it, the access checks where its bound is proved.
+import data/core
+import data/bytes
+import data/machine
+
+foreign import ccall "cinch.runtime.bytesLoadLe32At" raw-load-le32-at: (0 <= i, i + 4 <= len-i64 b) => (b: Bytes) -> (i: I64) -> U32
+
+main: Int
+main = let b = new 16 in if 16 <= len-i64 b then (if eq-i64 (u32-to-i64 (raw-load-le32-at b 0)) 0 then 0 else 1) else 1

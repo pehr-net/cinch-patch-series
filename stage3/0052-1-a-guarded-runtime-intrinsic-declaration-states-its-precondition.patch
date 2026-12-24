@@ -1,0 +1,124 @@
+From b0a34691caf316df0f523d27f6d128a1cb12001d Mon Sep 17 00:00:00 2001
+From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 21:53:07 -0600
+Subject: [PATCH] A guarded runtime intrinsic's declaration must state its
+ precondition
+
+Every byte access of data/bytes (`bytes/get`, `bytes/load-le32-at`, the
+stores and the rest), and `nat/sub` and `nat/to-i64`, state a precondition, so a
+program compiles only where each call's precondition is proved. A module
+could declare the same intrinsic symbol itself with no precondition: the
+declaration was checked against the symbol's kernel shape with its
+parameter guards erased, so this compiled and nothing proved its read:
+
+    foreign import ccall "cinch.runtime.bytesLoadLe32At" raw-load-le32-at: Bytes -> I64 -> U32
+    main = let b = new 16 in
+      if eq-i64 (u32-to-i64 (raw-load-le32-at b 1048576)) 7 then 3 else 0
+
+Such a call reaches the runtime's own test, and a failed test there is a
+compiler-bug trap (exit 71, "cinchruntime: compiler bug: byte-buffer
+index, range or byte value out of range"; for `nat/sub`, "natural
+subtraction below zero"; for `nat/to-i64`, "value does not fit in i64"):
+the runtime treats an unproved call as unreachable from a well-typed
+program, and this declaration reached it. That is why the declaration is
+refused rather than recorded: the interface's foreign assumptions list
+the symbol the same way whether its declaration carries the
+precondition or not, so the trust accounting cannot see it missing.
+
+Registration now refuses a declaration of any of these twenty symbols
+that does not state exactly the precondition the base library gives it,
+naming the symbol and the precondition. A declaration that states it
+checks, and its calls need the precondition proved. The kernel contracts
+in `builtin.cinch` stay the unguarded shapes other code reads; the
+preconditions are a table beside the check, in `register-intrinsic`,
+which every intrinsic declaration passes. The canonical reading of a
+runtime contract now resolves `len-i64` to data/bytes' identity, as it
+already does `len`. Only data/bytes and data/nat declare these symbols,
+so nothing the repository ships changes. Declarations read from a
+prebuilt interface are not checked again.
+
+The other guarded runtime intrinsics are already closed: `nat/from-i64`
+and `bytes/copy-range` must state their exact guard, and the rest cannot be
+declared outside the base library.
+---
+ compiler/cinch/infer/alloc.cinch | 44 +++++++++++++++++++++++++++++++-
+ compiler/cinch/infer/proof.cinch |  1 +
+ 2 files changed, 44 insertions(+), 1 deletion(-)
+
+diff --git a/compiler/cinch/infer/alloc.cinch b/compiler/cinch/infer/alloc.cinch
+index 386af4a0a..760ee441f 100644
+--- a/compiler/cinch/infer/alloc.cinch
++++ b/compiler/cinch/infer/alloc.cinch
+@@ -750,6 +750,48 @@ register-source-value sp name sc kinds env st = case context-total-observation n
+       Some other -> (env, add-error sp "source total body cannot replace another declaration" st)
+       None -> ((MkBodyBinding binding) : env, st))
+   None -> add-binding sp name sc "value" env st
++-- | A guarded runtime intrinsic's precondition, as the base library declares it (data/bytes,
++-- data/nat). Each call of these symbols reaches a runtime test whose failure is a
++-- compiler-bug trap (exit 71): a program reaches it only if the call's precondition went
++-- unproved. So every declaration of one must carry exactly this precondition, and a call is
++-- accepted only where it is proved.
++guarded-runtime-contract: String -> Option String
++guarded-runtime-contract symbol = case symbol of
++  "cinch.runtime.bytesGet" -> Some "(i < data/bytes.len b) => (b: Bytes) -> (i: Nat) -> InRange 0 255 Nat"
++  "cinch.runtime.bytesSet" -> Some "(i < data/bytes.len b) => (b: Bytes) -> (i: Nat) -> InRange 0 255 Nat -> Unit"
++  "cinch.runtime.bytesGetU8" -> Some "(i < data/bytes.len b) => (b: Bytes) -> (i: Nat) -> U8"
++  "cinch.runtime.bytesSetU8" -> Some "(i < data/bytes.len b) => (b: Bytes) -> (i: Nat) -> U8 -> Unit"
++  "cinch.runtime.bytesGetU8At" -> Some "(0 <= i, i < data/bytes.len-i64 b) => (b: Bytes) -> (i: I64) -> U8"
++  "cinch.runtime.bytesSetU8At" -> Some "(0 <= i, i < data/bytes.len-i64 b) => (b: Bytes) -> (i: I64) -> U8 -> Unit"
++  "cinch.runtime.bytesLoadLe32" -> Some "(i + 4 <= data/bytes.len b) => (b: Bytes) -> (i: Nat) -> U32"
++  "cinch.runtime.bytesStoreLe32" -> Some "(i + 4 <= data/bytes.len b) => (b: Bytes) -> (i: Nat) -> U32 -> Unit"
++  "cinch.runtime.bytesLoadLe32At" -> Some "(0 <= i, i + 4 <= data/bytes.len-i64 b) => (b: Bytes) -> (i: I64) -> U32"
++  "cinch.runtime.bytesStoreLe32At" -> Some "(0 <= i, i + 4 <= data/bytes.len-i64 b) => (b: Bytes) -> (i: I64) -> U32 -> Unit"
++  "cinch.runtime.bytesLoadLe64" -> Some "(i + 8 <= data/bytes.len b) => (b: Bytes) -> (i: Nat) -> U64"
++  "cinch.runtime.bytesStoreLe64" -> Some "(i + 8 <= data/bytes.len b) => (b: Bytes) -> (i: Nat) -> U64 -> Unit"
++  "cinch.runtime.bytesLoadLe64At" -> Some "(0 <= i, i + 8 <= data/bytes.len-i64 b) => (b: Bytes) -> (i: I64) -> U64"
++  "cinch.runtime.bytesStoreLe64At" -> Some "(0 <= i, i + 8 <= data/bytes.len-i64 b) => (b: Bytes) -> (i: I64) -> U64 -> Unit"
++  "cinch.runtime.bytesLoadU128" -> Some "(i + 16 <= data/bytes.len b) => (b: Bytes) -> (i: Nat) -> U128"
++  "cinch.runtime.bytesStoreU128" -> Some "(i + 16 <= data/bytes.len b) => (b: Bytes) -> (i: Nat) -> U128 -> Unit"
++  "cinch.runtime.bytesLoadU128At" -> Some "(0 <= i, i + 16 <= data/bytes.len-i64 b) => (b: Bytes) -> (i: I64) -> U128"
++  "cinch.runtime.bytesStoreU128At" -> Some "(0 <= i, i + 16 <= data/bytes.len-i64 b) => (b: Bytes) -> (i: I64) -> U128 -> Unit"
++  "cinch.runtime.natSub" -> Some "(b <= a) => (a: Nat) -> (b: Nat) -> Nat"
++  "cinch.runtime.natToI64" -> Some "(n <= 9223372036854775807) => (n: Nat) -> { x: I64 | x == n }"
++  _ -> None
++-- | A declaration of a guarded runtime intrinsic states its whole precondition, in every
++-- build. Declarations read from a prebuilt interface are not checked again here: base.cpk
++-- declares these symbols only in data/bytes and data/nat, with their preconditions.
++check-runtime-guard: Span -> String -> TypeExpr -> list/List (String, Kind) -> TypeContext -> Store -> Store
++check-runtime-guard sp symbol syntax classes kinds st = case guarded-runtime-contract symbol of
++  None -> st
++  Some text -> case parse-scheme symbol (to-bytes text) of
++    Parsed expected [] ->
++      let canonical-kinds = context-add-byte-observation (interface-global "data/bytes.len-i64") None (context-add-byte-observation (interface-global "data/bytes.len") None kinds) in
++      (case make-scheme False classes kinds [] syntax st of
++        (declared, checked) -> case make-scheme False classes canonical-kinds [] (kernel-canonical-type expected) checked of
++          (wanted, prepared) -> if body-types-equal (scheme-body declared) (scheme-body wanted) then st
++            else add-error sp (concat-all [symbol, " is checked only by its precondition, so its declaration must state the precondition the base library gives it: ", text]) st)
++    other -> add-error sp "invalid guarded intrinsic contract" st
+ register-intrinsic: Nat -> Bool -> list/List Decl -> Span -> String -> String -> String -> String -> TypeExpr -> list/List (String, Kind) -> TypeContext -> list/List CheckedBinding -> Store -> (list/List CheckedBinding, Store)
+ register-intrinsic word-bits is-jpl decls sp direction abi symbol name syntax classes kinds env st =
+   if bool/not (direction == "import" && abi == "ccall") then (env, add-error sp "runtime intrinsic requires foreign import ccall" st)
+@@ -765,7 +807,7 @@ register-intrinsic word-bits is-jpl decls sp direction abi symbol name syntax cl
+     Some (operation, expected) -> register-mvar-intrinsic sp name symbol syntax expected classes kinds env st
+     None -> case array-or-ad-canonical symbol of
+       Some expected -> register-array-intrinsic sp name symbol syntax expected classes kinds env st
+-      None -> register-monomorphic-intrinsic word-bits is-jpl decls sp symbol name syntax classes kinds env st
++      None -> register-monomorphic-intrinsic word-bits is-jpl decls sp symbol name syntax classes kinds env (check-runtime-guard sp symbol syntax classes kinds st)
+ register-monomorphic-intrinsic: Nat -> Bool -> list/List Decl -> Span -> String -> String -> TypeExpr -> list/List (String, Kind) -> TypeContext -> list/List CheckedBinding -> Store -> (list/List CheckedBinding, Store)
+ register-monomorphic-intrinsic word-bits is-jpl decls sp symbol name syntax classes kinds env st = case scalar-intrinsic symbol of
+   Some operation -> case make-scheme False classes kinds [] syntax st of
+diff --git a/compiler/cinch/infer/proof.cinch b/compiler/cinch/infer/proof.cinch
+index e3eb995d9..da15d92c5 100644
+--- a/compiler/cinch/infer/proof.cinch
++++ b/compiler/cinch/infer/proof.cinch
+@@ -1260,6 +1260,7 @@ kernel-canonical-type syntax = case syntax of
+   TName sp name -> if name == "List" || name == "Option" || name == "Result" then TName sp (interface-global (string/concat "data/core." name))
+     else if name == "data/core.List" || name == "data/core.Option" || name == "data/core.Result" || name == "data/bytes.len" then TName sp (interface-global name)
+     else if name == definition-member "data/bytes.len" then TName sp (interface-global "data/bytes.len")
++    else if name == "data/bytes.len-i64" || name == definition-member "data/bytes.len-i64" then TName sp (interface-global "data/bytes.len-i64")
+     else syntax
+   TIndexLambda sp name body -> TIndexLambda sp name (kernel-canonical-type body)
+   TExists sp name dom body -> TExists sp name (kernel-canonical-type dom) (kernel-canonical-type body)
+-- 
+2.53.0
+
