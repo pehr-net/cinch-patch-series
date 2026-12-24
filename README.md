@@ -154,8 +154,8 @@ add the line here when it is given. Each line names the change and the workspace
 - g. 0049: a tuple of two or three words is returned in registers (workspace unbox).
 - h. 0050: the library provider with the stage runtime, re-pinned to `e5cec2255` (workspace relgraph).
 - i. 0051: the rc session's (P2).
-- j. 0052: a byte intrinsic's declaration states its bound, friction 60 (workspace prover).
-- k. 0053: a wrapping step reads as exact in a call's argument (workspace prover).
+- j. 0052: a guarded runtime intrinsic's declaration states its precondition (the byte accesses, `nat/sub`, `nat/to-i64`), friction 60 (workspace prover).
+- k. 0053: a wrapping step bound by `let` or passed to a precondition keeps its exact value (workspace prover).
 - l. 0054: the count of obligations discharged and refused, for the kit's prove step (workspace prover).
 - m. 0055: ML-DSA's scalar core, proved (cinch-ml-dsa's proof set).
 - n. 0056: an imported dependent scheme resolves, so a handle carrying its bound crosses a module, friction 65 (workspace prover).
@@ -163,6 +163,15 @@ add the line here when it is given. Each line names the change and the workspace
 - p. 0058: the `cinch_` prefix exemption, friction 71 (the trust-base session).
 - q. 0059: a measure that projects a field is exported, friction 15 (workspace prover).
 - r. 0060: an interface entry for a function by identity, friction 15 and 9 f (workspace prover).
+- s. 0061: a proved call goes direct (the Parquet session).
+- t. 0062 to 0065: the export routes.
+- u. 0066: effects of a redeclared intrinsic (the effects session).
+- v. 0067: method resolution and inlining (the ML-DSA session).
+- w. 0068: a self tail call in CPR (the effects session).
+- x. 0069: `Nat` as machine words.
+- y. 0070: `release_graph`'s walk.
+
+0071 is the next free number.
 
 The `crates` and `pypi` routes (cinch-bindings' project/README.md, "Calling Rust and Python") need no patch
 and have none: a foreign import's symbol is any string and Stage 3 emits it as written, so
