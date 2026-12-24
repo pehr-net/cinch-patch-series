@@ -34,8 +34,8 @@ A loop summing 1,000,000 lookups, compiled at --opt 2, before and after
         None -> acc
         Some r -> sum-recs a (k - 1) (wrapping-add-i64 j 1) (wrapping-add-i64 acc r.ra)
 
-    Array R:   457 -> 121
-    Array I64: 294 -> 71
+    Array R:   428 -> 131
+    Array I64: 279 -> 81
 
 ---
  M compiler/cinch/runtime-ir/ownership.cinch
