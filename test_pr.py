@@ -351,6 +351,184 @@ class SuitesAgainstTheBase(unittest.TestCase):
 
 
 
+# Stand-ins for the new-tests gate's base runs. cargo, in the base's worktree: a corpus case
+# fails when its file name is in $FAKE_SEED_FAIL; a suite prints $FAKE_SEED_SUITE. The runner,
+# committed in the base: a case fails when named in $FAKE_S3_FAIL; a suite's log is $FAKE_S3_SUITE.
+# Each base run appends a line to $FAKE_CALLS.
+NEW_CARGO = """#!/bin/sh
+echo "seed $*" >> "$FAKE_CALLS"
+case "$*" in
+  *cinch_corpus*)
+    case " $FAKE_SEED_FAIL " in *" $(basename "$CINCH_CORPUS_CASE") "*)
+      echo "test one_corpus_case ... FAILED"; echo "test result: FAILED"; exit 101;; esac
+    echo "test one_corpus_case ... ok"; echo "test result: ok"; exit 0;;
+  *) cat "$FAKE_SEED_SUITE"; grep -q FAILED "$FAKE_SEED_SUITE" && exit 101; exit 0;;
+esac
+"""
+NEW_RUNNER = """#!/bin/sh
+echo "stage3 $*" >> "$FAKE_CALLS"
+out=; for a in "$@"; do [ "$prev" = --out ] && out=$a; prev=$a; done
+for t in "$@"; do :; done
+mkdir -p "$out"
+if [ "$t" = cinch_corpus ]; then
+  case " $FAKE_S3_FAIL " in *" $(basename "$CINCH_CORPUS_CASE") "*)
+    printf 'test one_corpus_case ... FAILED\\ntest result: FAILED\\n' > "$out/cinch_corpus.log"; exit 1;; esac
+  printf 'test one_corpus_case ... ok\\ntest result: ok\\n' > "$out/cinch_corpus.log"; exit 0
+fi
+cp "$FAKE_S3_SUITE" "$out/$t.log"
+"""
+BASE_SUITE = """#[test]
+fn old_one() {
+    assert!(true);
+}
+"""
+ITEM_SUITE = """#[test]
+fn old_one() {
+    assert!(1 == 1);
+}
+
+fn helper() -> u8 {
+    0
+}
+
+#[test]
+fn reads_attributes() {
+    helper();
+}
+
+// passes on base: the refusal holds today; kept so it keeps holding
+#[test]
+fn refuses_unsized() {}
+
+#[test]
+#[ignore]
+pub fn slow_one() {}
+"""
+
+
+@unittest.skipUnless(shutil.which('git') and shutil.which('sha256sum'), 'needs git and sha256sum')
+class NewTestsFailOnTheBase(unittest.TestCase):
+    """NEW_TESTS_GATE run locally on a two-commit tree: the base, and an item that adds a corpus
+    case and #[test] fns, with stand-ins for cargo and the base's Stage 3 runner."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.tree, self.logs, self.work, self.bin = root / 'tree', root / 'logs', root / 'work', root / 'bin'
+        for d in (self.logs, self.work, self.bin, self.tree / 'seed/tests/cinch', self.tree / 'tooling'):
+            d.mkdir(parents=True)
+        (self.tree / 'seed/Cargo.toml').write_text('')
+        (self.tree / 'seed/tests/ffi.rs').write_text(BASE_SUITE)
+        (self.tree / 'seed/tests/cinch/.keep').write_text('')
+        runner = self.tree / 'tooling/run-stage-targets.sh'
+        runner.write_text(NEW_RUNNER)
+        runner.chmod(0o755)
+        self.git('init', '-q')
+        self.commit('base')
+        self.base = self.git('rev-parse', 'HEAD')
+        (self.tree / 'seed/tests/ffi.rs').write_text(ITEM_SUITE)
+        (self.tree / 'seed/tests/cinch/attrs.cinch').write_text('-- expect: exit 0\nmain: Int\nmain = 0\n')
+        self.commit('item')
+        cargo = self.bin / 'cargo'
+        cargo.write_text(NEW_CARGO)
+        cargo.chmod(0o755)
+        self.calls = root / 'calls'
+        self.calls.write_text('')
+        self.seed_suite, self.s3_suite = root / 'seed-suite', root / 's3-suite'
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def git(self, *args):
+        return subprocess.run(['git', '-C', str(self.tree), '-c', 'user.name=t', '-c', 'user.email=t@t', *args],
+                              capture_output=True, text=True, check=True).stdout.strip()
+
+    def commit(self, message):
+        self.git('add', '-A')
+        self.git('commit', '-q', '-m', message)
+
+    def run_gate(self, seed_fail='', s3_fail='', seed_suite='', s3_suite='', step='new_tests'):
+        self.seed_suite.write_text(seed_suite)
+        self.s3_suite.write_text(s3_suite)
+        funcs = (pr.SUITES_GATE + pr.NEW_TESTS_GATE).format(TREE=self.tree, LOGS=self.logs, WORK=self.work,
+                                                            SEED='/plain/stage3/cinch')
+        script = (f'G="git -c safe.directory=* -C {self.tree}"\nBASE={self.base}\ncd {self.tree}\n'
+                  "CASES=$($G diff --name-only --diff-filter=A $BASE -- 'seed/tests/cinch/*.cinch' "
+                  "| xargs -r grep -l '^-- expect:' || true)\n"
+                  "SUITES=$($G diff --name-only $BASE -- 'seed/tests/*.rs' | xargs -r -n1 basename | sed 's/[.]rs$//')\n"
+                  f'{funcs}{step}\n')
+        env = {**os.environ, 'PATH': f'{self.bin}:{os.environ["PATH"]}', 'FAKE_CALLS': str(self.calls),
+               'FAKE_SEED_FAIL': seed_fail, 'FAKE_S3_FAIL': s3_fail, 'FAKE_SEED_SUITE': str(self.seed_suite),
+               'FAKE_S3_SUITE': str(self.s3_suite)}
+        return subprocess.run(['bash', '-c', script], capture_output=True, text=True, env=env, check=False)
+
+    def base_runs(self):
+        return len(self.calls.read_text().splitlines())
+
+    def test_the_new_rust_tests_are_the_added_fns_under_a_test_attribute_with_their_reasons(self):
+        done = self.run_gate(step='new_rust ffi')
+        self.assertEqual(done.stdout.splitlines(), ['reads_attributes\t',
+                                                    'refuses_unsized\tthe refusal holds today; kept so it keeps holding',
+                                                    'slow_one\t'])
+
+    def test_each_new_test_failing_on_one_compiler_passes_and_says_where(self):
+        done = self.run_gate(s3_fail='attrs.cinch', seed_suite=results(reads_attributes=False, slow_one=False),
+                             s3_suite=results(slow_one=True))
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn('new test seed/tests/cinch/attrs.cinch: fails on the base on stage3', done.stdout)
+        self.assertIn('new test ffi::reads_attributes: fails on the base on seed', done.stdout)
+        self.assertIn('new test ffi::refuses_unsized: passes on the base on both, as it says: the refusal holds today',
+                      done.stdout)
+        self.assertIn('--compiler /plain/stage3/cinch', self.calls.read_text())
+
+    def test_a_new_test_passing_on_both_fails_the_gate_by_name(self):
+        done = self.run_gate(seed_fail='attrs.cinch', seed_suite=results(reads_attributes=False),
+                             s3_suite=results(reads_attributes=True))
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('new test ffi::slow_one: passes on the base on both compilers, so it does not test the item',
+                      done.stdout)
+        self.assertNotIn('reads_attributes: passes', done.stdout)
+
+    def test_a_new_case_passing_on_both_fails_unless_it_says_why(self):
+        suites = {'seed_suite': results(reads_attributes=False, slow_one=False), 's3_suite': results()}
+        done = self.run_gate(**suites)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('new test seed/tests/cinch/attrs.cinch: passes on the base on both compilers', done.stdout)
+        (self.tree / 'seed/tests/cinch/attrs.cinch').write_text(
+            '-- expect: exit 0\n-- passes on base: new surface the base already covers\nmain: Int\nmain = 0\n')
+        self.commit('reason')
+        done = self.run_gate(**suites)
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn('as it says: new surface the base already covers', done.stdout)
+
+    def test_a_suite_that_does_not_build_on_the_base_fails_there(self):
+        done = self.run_gate(seed_fail='attrs.cinch', seed_suite='error: could not compile `seed`\n',
+                             s3_suite=results())
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn('new test ffi::slow_one: fails on the base on seed', done.stdout)
+
+    def test_a_base_run_that_does_not_run_fails_the_gate(self):
+        done = self.run_gate(seed_fail='attrs.cinch', seed_suite='killed\n', s3_suite=results())
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('suite ffi did not run on the base (seed)', done.stdout)
+
+    def test_the_base_results_are_kept_and_the_base_gets_back_its_own_tests(self):
+        kw = {'s3_fail': 'attrs.cinch', 'seed_suite': results(reads_attributes=False, slow_one=False),
+              's3_suite': results()}
+        self.run_gate(**kw)
+        first = self.base_runs()
+        done = self.run_gate(**kw)
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertEqual(self.base_runs(), first)
+        base = Path(f'{self.tree}-base')
+        self.assertEqual((base / 'seed/tests/ffi.rs').read_text(), BASE_SUITE)
+        self.assertFalse((base / 'seed/tests/cinch/attrs.cinch').exists())
+
+    def test_the_gate_runs_in_the_check_after_the_suites(self):
+        text = pr.CHECK
+        self.assertLess(text.index('gate suites-stage3 suites3'), text.index('gate new-tests-fail-on-base new_tests'))
+
+
 @unittest.skipUnless(shutil.which('git'), 'needs git')
 class PinNote(unittest.TestCase):
     """CHECK's note before suites-stage3, run on a throwaway repository with two commits."""
