@@ -35,7 +35,7 @@ parameters are all words has no borrow mode and compiles as before.
  5 files changed, 116 insertions(+), 48 deletions(-)
 
 diff --git a/compiler/cinch/ownership.cinch b/compiler/cinch/ownership.cinch
-index b9b2954c4..cb7bf4383 100644
+index 3240386d7..681aa3233 100644
 --- a/compiler/cinch/ownership.cinch
 +++ b/compiler/cinch/ownership.cinch
 @@ -518,7 +518,8 @@ filter-rec-pids members pids = case members of
@@ -184,7 +184,7 @@ index e8a2dce49..7b1843a94 100644
              Some plan -> Some plan
              None -> tuple-cpr-plan scoped classes sample-args
 diff --git a/compiler/cinch/runtime-ir/match.cinch b/compiler/cinch/runtime-ir/match.cinch
-index ffed2a45b..d0cf4ad51 100644
+index 5b051386f..dcc7b9005 100644
 --- a/compiler/cinch/runtime-ir/match.cinch
 +++ b/compiler/cinch/runtime-ir/match.cinch
 @@ -1,4 +1,5 @@
@@ -202,7 +202,7 @@ index ffed2a45b..d0cf4ad51 100644
    parameter-value, pop-inline, push-inline, release-terms, runtime-source-position,
    runtime-source-restore, wide-knot, ww-flatten-args, ww-param-llvms
  )
-@@ -1339,11 +1340,12 @@ ordinary-worker-result hooks definitions locals roots w failed body =
+@@ -1341,11 +1342,12 @@ ordinary-worker-result hooks definitions locals roots w failed body =
      (done, word) -> (drop-locals remaining done, word)
  fold-cpr-case: ExprHooks -> list/List CoreDefinition -> list/List Local -> Writer -> CoreTerm -> CoreTerm -> Option (Writer, String)
  fold-cpr-case hooks definitions locals w value alternatives = case call-spine value [] of
@@ -217,7 +217,7 @@ index ffed2a45b..d0cf4ad51 100644
              FoldCase fields body -> if row-guarded body then None else
                let agg-ty = cpr-agg-type fllvms in
                let (cpr-sym, demand, call-args, call-llvms) = (case ww-plan w d classes of
-@@ -1351,15 +1353,21 @@ fold-cpr-case hooks definitions locals w value alternatives = case call-spine va
+@@ -1353,15 +1355,21 @@ fold-cpr-case hooks definitions locals w value alternatives = case call-spine va
                        Some flat-args -> (symbol (cat [specialized-name name classes, "#cprww"]), CprWwDemand name classes, flat-args, ww-param-llvms wparams)
                        None -> (symbol (cat [specialized-name name classes, "#cpr"]), CprDemand name classes, args, value-llvms (w.context) (term-types args)))
                      None -> (symbol (cat [specialized-name name classes, "#cpr"]), CprDemand name classes, args, value-llvms (w.context) (term-types args))) in
@@ -245,7 +245,7 @@ index ffed2a45b..d0cf4ad51 100644
          Some classes -> case object-variant name classes provider of
            Some unit -> case (unit.result-niche, unit.result, class-vector (w.context) (term-types args)) of
 diff --git a/compiler/cinch/runtime-ir/post-pass.cinch b/compiler/cinch/runtime-ir/post-pass.cinch
-index ef936a59c..391109876 100644
+index 4fca50300..c0fab69c8 100644
 --- a/compiler/cinch/runtime-ir/post-pass.cinch
 +++ b/compiler/cinch/runtime-ir/post-pass.cinch
 @@ -48,7 +48,7 @@ import data/hash-map (HashMap)
@@ -255,9 +255,9 @@ index ef936a59c..391109876 100644
 -import cinch/runtime-ir/array (cpr-plan, analyze-worker, definition-has-non-word, definition-result-llvm, par-prefix, pattern-types, peel-arrows, plain-demand, primitive-worker-isa, value-signature)
 +import cinch/runtime-ir/array (analyze-worker, definition-has-non-word, definition-result-llvm, par-prefix, pattern-types, peel-arrows, plain-demand, primitive-worker-isa, value-signature)
  import cinch/runtime-ir/foreign (csr-plan, version-present, with-versions)
- import cinch/runtime-ir/alloc (closure, demand-worker, foreign-pointer-check, foreign-result-word, match-fields-for, match-parameters-for, request-demand, runtime-source-worker, static-closure-with)
+ import cinch/runtime-ir/alloc (closure, demand-worker, foreign-boundary-word, foreign-pointer-check, match-fields-for, match-parameters-for, request-demand, runtime-source-worker, static-closure-with)
  import cinch/runtime-ir/expr (apply-terms-class, expression)
-@@ -1574,7 +1574,6 @@ def-frame-borrow-unsafe w0 d =
+@@ -1595,7 +1595,6 @@ def-frame-borrow-unsafe w0 d =
    || (case definition-context d [] w0 of
          None -> True
          Some ctx -> definition-has-non-word ctx d (pattern-types (definition-parameters d)))
@@ -266,7 +266,7 @@ index ef936a59c..391109876 100644
    || (case ww-plan w0 d [] of Some _ -> True; None -> False)
  
 diff --git a/compiler/cinch/runtime-ir/tail.cinch b/compiler/cinch/runtime-ir/tail.cinch
-index d1f521efd..27bcf0be7 100644
+index 763b3f7d3..36892ede2 100644
 --- a/compiler/cinch/runtime-ir/tail.cinch
 +++ b/compiler/cinch/runtime-ir/tail.cinch
 @@ -20,12 +20,14 @@ import cinch/report
@@ -286,7 +286,7 @@ index d1f521efd..27bcf0be7 100644
    cpr-plan, def-isa-mask, definition-has-non-word, definition-result-llvm, definition-sret-result,
    ev-bound-pairs, ev-opening-rigid-pairs, ev-root-pairs, ev-subst-clauses, function-hints,
    function-is-multiversion, llvm-hint, load-typed-loop-args, niche-owner-ctor, parameter-roots,
-@@ -620,7 +622,7 @@ cpr-worker definitions name classes w = case worker-definition name w of
+@@ -621,7 +623,7 @@ cpr-worker definitions name classes w = case worker-definition name w of
              (CoreClause at patterns body) : rest ->
                let parameters = runtime-parameters patterns
                    types = pattern-types parameters
@@ -295,7 +295,7 @@ index d1f521efd..27bcf0be7 100644
                    prefix = self-binding scoped d classes
                    agg-ty = cpr-agg-type fllvms
                    cpr-name = cat [specialized-name name classes, "#cpr"]
-@@ -688,7 +690,36 @@ cpr-result definitions ctor fllvms agg-ty locals roots w failed input = let term
+@@ -689,7 +691,36 @@ cpr-result definitions ctor fllvms agg-ty locals roots w failed input = let term
            let dropped = drop-locals roots evaluated in
            case cpr-emit-insert dropped agg-ty "poison" (typed-values fllvms vals) 0 of
              (built, agg) -> insn4 (runtime-source-result built term cname agg-ty agg None args vals) "  ret " agg-ty " " agg
@@ -333,7 +333,7 @@ index d1f521efd..27bcf0be7 100644
  -- Evaluate projection before resetting the cell. The match has already
  -- loaded its scalar field, so the projection and let bindings own no roots.
  pair-return: list/List CoreDefinition -> list/List Local -> list/List Local -> Writer -> UType -> String -> CorePattern -> CoreTerm -> Option Writer
-@@ -987,22 +1018,27 @@ product-pattern pattern = case pattern of
+@@ -988,22 +1019,27 @@ product-pattern pattern = case pattern of
  tail-fold-result-case: list/List CoreDefinition -> list/List Local -> list/List Local -> TailContext -> Writer -> String -> CoreTerm -> CoreTerm -> Option Writer
  tail-fold-result-case definitions locals roots context w failed value alternatives =
    case call-spine value [] of
@@ -369,4 +369,3 @@ index d1f521efd..27bcf0be7 100644
                    None -> None)
 -- 
 2.53.0
-
