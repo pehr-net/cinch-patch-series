@@ -1126,6 +1126,21 @@ the hub for the next one rather than taking a gap.
     exported by a module of the program fails too. *Change:* Stage 3 resolves an imported
     type alias as the seed does.
 
+93. **`export module X` re-exports only the names of X its own module imported.** At
+    `078988572`, module `p/m` has `import p/x (foo)` and `export module p/x`, and `p/x` exports
+    `foo`, `baz` and a type `Kind` with constructors `Ka` and `Kb`. A program's `import p/m (foo,
+    bar)` builds and runs on both compilers. Its `import p/m (baz, bar)` is refused by the seed
+    (stage0) with "`p/m` has no member `baz` to import (as `baz`)" and by Stage 3 with the same
+    words at bootstrap.resolve:2:1; `import p/m (Kind, Kb, bar)` the same way, for `Kind` on the
+    seed and `Kb` on Stage 3. With `import p/x` whole in `p/m`, all of them build and run
+    (cincha, 2026-12-24). The reference says `export module a` "Re-exports the entire exported
+    surface of `a`" (reference/07-modules-and-packages.md), and learn/08-modules.md "the imported
+    module `other`'s public names"; both compilers re-export what is in scope instead. A port that
+    selects its imports (cinch-ports README, n10) meets it at every facade: cinch-slh-dsa's
+    `slh-dsa/dsa` re-exports `slh-dsa/params`, so a caller selects the parameter sets from
+    `slh-dsa/params`. *Change:* `export module X` re-exports X's whole surface, as the reference
+    says, or the reference says it re-exports what its module imported.
+
 ## To recheck on Stage 3
 
 What the seed's parser and checker accepted or reported, which Stage 3 decides with its
