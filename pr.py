@@ -75,7 +75,8 @@ commit, base, compiler and the compiler's commit, to target/pr-bundles/N.json be
 seed's corpus and suite tests, those --lib and --seed-test name, the bootstrap crate's when the
 item changes it, and the Stage 3 runner) and keeps the tree, recording its base and base artifact
 in TREE/.pr-built. --phase test runs the remaining gates on that tree, on the same base or not
-at all, in a unit that takes no build slot, writes the bundle and removes the tree. So many items can
+at all, in a unit and a build slot of its own (a documentation item takes none),
+writes the bundle and removes the tree. So many items can
 build side by side and be tested as each is ready, each in a lane of its own; --jobs N sets the
 build's cargo and bootstrap jobs (default 3).
 
@@ -172,11 +173,17 @@ def sent(inbox):
             f'|| {{ rm -rf {q}; echo "could not send the item"; exit 1; }}')
 
 
+def takes_slot(phase, n):
+    """Whether a phase waits for a build slot. A code item's test phase runs the whole corpus on both
+    compilers, as much work as a build; the merge onto main and a documentation item (dNN) are short."""
+    return phase != 'merge' and not (phase == 'test' and n.startswith('d'))
+
+
 def check_line(unit, inbox, holder, script, reads=(), slot=None):
     """The line a check runs as root on the VM: the item into `inbox`, then the lane's own unit
     (`unit`, the runner's sandbox.unit), which takes the lane's lock exclusive and only then
     replaces INPUT with the inbox. `reads` are lock files the unit holds shared to its end (the base
-    asset it seeds from); `slot` False runs it without a build slot (the test phase)."""
+    asset it seeds from); `slot` False runs it without a build slot (takes_slot)."""
     take = f'rm -rf {INPUT} && mv {shlex.quote(inbox)} {INPUT}\n'
     lane = (LANE_LOCK, 'x', holder)
     lock = [lane, *((path, 's', holder) for path in reads)] if reads else lane
@@ -626,8 +633,8 @@ sweep_cache() {{
 @SWEEP@
 }}
 # PHASE both checks in one unit; build stops after bootstrap-check with its tree kept (KEEP=1,
-# its state in BUILT), and test runs the remaining gates on that tree, in a unit of its own that
-# takes no build slot, and removes it. A check run with --keep starts at KEEP=1.
+# its state in BUILT), and test runs the remaining gates on that tree, in a unit and a build slot of
+# its own, and removes it. A check run with --keep starts at KEEP=1.
 BUILT={TREE}/.pr-built
 trap '[ "$PHASE" = merge ] && rm -rf {TREE} {TREE}-merge {INPUT}; [ "$PHASE" = merge ] || sweep_cache || true; rm -rf {TREE}-merge; [ "$KEEP" = 1 ] || {{ cd /; rm -rf {TREE} {TREE}-base {TREE}-base-target; }}' EXIT
 BASE=$($G -C {WATCH} rev-parse --verify "$BASE_REV^{{commit}}")
@@ -998,7 +1005,7 @@ def main():
                          'the runner chooses)')
     ap.add_argument('--phase', choices=('both', 'build', 'test', 'wide'), default='both',
                     help='check: build stops after bootstrap-check and keeps the tree (takes a build slot); test runs '
-                         'the remaining gates on that kept tree without a slot and removes it; both does all in one unit; wide runs every upstream suite '
+                         'the remaining gates on that kept tree in a slot of its own and removes it; both does all in one unit; wide runs every upstream suite '
                          'on the kept tree, seed and Stage 3 at once (--jobs each), and keeps it')
     ap.add_argument('--wide', action='store_true',
                     help='check: also run every upstream suite with the item applied (hours); without it, an item that '
@@ -1077,7 +1084,7 @@ def main():
     holder = (f'pr.py {args.step} {n} from {socket.gethostname()}:{REPO}, pid {os.getpid()}, '
               f'since {time.strftime("%Y-%m-%d %H:%M:%S %Z")}')
     line = check_line(sandbox.unit, inbox, holder, head + script, reads=[f'{own}.lock'] if own else [],
-                      slot=False if args.phase in ('test', 'merge') else None)
+                      slot=None if takes_slot(args.phase, n) else False)
     payload = with_wide(payload)
     code = hosts.ssh(stack, 'sudo bash -c ' + shlex.quote(line), input=payload).returncode
     if code == BUSY:

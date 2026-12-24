@@ -135,7 +135,11 @@ class CheckLine(unittest.TestCase):
         self.assertEqual(kw['lock'], [(pr.LANE_LOCK, 'x', 'check 0071'), ('/w/base-stage3/abc.lock', 's', 'check 0071')])
         self.assertNotIn('slot', kw)
 
-    def test_the_test_phase_takes_no_build_slot(self):
+    def test_what_runs_a_whole_corpus_takes_a_build_slot(self):
+        got = {(p, n): pr.takes_slot(p, n) for p in ('both', 'build', 'test', 'wide', 'merge') for n in ('0071', 'd02')}
+        self.assertEqual([k for k, v in got.items() if not v], [('test', 'd02'), ('merge', '0071'), ('merge', 'd02')])
+
+    def test_a_short_phase_runs_without_a_build_slot(self):
         pr.check_line(self.unit, '/w/in', 'check 0071', 'echo gates', slot=False)
         self.assertIs(self.calls[0][2]['slot'], False)
 
