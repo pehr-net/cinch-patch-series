@@ -142,6 +142,7 @@ Read from the proofs pilot (notes in the hub's folder), the series' friction log
 | Branch facts on record fields | c1.4 (the verifier threads state in records) | friction 19 | w3 candidate |
 | Properties over an unbounded walk of a buffer (an inductive invariant) | c1.4, c1.5, c1.6 | no Sigma elimination; the refinements suite fails 15 cases | w3, with the FlatBuffers proof |
 | A spec language separate from the code: `spec` functions, ghost state | c1.5, c2.2, c3.3 | present (`spec`, `erased`) | none known |
+| Ranges through SIMD lanes: a lane carrying the range its scalar operation would | c2.4 (crypto/ml-dsa's 4-wide NTT butterflies and pointwise multiply) | no refinement or measure on a lane; cinch-ml-dsa claims c2.4 partial, the SIMD paths tested (friction 67) | per-lane refinements, or a lane-wise lift of a scalar fact; upstream design question |
 | Secret independence: a secret type that refuses branches and indexing | c2.3 | absent | upstream design question |
 | Termination measures | all | present (`#[decreases]`) | none |
 | A count of obligations discharged and refused | the kit's coverage | not printed | a small compiler patch, ask first |
