@@ -1,0 +1,53 @@
+From 7688a98b45ad4960b3283c44e4da57e8f6e601fa Mon Sep 17 00:00:00 2001
+From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 22:01:40 -0600
+Subject: [PATCH] Return an export's Bytes result to C as an owned handle
+
+A `foreign export` whose result is `Bytes` was refused: "Bytes has no C
+representation at the foreign boundary". A library called from Rust or
+Python then cannot return a byte string at all, and every byte-producing
+export has to take a caller's buffer and its capacity instead.
+
+Classify an export's `Bytes` result as a pointer whose role is `owned`:
+the value's own handle, which the C caller now owns. The caller reads it
+with `cinch_bytes_len` and `cinch_bytes_data` and releases it with
+`cinch_drop`. The export bridge already narrows a word result to `ptr`
+and checks it is not null, so no lowering changes.
+
+An import's `Bytes` result, and `Bytes` as any parameter, keep the
+refusal. A `String` result is not admitted here: a `String` is a
+constructor around private bytes, so an export returns `string/to-bytes`
+of it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ compiler/cinch/foreign.cinch | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/compiler/cinch/foreign.cinch b/compiler/cinch/foreign.cinch
+index d3c07f007..14b8fad1d 100644
+--- a/compiler/cinch/foreign.cinch
++++ b/compiler/cinch/foreign.cinch
+@@ -253,7 +253,18 @@ parameters-for importing symbol is-jpl trust word-bits abstracts aggregates ty b
+       else if importing && has-trust then
+         Err (concat-all ["`#[trust-contract]` on foreign import `", symbol, "` requires a refined return type; parameter preconditions are checked statically by Cinch without `#[trust-contract]`"])
+       else
+-        (case parameter-for word-bits abstracts aggregates res-carrier of Err error -> Err error; Ok result -> Ok (reverse backwards, result))
++        (case result-for importing word-bits abstracts aggregates res-carrier of Err error -> Err error; Ok result -> Ok (reverse backwards, result))
++-- An export's `Bytes` result crosses as the value's own handle, owned by
++-- the C caller, who reads it with `cinch_bytes_len` and `cinch_bytes_data`
++-- and releases it with `cinch_drop`. A `String` is a constructor around
++-- private bytes, so an export returns `string/to-bytes` of it. An import's
++-- result keeps the carrier `parameter-for` gives.
++result-for: Bool -> Nat -> list/List String -> list/List (String, Nat, Nat) -> UType -> Result String ForeignParameter
++result-for importing word-bits abstracts aggregates ty = case ty of
++  UCon name KType -> if bool/not importing && name == "Bytes" then
++      (let pb = ptr-byte-width word-bits in Ok (ForeignParameter ty "ptr" "owned" pb pb False False))
++    else parameter-for word-bits abstracts aggregates ty
++  other -> parameter-for word-bits abstracts aggregates ty
+ add-parameter-for: Bool -> String -> Bool -> Option (Option String) -> Nat -> list/List String -> list/List (String, Nat, Nat) -> UType -> UType -> list/List ForeignParameter -> Result String (list/List ForeignParameter, ForeignParameter)
+ add-parameter-for importing symbol is-jpl trust word-bits abstracts aggregates domain result backwards =
+   if bool/not importing && is-refined-type domain then
+-- 
+2.53.0
+

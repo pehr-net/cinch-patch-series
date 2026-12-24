@@ -1,0 +1,183 @@
+From 74d8e3d938d839aa40503435c55b6df9e83cfc4d Mon Sep 17 00:00:00 2001
+From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 22:04:35 -0600
+Subject: [PATCH] Seed: pass Bool across the foreign boundary as C's bool
+
+The seed half of the Stage 3 change. `abi_param` had no arm for `Bool`,
+so a `Bool` parameter or result of a foreign import or export was
+refused. Classify it as a one-byte unsigned scalar (C's `bool`, passed
+`i8 zeroext`), and where a byte comes in from C, as an export's argument
+or an import's result, make it 0 or 1 (`c_boundary_word`): C promises
+only zero or not, and Cinch compares Bool words.
+
+Tests: `foreign_export_takes_and_returns_bool` hands the exports a true
+of 2 and 3 from C, and `foreign_import_bool_is_normalised` has an import
+return 4 and passes True and False out.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ seed/src/check_decls.rs                       |  8 ++++
+ seed/src/codegen.rs                           | 18 ++++++-
+ ...oreign_export_takes_and_returns_bool.cinch |  9 ++++
+ .../foreign_import_bool_is_normalised.cinch   | 11 +++++
+ seed/tests/ffi.rs                             | 48 +++++++++++++++++++
+ 5 files changed, 92 insertions(+), 2 deletions(-)
+ create mode 100644 seed/tests/cinch/ffi/foreign_export_takes_and_returns_bool.cinch
+ create mode 100644 seed/tests/cinch/ffi/foreign_import_bool_is_normalised.cinch
+
+diff --git a/seed/src/check_decls.rs b/seed/src/check_decls.rs
+index 826e1a748..c19fad0c9 100644
+--- a/seed/src/check_decls.rs
++++ b/seed/src/check_decls.rs
+@@ -30079,6 +30079,14 @@ impl Checker {
+         };
+         match ty {
+             Ty::Unit => Ok(p),
++            // A `Bool` crosses as C's `bool`, one unsigned byte, as a
++            // prim's does; codegen makes a byte from C 0 or 1.
++            Ty::Bool => {
++                p.class = AbiClass::Scalar(crate::types::Scalar::U8);
++                p.width = 1;
++                p.align = 1;
++                Ok(p)
++            }
+             Ty::Prim(s) => {
+                 p.class = AbiClass::Scalar(*s);
+                 p.width = s.size_for(self.usize_bits);
+diff --git a/seed/src/codegen.rs b/seed/src/codegen.rs
+index 1dcbc1c64..27a6512ac 100644
+--- a/seed/src/codegen.rs
++++ b/seed/src/codegen.rs
+@@ -13147,6 +13147,20 @@ fn word_to_c(b: &mut Builder, s: Scalar, usize_bits: u32, w: &str) -> String {
+ }
+ 
+ /// Convert one C scalar value to its canonical value word on a target with `usize_bits`.
++/// A scalar C hands Cinch (an export's argument, an import's result) as a
++/// word. A `Bool` is any nonzero byte to C, and a 0 or 1 word to Cinch.
++fn c_boundary_word(b: &mut Builder, p: &AbiParam, s: Scalar, usize_bits: u32, v: &str) -> String {
++    if p.ty == "Bool" {
++        let bit = b.reg();
++        b.line(&format!("{bit} = icmp ne i8 {v}, 0"));
++        let w = b.reg();
++        b.line(&format!("{w} = zext i1 {bit} to i64"));
++        w
++    } else {
++        c_to_word(b, s, usize_bits, v)
++    }
++}
++
+ fn c_to_word(b: &mut Builder, s: Scalar, usize_bits: u32, v: &str) -> String {
+     if s.is_wide() {
+         return v.to_string();
+@@ -13926,7 +13940,7 @@ fn foreign_import_body(
+                 plan,
+                 &format!("{r} = call {rty} @{}({})", quote(&plan.symbol), call_args.join(", ")),
+             );
+-            let w = c_to_word(b, *s, cx.usize_bits, &r);
++            let w = c_boundary_word(b, &plan.result, *s, cx.usize_bits, &r);
+             // The C side's result is foreign input: it freezes at its own
+             // width, an `i128` for a wide scalar.
+             if s.is_wide() {
+@@ -14078,7 +14092,7 @@ fn export_entry(out: &mut String, plan: &ForeignPlan, reg: &Registry, cx: &Lower
+                 // The C side's argument is foreign input (an `undef`
+                 // C register would otherwise leak into safe code): the
+                 // word freezes before it can branch or compare.
+-                let w = c_to_word(&mut b, *s, usize_bits, &n);
++                let w = c_boundary_word(&mut b, p, *s, usize_bits, &n);
+                 words.push(if s.is_wide() { freeze_at(&mut b, &w, 128) } else { freeze_word(&mut b, &w) });
+             }
+             AbiClass::Ptr => {
+diff --git a/seed/tests/cinch/ffi/foreign_export_takes_and_returns_bool.cinch b/seed/tests/cinch/ffi/foreign_export_takes_and_returns_bool.cinch
+new file mode 100644
+index 000000000..116c3f2c3
+--- /dev/null
++++ b/seed/tests/cinch/ffi/foreign_export_takes_and_returns_bool.cinch
+@@ -0,0 +1,9 @@
++-- A `Bool` crosses as C's `bool`, one unsigned byte. C treats any nonzero
++-- byte as true, so a byte coming in is made 0 or 1 before Cinch compares it.
++flip: Bool -> Bool
++flip b = if b then False else True
++foreign export ccall "fix_flip" flip: Bool -> Bool
++
++same: Bool -> Bool -> Bool
++same a b = a == b
++foreign export ccall "fix_same" same: Bool -> Bool -> Bool
+diff --git a/seed/tests/cinch/ffi/foreign_import_bool_is_normalised.cinch b/seed/tests/cinch/ffi/foreign_import_bool_is_normalised.cinch
+new file mode 100644
+index 000000000..43ba0aeee
+--- /dev/null
++++ b/seed/tests/cinch/ffi/foreign_import_bool_is_normalised.cinch
+@@ -0,0 +1,11 @@
++-- An import's `Bool` result is any nonzero byte to C, and True to Cinch;
++-- a `Bool` argument reaches C as 0 or 1.
++foreign import ccall "fix_four" four: [Foreign Fix] Bool
++foreign import ccall "fix_echo" echo: Bool -> [Foreign Fix] I64
++
++main: [Foreign Fix] Int
++main = do
++  b <- four
++  one <- echo True
++  zero <- echo False
++  if b == True && one == 1 && zero == 0 then 0 else 1
+diff --git a/seed/tests/ffi.rs b/seed/tests/ffi.rs
+index c3c746310..48248d5c3 100644
+--- a/seed/tests/ffi.rs
++++ b/seed/tests/ffi.rs
+@@ -96,6 +96,54 @@ int main(void) {
+     );
+ }
+ 
++#[test]
++fn foreign_export_takes_and_returns_bool() {
++    // The C side declares the byte as `uint8_t` so it can hand over a true
++    // other than 1, as a C caller's `bool` from another compiler may be.
++    let o = c_fixture(
++        "bool",
++        r#"
++#include <stdint.h>
++extern int64_t cinch_exit_check(int64_t);
++extern uint8_t fix_flip(uint8_t);
++extern uint8_t fix_same(uint8_t, uint8_t);
++int main(void) {
++    int code = 0;
++    if (fix_flip(0) != 1) code = 1;
++    else if (fix_flip(2) != 0) code = 2;
++    else if (fix_same(1, 2) != 1) code = 3;
++    else if (fix_same(0, 0) != 1) code = 4;
++    else if (fix_same(0, 3) != 0) code = 5;
++    return (int)cinch_exit_check(code);
++}
++"#,
++    );
++    expect_ok(
++        "export-bool",
++        common::cinch_corpus::source("ffi", "foreign_export_takes_and_returns_bool"),
++        &[&o],
++        0,
++    );
++}
++
++#[test]
++fn foreign_import_bool_is_normalised() {
++    let o = c_fixture(
++        "import-bool",
++        r#"
++#include <stdint.h>
++uint8_t fix_four(void) { return 4; }
++int64_t fix_echo(uint8_t b) { return b; }
++"#,
++    );
++    expect_ok(
++        "import-bool",
++        common::cinch_corpus::source("ffi", "foreign_import_bool_is_normalised"),
++        &[&o],
++        0,
++    );
++}
++
+ #[test]
+ fn foreign_export_requires_the_defined_functions_type() {
+     expect_err(
+-- 
+2.53.0
+
