@@ -776,8 +776,8 @@ class CacheWiring(unittest.TestCase):
     show where they run."""
 
     SANDBOX = SimpleNamespace(CACHE_TAKE='echo "take {CACHE}"',
-                              CACHE_SWEEP='echo "sweep {CACHE} cap {CACHE_GB} wait {WAIT_S}"; {GC}')
-    STAGE3 = SimpleNamespace(CACHE_WAIT_S=9, CACHE_GB=6)
+                              CACHE_SWEEP='echo "sweep {CACHE} cap {CACHE_GB}"; {GC}')
+    STAGE3 = SimpleNamespace(CACHE_GB=6)
 
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
@@ -799,7 +799,7 @@ class CacheWiring(unittest.TestCase):
         script = head.format(TREE=self.tree, CACHE=self.root / 'cache', CACHE_GB=6) + 'false\n'
         done = subprocess.run(['bash', '-c', script], capture_output=True, text=True, check=False)
         self.assertEqual(done.returncode, 1)
-        self.assertIn(f'sweep {self.root}/cache cap 6 wait 9', done.stdout)
+        self.assertIn(f'sweep {self.root}/cache cap 6', done.stdout)
         self.assertIn('gc ran, build outputs still there', done.stdout)
         self.assertFalse((self.tree / 'build').exists())
 

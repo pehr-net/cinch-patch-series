@@ -48,8 +48,8 @@ binary carries the whole compiler unoptimised and runs for most of an hour.
 Each gate prints its wall time. On success the branch is written as a git bundle to
 target/pr-bundles/N.bundle (the product, a few kilobytes). However the check ends, the tree's
 build outputs are removed (working state, several gigabytes), after a check that ends with the
-shared build cache over its cap has swept it with upstream's `cache gc`, taking its turn at the
-cache's gate (the runner's sandbox.CACHE_SWEEP); and it refuses to start with less than 12 GB
+shared build cache over its cap, and unused by any other build, has swept it with upstream's `cache
+gc` (the runner's sandbox.CACHE_SWEEP); and it refuses to start with less than 12 GB
 free.
 A check's unit holds its lane's lock (work/pr-lane-LANE.lock) from before it touches the
 lane's input until the bundle is written; a second check in the same lane refuses at once,
@@ -137,8 +137,7 @@ BUSY = 75
 
 def with_cache(template, sandbox_, stage3_):
     """`template` with the runner's cache take and sweep in place of @TAKE@ and @SWEEP@."""
-    sweep = sandbox_.CACHE_SWEEP.replace('{WAIT_S}', str(stage3_.CACHE_WAIT_S)).replace(
-        '{GC}', '(cd {TREE} && tooling/bootstrap.sh cache gc --max-gb {CACHE_GB} | tail -n 1)')
+    sweep = sandbox_.CACHE_SWEEP.replace('{GC}', '(cd {TREE} && tooling/bootstrap.sh cache gc --max-gb $cap | tail -n 1)')
     return template.replace('@TAKE@', sandbox_.CACHE_TAKE).replace('@SWEEP@', sweep)
 
 
@@ -551,7 +550,7 @@ export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
 # The shared build cache is a cache: upstream's own gc keeps it under its cap, whole entries,
 # least recently used first, active pins kept. The check holds it shared until it ends
 # (the runner's sandbox.CACHE_TAKE), so no sweep evicts an entry it may read, and sweeps it as
-# it ends when it is over its cap, taking its turn at the cache's gate.
+# it ends when it is over its cap and no other build uses it.
 @TAKE@
 free=$(df --output=avail -BG {WORK} | tail -1 | tr -dc 0-9)
 [ "$PHASE" = test ] || [ "$PHASE" = wide ] || [ "${{free:-0}}" -ge 12 ] || {{ echo "FAIL disk: {WORK} has ${{free:-no}} GB free, a check needs 12"; exit 1; }}
