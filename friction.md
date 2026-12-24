@@ -269,6 +269,11 @@ the hub for the next one rather than taking a gap.
 19. **A branch fact on a field is not evidence** (seed log 11), on Stage 3 too: under
     `if b.count < 0 then ... else`, the obligation `0 <= b.count` stays open. Binding the
     field to a local first works.
+    Met again as a measure: `#[decreases(n - br.bc)]` on a bit reader's record is refused
+    ("could not prove ... decreases"), and the same loop over the fields as parameters
+    (`#[decreases(n - bc)]`) is proved. A call in a measure (`bytes-len-i64 src - at`) is
+    refused as an invalid measure; the guard-derived measure covers that case.
+    cinch-compression's parser proof set, Stage 3 with the series.
 20. **`+` on `I64` reports a missing instance** (seed log 23), on Stage 3 too: "dictionary
     instance resolution failed: no instance for Add I64". `wrapping-add-i64` is the form
     that compiles.
@@ -723,6 +728,27 @@ the hub for the next one rather than taking a gap.
     cinch-flatbuffers' verifier rewrite, Stage 3 at e5cec2255 with the series. *Change:* a
     total `nat-to-i64-saturating` in the stdlib, or a refinement that a `Nat` obtained from
     a list index or length is below 2^63.
+66. **A decode table's invariants cannot be stated, so a Huffman decoder's loop has no measure.**
+    DEFLATE's inflate decodes with packed lookup tables in a `Bytes` (libdeflate's layout):
+    each entry holds a code length, extra bits, a kind and a value. `build` writes them, and
+    by construction every entry the decode loop shifts by has a length of 1 to 15 and every
+    match a length of at least 3. The loop (`codes` in cinch-compression's
+    `deflate/inflate.cinch`) makes progress only because of those facts: each step either
+    consumes at least one input bit or produces at least one output byte, so
+    `(on - op) + (sn + 10 - ip)` falls. The checker reads none of it. An entry comes out of a
+    `Bytes` read as a bare `I64`, its fields come out by shifts and masks, which do not
+    linearize, and no type can say "every entry of this table has a length of at least 1".
+    So `codes`, and `run-codes` around it, keep `#[diverges]`, and parser/terminates for
+    DEFLATE is partial. A per-step check or fuel counter would close it in the hot loop, at
+    a cost the port does not accept. Met by cinch-compression's parser proof set, Stage 3
+    at e5cec2255 with the series, chatg, 2026-12-23. *Change:* a way to state a table's invariant once, where it
+    is built, and have the loop read it: a refined table type (`Table { e | 1 <= len e }`)
+    whose reads return the refinement, or a result refinement on the entry accessors
+    (`e-len: (e: Entry) -> { n: I64 | 1 <= n && n <= 15 }`) backed by a constructor that
+    checks it. Every Huffman-style format (DEFLATE, Brotli, JPEG, Zstandard's FSE and
+    Huffman tables) meets the same wall. The cause is the one in 84: no refinement quantifies
+    over what a `Bytes` holds, so a property of a buffer's contents can be neither read where
+    a loop relies on it (here) nor stated where a loop establishes it (84).
 68. **Stage 3's driver finds no module in `vendor/`.** After `cinch pkg install` vendors
     cinch-flatbuffers 0.1.0 into `vendor/pehr-net/cinch-flatbuffers/0.1.0/` (its manifest naming
     `flatbuffers/error.cinch` and three more), a program at the tree root importing
