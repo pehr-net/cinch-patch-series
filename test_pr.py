@@ -788,7 +788,8 @@ class MergeGate(unittest.TestCase):
         self.git(self.watch, 'init', '-q', '-b', 'main')
         # The layout step refuses a compiler file over four lines.
         self.commit(self.watch, {'ci/run.sh': '[ $1 != layout ] || [ $(wc -l < f) -le 4 ] || { echo "f: too long"; exit 1; }\n',
-                                 'f': 'a\nb\nc\n', 'g': 'g\n'})
+                                 'f': 'a\nb\nc\n', 'g': 'g\n', 'pins/a.lock': '1\n',
+                                 'tooling/integration-train.sh': 'MAIN_ONLY_FILES=(\n  "pins/b.lock"\n  "pins/a.lock"\n)\n'})
         self.git(self.root, 'clone', '-q', str(self.watch), 'item')
         self.item = self.root / 'item'
         self.git(self.item, 'checkout', '-q', '-b', 'pr/0001')
@@ -807,7 +808,7 @@ class MergeGate(unittest.TestCase):
 
     def run_gate(self, newest=''):
         script = (f'G=git; N=0001; BASE_MAIN=main; NEWEST={newest}\n'
-                  + pr.MERGE_GATE.format(TREE=self.item, WATCH=self.watch, LOGS=self.root / 'logs') + 'merged\n')
+                  + pr.MERGE_GATE.format(TREE=self.item, WATCH=self.watch, LOGS=self.root / 'logs', BUNDLES=self.root / 'pr-bundles-lane') + 'merged\n')
         env = {**os.environ, 'PATH': f'{self.root / "bin"}:{os.environ["PATH"]}', 'GIT_COMMITTER_NAME': 't',
                'GIT_COMMITTER_EMAIL': 't@t', 'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t'}
         return subprocess.run(['bash', '-c', script], capture_output=True, text=True, env=env, check=False)
@@ -844,6 +845,33 @@ class MergeGate(unittest.TestCase):
         self.git(self.watch, 'checkout', '-q', '-b', 'later')
         newer = self.commit(self.watch, {'f': 'later\n'})
         self.assertIn(newer[:7], self.run_gate(newer).stdout)
+
+    def test_a_main_only_file_fails_by_the_trains_own_list(self):
+        self.commit(self.item, {'pins/a.lock': '2\n'})
+        done = self.run_gate()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('MAIN-ONLY pins/a.lock', done.stdout)
+
+    def test_a_train_without_the_list_fails_rather_than_pass_everything(self):
+        self.commit(self.watch, {'tooling/integration-train.sh': 'other\n'})
+        self.commit(self.item, {'g': 'h\n'})
+        done = self.run_gate()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('no MAIN_ONLY_FILES', done.stdout)
+
+    def test_the_last_whole_check_is_set_against_main_as_it_is_now(self):
+        self.commit(self.item, {'f': '1\na\nb\nc\n'})
+        self.assertIn('last whole check: none on this VM', self.run_gate().stdout)
+        (self.root / 'pr-bundles-other').mkdir()
+        self.git(self.item, 'bundle', 'create', '-q', str(self.root / 'pr-bundles-other' / '0001.bundle'), 'main..pr/0001')
+        done = self.run_gate()
+        self.assertIn('the same change as this one\n  main has not moved since', done.stdout)
+        self.commit(self.watch, {'f': 'a\nb\nc2\n', 'g': 'i\n'})
+        done = self.run_gate()
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn('main has moved 1 commits since; files both changed: f\n', done.stdout)
+        self.commit(self.item, {'g2': 'x\n'})
+        self.assertIn('STALE: a different change', self.run_gate().stdout)
 
     def test_the_check_runs_it_before_it_builds_and_the_merge_step_stops_there(self):
         order = [pr.CHECK.index(x) for x in ('gate merge merged', 'if [ "$PHASE" = merge ]; then exit 0', '@TAKE@', 'gate bootstrap-check')]

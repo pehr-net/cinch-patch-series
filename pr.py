@@ -518,7 +518,35 @@ EOF_NAMES
 # their own ci/run.sh, then the tests of the tool crates that need no built compiler (the other half
 # of their `native` step). A conflict fails it; so does a step upstream main fails by itself, which
 # is then named as such.
-MERGE_GATE = """merged() (
+#
+# Two of its lines are what upstream's integration train and a reader before posting ask. The train
+# leaves out a branch that changes a main-only file, by the list its own script on main holds, so that
+# fails here. And the item's last whole check on this VM, from its bundle, is set against main as it is
+# now: how far main has moved since, and which files both sides changed. That only informs.
+MERGE_GATE = """main_only() {{ # the main-only file item $2 changes since main $1, by the train's own list
+  local list f changed
+  list=$($G show $1:tooling/integration-train.sh | sed -n '/^MAIN_ONLY_FILES=(/,/^)/p' | sed -n 's/^ *"\\(.*\\)" *$/\\1/p')
+  [ -n "$list" ] || {{ echo "no MAIN_ONLY_FILES in main's tooling/integration-train.sh: look at how the train refuses them now"; return 0; }}
+  changed=$($G diff --name-only $1...$2)
+  for f in $list; do ! printf '%s\\n' "$changed" | grep -Fxq "$f" || {{ echo "MAIN-ONLY $f: the integration train leaves out a branch that changes it"; return 0; }}; done
+  return 1
+}}
+last_check() {{ # what item $2's last whole check stood on, against main $1
+  local b was tip n both
+  b=$(ls -t $(dirname {BUNDLES})/pr-bundles*/$N.bundle 2>/dev/null | head -n 1)
+  [ -n "$b" ] || {{ echo "last whole check: none on this VM"; return; }}
+  was=$(LC_ALL=C sed -n '/^$/q; s/^-\\([0-9a-f]\\{{40\\}}\\).*/\\1/p' "$b" | head -n 1)
+  tip=$(LC_ALL=C sed -n '/^$/q; s/^\\([0-9a-f]\\{{40\\}}\\) .*/\\1/p' "$b" | head -n 1)
+  $G fetch -q "$b" "pr/$N" 2>/dev/null || {{ echo "last whole check: $b, which could not be read here"; return; }}
+  n=$($G rev-list --count $was..$1)
+  echo "last whole check on this VM: $(date -r "$b" '+%Y-%m-%d %H:%M'), commit $($G rev-parse --short $tip) on main $($G rev-parse --short $was)"
+  if [ "$($G diff $was $tip | $G patch-id --stable | cut -d' ' -f1)" = "$($G diff $1...$2 | $G patch-id --stable | cut -d' ' -f1)" ]
+  then echo "  the same change as this one"; else echo "  STALE: a different change from this one"; fi
+  [ "$n" != 0 ] || {{ echo "  main has not moved since"; return; }}
+  both=$(comm -12 <($G diff --name-only $was $1 | sort) <($G diff --name-only $1...$2 | sort))
+  echo "  main has moved $n commits since; files both changed: $([ -n "$both" ] && echo $both || echo none)"
+}}
+merged() (
   rm -rf {TREE}-merge
   $G clone -q --shared --no-checkout {WATCH} {TREE}-merge && cd {TREE}-merge || exit 1
   main=$($G -C {WATCH} rev-parse --verify "$BASE_MAIN^{{commit}}") || exit 1
@@ -528,7 +556,10 @@ MERGE_GATE = """merged() (
   fi
   echo "merged with upstream main $($G log -1 --date=iso --format='%h of %cd' $main)"
   $G checkout -q --detach $main && $G fetch -q {TREE} pr/$N || exit 1
-  $G merge -q --no-ff -m "merge pr/$N" FETCH_HEAD || {{ echo "CONFLICT with upstream main in:"; $G diff --name-only --diff-filter=U; exit 1; }}
+  item=$($G rev-parse FETCH_HEAD)
+  last_check $main $item
+  ! main_only $main $item || exit 1
+  $G merge -q --no-ff -m "merge pr/$N" $item || {{ echo "CONFLICT with upstream main in:"; $G diff --name-only --diff-filter=U; exit 1; }}
   export CARGO_NET_OFFLINE=true CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
   rm -f {LOGS}/merge-*.log
   one() {{ # one: step $1, passing or naming what failed, and whether main alone fails it too
