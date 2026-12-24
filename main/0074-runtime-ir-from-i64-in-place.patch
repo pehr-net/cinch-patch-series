@@ -1,0 +1,69 @@
+From 6b5b056329c47a3ab89ca8eb3f45990e4a62f79e Mon Sep 17 00:00:00 2001
+From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 03:17:47 -0600
+Subject: [PATCH] runtime-ir: convert a non-negative I64 to Nat in place on
+ 64-bit targets
+
+`from-i64` reached the optimiser as a call to `cinch_nat_from_i64`,
+which it cannot see into, so a guard written in the library's form,
+`from-i64 j <= from-i64 n - 4` under `0 <= j && 4 <= n`, kept both
+calls and its Nat subtraction and comparison, tag tests and all, in
+every pass of a loop.
+
+On a 64-bit target every non-negative I64 is an immediate Nat
+(`NAT_IMMEDIATE_MAX` is `2^63 - 1`), and the runtime entry returns
+`(x << 1) | 1` for it and raises for a negative `x`. The worker now
+emits that in place, through the existing `inline-nat-from-i64`,
+whose negative branch calls the same entry, so it decides exactly
+what the call did. With the words visible, the guard's facts fold the
+tag tests and the Nat arithmetic down to I64 compares. A 32-bit
+target keeps the call, since there the immediate range is smaller.
+---
+ compiler/cinch/runtime-ir/ownership.cinch |  2 +-
+ compiler/cinch/runtime-ir/prim.cinch      | 10 ++++++++--
+ 2 files changed, 9 insertions(+), 3 deletions(-)
+
+diff --git a/compiler/cinch/runtime-ir/ownership.cinch b/compiler/cinch/runtime-ir/ownership.cinch
+index 6ab5149..2f02f0b 100644
+--- a/compiler/cinch/runtime-ir/ownership.cinch
++++ b/compiler/cinch/runtime-ir/ownership.cinch
+@@ -44,7 +44,7 @@ export ImportedBinary, ImportedConstant, ImportedLocal, ImportedNot, ImportedOpe
+ export array-head-class, bool-at-slot, borrowed-local-word, builtin-arguments, builtin-borrow-mask, builtin-known, builtin-result-class, builtin-result-llvm, builtin-saved-tys, call-spine, case-scrutinee-only, clause-pattern-irrefutable, collect-string-arms, collect-tag-groups, compare-typed, compare-word, constructor-call-context, count-line
+ export count-line-class, deferred-constructor, deferred-let, deferred-value, drop-bools, drop-if, drop-locals, drop-terms, emit-bubble-walk, emit-niche-encode, emit-niche-pack, emit-stack-borrow-mut, emit-yield-guard, erased-constructor-call, ev-label-hash, external-prim-isa-mask, extract-option-alts, fast-bytes-builtin
+ export field-words, flat-field-types, foreign-abi-coherent, foreign-argument-types, foreign-c-parameter-types-for, foreign-c-result, foreign-c-type-for, foreign-marshal, foreign-marshal-one, foreign-null-message, foreign-symbol-plans, free-reuse-token, fval-field-ids, given-borrow-drops, imported-total-body, in-loop-locals, inline-abi-agrees, inline-arithmetic
+-export inline-body-shape, inline-bytes-eq, inline-fused-num-cmp, inline-immediates-width-cond, inline-int-divrem, inline-known-binary-op, inline-known-unary, inline-known-unary-op, inline-linear, inline-nat-divrem, inline-nat-sub, inline-operation, inline-ordering, inline-runtime, inline-sort, inline-sorts, inline-string-cmp, is-bare-value-local
++export inline-body-shape, inline-bytes-eq, inline-fused-num-cmp, inline-immediates-width-cond, inline-int-divrem, inline-known-binary-op, inline-known-unary, inline-known-unary-op, inline-linear, inline-nat-divrem, inline-nat-from-i64, inline-nat-sub, inline-operation, inline-ordering, inline-runtime, inline-sort, inline-sorts, inline-string-cmp, is-bare-value-local
+ export is-immortal-borrow-arg, is-int-const, is-local-id, is-string-type, isa-mask-covers, knot-local, knot-pointer, knot-read, local-isa-scope, lookup-hints, matching-reuse-ctor, mvar-argument-classes, mvar-monomorphic, name-listed, nat-to-hex, native-classes, pad-word-args, primitive-immediate-arguments
+ export program-imported-borrows, reader-run-action, reader-unbox, request-layout, request-tuple-shape, reset-partition-fields, resolve-array-op, resolve-foreign-target, runtime-source-let, single-direct-move-slot, split-atomic-args, stamp-reuse-header, store-reuse-words, switch-join, symbol-for-dictionary, tag-group-switch-entries, take-bools, take-terms
+ export term-fields, term-has-val-auto-mut, term-types, typed-arguments, typed-call, typed-call-kind, typed-values, unwrap-let-var, val-refusal, wide-refusal, writer-capture-list-deep-unique, writer-type-is-deep-unique, writer-type-is-non-nullary-unique, apply-one-returning, emit-using-close, typed-self-tail-call
+diff --git a/compiler/cinch/runtime-ir/prim.cinch b/compiler/cinch/runtime-ir/prim.cinch
+index d0f7d60..f130cd3 100644
+--- a/compiler/cinch/runtime-ir/prim.cinch
++++ b/compiler/cinch/runtime-ir/prim.cinch
+@@ -62,7 +62,8 @@ import cinch/runtime-ir/ownership (
+   builtin-result-llvm, builtin-saved-tys, compare-typed, compare-word, count-line,
+   deferred-constructor, drop-if, drop-locals, drop-terms, emit-stack-borrow-mut,
+   erased-constructor-call, extract-option-alts, fast-bytes-builtin, foreign-c-parameter-types-for,
+-  foreign-c-result, foreign-marshal-one, inline-arithmetic, inline-nat-sub, is-int-const,
++  foreign-c-result, foreign-marshal-one, inline-arithmetic, inline-nat-from-i64, inline-nat-sub,
++  is-int-const,
+   is-local-id, mvar-argument-classes, mvar-monomorphic, request-layout, request-tuple-shape,
+   resolve-array-op, take-terms, term-types, typed-arguments, typed-call, typed-values, val-refusal,
+   wide-refusal, writer-type-is-deep-unique, writer-type-is-non-nullary-unique
+@@ -636,7 +637,12 @@ builtin-worker name w =
+     else if name == "b.pollCancel" then call started "@cinch_task_poll_cancel" []
+     else if name == "cinch.runtime.bytesNew" then (case allocation-length started of
+       (converted, length) -> case call converted "@cinch_bytes_new" [length] of (done, result) -> (count-line False "%arg0" done, result))
+-    else if name == "cinch.runtime.natFromI64" then call started "@cinch_nat_from_i64" ["%arg0"]
++    -- On a 64-bit target every non-negative `I64` is an immediate `Nat`, so the conversion is
++    -- `(x << 1) | 1` in place, which the optimiser can fold into the comparisons around it; a
++    -- negative value takes the runtime entry, which raises.
++    else if name == "cinch.runtime.natFromI64" then
++      (if program-word-bits (writer-program started) == 64 then inline-nat-from-i64 started "%arg0"
++       else call started "@cinch_nat_from_i64" ["%arg0"])
+     else if name == "cinch.runtime.natToI64" then (case call started "@cinch_nat_to_i64" ["%arg0"] of (done, result) -> (count-op False (UCon "Nat" KType) "%arg0" done, result))
+     else if name == "cinch.runtime.bytesLen" then bytes-access-worker started "len"
+     else if name == "cinch.runtime.bytesGet" then bytes-access-worker started "get"
+-- 
+2.53.0
+
