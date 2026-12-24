@@ -35,7 +35,10 @@ included:
 | gather: a u32 index, then a u32 read and store, each guarded | 153 | 59 |
 | u16 sum, two `get-u8-at` with plain I64 bounds | 31 | 31 |
 
-DICKENS
+A whole program shows the same. An inflate that decodes the raw, zlib and gzip forms of
+Silesia's `dickens`, with its table, copy and refill guards in this form, built the same way:
+3,370 million instructions before, 1,644 million after (51% fewer). Of these, its decode loop
+went from 1,856 million to 1,067 million. Its output is unchanged.
 
 Checked on main `078988572` (x86-64 Linux):
 - `tooling/bootstrap.sh --seed-stage3 check`;
