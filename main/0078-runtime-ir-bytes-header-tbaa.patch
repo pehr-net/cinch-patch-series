@@ -1,4 +1,4 @@
-From ecf824a130a9022ac9904251907f83312cca5180 Mon Sep 17 00:00:00 2001
+From 28cfa938339b1e9be044cb2ec9e22498252f9a3e Mon Sep 17 00:00:00 2001
 From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 06:18:49 -0600
 Subject: [PATCH] runtime-ir: tag a Bytes access's header load, so a payload
@@ -19,23 +19,16 @@ loop. The seed's Bytes access gets its own header tag in the same place.
  2 files changed, 8 insertions(+), 2 deletions(-)
 
 diff --git a/compiler/cinch/runtime-ir/array.cinch b/compiler/cinch/runtime-ir/array.cinch
-index 9dd0895..ddb97df 100644
+index 9dd0895..94b7e64 100644
 --- a/compiler/cinch/runtime-ir/array.cinch
 +++ b/compiler/cinch/runtime-ir/array.cinch
-@@ -543,6 +543,8 @@ nat-from-i64-fast w value small-only =
-     let (w7, slow-v) = fresh w6 "%v" in let (w8, res) = fresh w7 "%v" in
-     ((insn-parts (line-label (insn2 (insn5 (line-label (insn2 (insn5 (insn5 (line-label (insn-parts (insn5 w8 "  " fits " = icmp ule i64 " value ", 4611686018427387903") ["  br i1 ", fits, ", label %", fast-l, ", label %", slow-l, ", !prof !6"]) fast-l) "  " sh " = shl i64 " value ", 1") "  " fast-v " = or i64 " sh ", 1") "  br label %" done-l) slow-l) "  " slow-v " = call i64 @cinch_nat_from_i64(i64 " value ") cold") "  br label %" done-l) done-l) ["  ", res, " = phi i64 [ ", fast-v, ", %", fast-l, " ], [ ", slow-v, ", %", slow-l, " ]"]), res)
- -- | Inline fast Bytes access with !invariant.load, !tbaa, !prof, cold slow-path + unreachable, and optional arg0 RC drop.
-+-- The header load for the kind check carries the header's tag, as every header access does, so a
-+-- payload store does not alias it and a loop's check over one buffer can leave the loop.
- bytes-access-worker: Writer -> String -> (Writer, String)
- bytes-access-worker w op = bytes-access-worker-ex w op True
- bytes-access-worker-ex: Writer -> String -> Bool -> (Writer, String)
-@@ -570,7 +572,7 @@ bytes-access-worker-ex w op drop-buf =
+@@ -570,7 +570,9 @@ bytes-access-worker-ex w op drop-buf =
      let (a0, hdr-l) = fresh w4 "bhdr" in let (a1, p) = fresh a0 "%ptr" in
      let (a2, hp) = fresh a1 "%ptr" in let (a3, hdr) = fresh a2 "%v" in
      let (a4, sh) = fresh a3 "%v" in let (a5, kind) = fresh a4 "%v" in
 -    let base = (insn5 (insn5 (insn5 (insn5 (insn3 (line-label (insn-parts (insn3 a5 "  " is-null " = icmp eq i64 %arg0, 0") ["  br i1 ", is-null, ", label %", slow-l, ", label %", hdr-l, ", !prof !7"]) hdr-l) "  " p " = inttoptr i64 %arg0 to ptr") "  " hp " = getelementptr i8, ptr " p ", i64 -8") "  " hdr (if program-concurrent (writer-program w4) then " = load atomic i64, ptr " else " = load i64, ptr ") hp (if program-concurrent (writer-program w4) then " monotonic, align 8" else ", align 8")) "  " sh " = lshr i64 " hdr ", 35") "  " kind " = and i64 " sh ", 31") in
++    -- The header load carries the header's tag, as every header access does, so a payload store
++    -- does not alias it and the check over a buffer a loop does not change can leave the loop.
 +    let base = (insn5 (insn5 (insn5 (insn5 (insn3 (line-label (insn-parts (insn3 a5 "  " is-null " = icmp eq i64 %arg0, 0") ["  br i1 ", is-null, ", label %", slow-l, ", label %", hdr-l, ", !prof !7"]) hdr-l) "  " p " = inttoptr i64 %arg0 to ptr") "  " hp " = getelementptr i8, ptr " p ", i64 -8") "  " hdr (if program-concurrent (writer-program w4) then " = load atomic i64, ptr " else " = load i64, ptr ") hp (if program-concurrent (writer-program w4) then " monotonic, align 8, !tbaa !10" else ", align 8, !tbaa !10")) "  " sh " = lshr i64 " hdr ", 35") "  " kind " = and i64 " sh ", 31") in
      if is-write then
        let (b0, ok) = fresh base "%v" in
