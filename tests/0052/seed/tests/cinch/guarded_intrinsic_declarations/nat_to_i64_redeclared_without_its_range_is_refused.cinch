@@ -1,0 +1,9 @@
+-- expect: refuse "must state the precondition the base library gives it"
+-- `nat/to-i64` declared again without its range would let a call reach the runtime's compiler-bug trap.
+import data/core
+import data/machine
+
+foreign import ccall "cinch.runtime.natToI64" raw-to-i64: Nat -> I64
+
+main: Int
+main = if eq-i64 (raw-to-i64 5) 5 then 0 else 1
