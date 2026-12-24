@@ -34,7 +34,7 @@ digest p = case mldsa-key-from-seed p (bytes/new 32) of
     in sha3/sum256 (build/concat [mldsa-public-key-bytes (mldsa-public-key-of sk), mldsa-private-key-bytes sk, det, hedged])
 
 check: ml-dsa/Parameters -> String -> Int -> Int
-check p want code = if string-eq (hex/encode (digest p)) want then 0 else code
+check p want code = if hex/encode (digest p) == want then 0 else code
 
 main: [IO] Int
 main =
