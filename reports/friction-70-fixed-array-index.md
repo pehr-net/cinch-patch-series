@@ -173,15 +173,16 @@ patch uses.
 
 ## g. What it was checked against
 
-`pr.py check 0057` on cincha, 2026-12-24, commits `beb49052f` and `98e1b54b3` on `078988572`:
+`pr.py check 0057` on cincha, 2026-12-24, commits `e6211b990` and `d54f6de3c` on `dd48b4847`
+(the branch is `d0f86679d`, the same tree without the three `passes on base` comment lines):
 
 | Gate | Result |
 | --- | --- |
-| bootstrap-check (upstream's `tooling/bootstrap.sh check -j 3`) | pass, 546 s |
-| corpus-seed (the eight cases, `cargo test --test cinch_corpus`) | 8 held, 258 s |
-| corpus-stage3 (the same, `tooling/run-stage-targets.sh --stage 3`) | 8 held, 151 s |
-| refuse-stage3 (refuse/ on Stage 3) | pass, 64 s |
-| new-tests-fail-on-base | pass, 1343 s: five fail on the base on Stage 3; three pass on both by design, each saying why |
+| bootstrap-check (`tooling/bootstrap.sh check -j 3`, seeded with the pin's Stage 3) | pass, 3152 s |
+| corpus-seed (the eight cases, `cargo test --test cinch_corpus`) | 8 held, 238 s |
+| corpus-stage3 (the same, `tooling/run-stage-targets.sh --stage 3`) | 8 held, 138 s |
+| refuse-stage3 (refuse/ on Stage 3) | pass, 61 s |
+| new-tests-fail-on-base | pass, 1080 s: five fail on the base on Stage 3; three pass on both by design, each saying why |
 
 The five that fail on the base are the unbounded get, set, borrow and mutable borrow, and the
 index one past the branch. The three that pass on the base are the literal index below the

@@ -103,4 +103,8 @@ and 3 run, literal 4 is refused, and an index bounded by the caller's preconditi
 runs at 3. Each case holds on the seed and on Stage 3. Stage 3 also accepts a `Usize` index
 under `if i < 4`, which the seed refuses, so no case uses that form.
 
-CHECKS
+Checked on this branch at `dd48b4847`, on x86-64 Linux: `tooling/bootstrap.sh check -j 3`
+passes, given a Stage 3 built at `078988572` as its `--seed-stage3`, and each of the eight cases
+holds on the seed (`cargo test --test cinch_corpus`) and on Stage 3
+(`tooling/run-stage-targets.sh --stage 3`). Without the change, the five refusals of an unproved
+index fail on Stage 3; the other three cases hold on both compilers either way.
