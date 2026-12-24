@@ -66,3 +66,37 @@ each variant's IR edited on its way into clang so the link and runtime were the 
 - d1. **The Nat fuel itself costs 8 instructions per pass in every loop.** Its tag is tested
   twice, and it calls the slow `cinch_nat_sub` and drops a boxed value. A candidate for
   whoever owns the Nat and reference-count code generation.
+
+## e. Measured at 078988572
+
+Callgrind instructions per pass of each loop's hot block, from the same probe in the new names,
+built by the plain Stage 3 at `078988572` on x86-64 (cincha, 2026-12-24). The reads use the
+guard the pin's own code uses, `4 <= n && from-i64 j <= from-i64 n - 4`. Variant "no kind
+test" sets every store's kind test to true in the module's IR on its way into clang, which is
+what the loop would pay if c1 hoisted that test.
+
+| loop | plain | metadata (b) | no kind test |
+| --- | --- | --- | --- |
+| r32, u32 read | 54 | 54 | 56 |
+| r16, two u8 reads | 31 | 31 to 33 | 31 |
+| r16g, guarded u8 reads | 26 | 26 to 27 | 26 |
+| r16p, u16 read, pin guard | 56 | 56 | 58 |
+| gather | 153 | 153 | 146 |
+| fill, u32 store | 58 | 58 | 52 |
+
+- e1. **The metadata changes nothing at the pin.** `!invariant.load` on the length and data
+  pointer, a memory attribute on `cinch_nat_sub`, `cinch_drop_slow` and `cinch_nat_from_i64`,
+  and a noreturn mark on the cold slow paths each give the counts of the plain column.
+- e2. **What c1 can still buy is small.** Hoisting the kind test saves 6 instructions a store:
+  fill 58 to 52, the gather 153 to 146. A read has no kind test. In r32's machine code the
+  buffer's length is loaded twice and the data pointer once per pass, so hoisting those saves
+  at most 3 more, of 54.
+- e3. **The guard is where the time goes.** In r32, 33 of the 54 instructions are the guard:
+  two calls to `cinch_nat_from_i64`, a boxed `n - 4` and a Nat compare, each with its tag
+  tests. The Nat fuel takes 9 more. c1 does not touch either.
+- e4. **It stands alone.** c1 acts on every Bytes access in a self tail call loop and needs no
+  other item. It does not need 0046: the probe's u16 loops define their own reads.
+- e5. **So it stays held.** Its yield at the pin (10 percent on a store loop, about 5 on a read
+  loop) does not pay for a change to how Stage 3 lowers loops. The guard's Nat comparison is
+  the larger cost and has its own items: a guard Stage 3 can lower to I64, and held/0069 for
+  the fuel.
