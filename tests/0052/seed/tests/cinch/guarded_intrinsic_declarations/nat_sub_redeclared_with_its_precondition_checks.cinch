@@ -1,4 +1,4 @@
--- expect: check
+-- expect: run 0
 -- `nat/sub` declared again with its precondition checks where the precondition is proved.
 import data/core
 

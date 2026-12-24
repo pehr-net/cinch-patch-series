@@ -1,0 +1,25 @@
+-- expect: run 0
+-- Friction 94, measured: 8-byte stores into one Bytes in a loop. Each store re-reads the
+-- object's header, tests its kind bits and reloads the data pointer; against load.cinch's
+-- loop over the same buffer, the instruction count is the entry.
+import data/bytes (len-i64, load-le64-at, new, store-le64-at)
+import data/nat (from-i64)
+
+fill: Bytes -> I64 -> U64 -> Unit
+fill b i v =
+  let n = len-i64 b in
+  if 0 <= i && 8 <= n && from-i64 i <= from-i64 n - 8 then
+    let _ = store-le64-at b i v in
+    fill b (wrapping-add-i64 i 8) v
+  else ()
+
+rounds: Bytes -> I64 -> Unit
+rounds b k = if lt-i64 k 1 then () else
+  let _ = fill b 0 (wrapping-i64-to-u64 k) in
+  rounds b (wrapping-sub-i64 k 1)
+
+main: Unit -> Int
+main _ =
+  let b = new 65536 in
+  let _ = rounds b 1000 in
+  if eq-i64 (wrapping-u64-to-i64 (load-le64-at b 0)) 1 then 0 else 1

@@ -1,4 +1,4 @@
-From 5508bd7a03e98958cfa16f246c22735031273ac5 Mon Sep 17 00:00:00 2001
+From c810d3f6d43e5a4918ac6b0dca01f249aaa7241f Mon Sep 17 00:00:00 2001
 From: Pehr Anderson <pehr@pehr.net>
 Date: Thu, 24 Dec 2026 02:00:24 -0600
 Subject: [PATCH] Check a redeclared byte or Nat intrinsic's precondition in
@@ -8,29 +8,31 @@ The seed checks a compiler intrinsic's declaration by its shape with
 parameter refinements erased, so a declaration of a byte access, natSub
 or natToI64 that drops or weakens the precondition its runtime word
 relies on was accepted and reached the runtime's range test. The seed
-now compares such a declaration's obligations with the precondition the
-base library gives it and refuses one that differs, with Stage 3's
-message. The twenty symbols and preconditions mirror Stage 3's table.
+now compares such a declaration's obligations, which it reads by
+argument position, with the precondition the base library gives it, and
+refuses one that differs, as Stage 3 does. Its table mirrors the guards
+in Stage 3's contract rows for the same twenty symbols.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- seed/src/check_decls.rs | 57 +++++++++++++++++++++++++++++++++++++++++
- 1 file changed, 57 insertions(+)
+ seed/src/check_decls.rs | 58 +++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 58 insertions(+)
 
 diff --git a/seed/src/check_decls.rs b/seed/src/check_decls.rs
-index 826e1a748..6ff5ddcd1 100644
+index 826e1a748..e8bd77840 100644
 --- a/seed/src/check_decls.rs
 +++ b/seed/src/check_decls.rs
-@@ -108,6 +108,52 @@ fn prim_scheme(op: PrimOp) -> Scheme {
+@@ -108,6 +108,53 @@ fn prim_scheme(op: PrimOp) -> Scheme {
      scheme.sync_legacy_quantifiers()
  }
  
 +/// The precondition a guarded runtime intrinsic's word relies on, which every declaration of it
 +/// must state, as its scheme's obligations over `$a{i}` (the i-th argument) and as the text a
 +/// refusal names. The runtime's own range test is a backstop a checked program never reaches, so
-+/// a declaration without the precondition would let a program reach it. These are the twenty
-+/// symbols and preconditions of Stage 3's `guarded-runtime-contract`
-+/// (`compiler/cinch/infer/alloc.cinch`), kept in step with it.
++/// a declaration without the precondition would let a program reach it. These mirror the guards
++/// Stage 3's contract rows state for the same symbols (`fast-bytes-intrinsic` and
++/// `numeric-intrinsic-contract` in `compiler/cinch/builtin.cinch`, matched whole through
++/// `exact-runtime-intrinsic`), and are kept in step with them.
 +fn guarded_runtime_contract(symbol: &str) -> Option<(&'static str, Vec<PropOblig>)> {
 +    let arg = |i: usize| ITerm::Var(format!("$a{i}").into());
 +    let num = |n: &str| ITerm::Num(n.into());
@@ -74,7 +76,7 @@ index 826e1a748..6ff5ddcd1 100644
  /// What a compiler intrinsic guarantees of its result, over `$it` (the
  /// result) and `$a{i}` (the i-th argument), with the precondition over
  /// the arguments the guarantee needs (`None` when it holds for every
-@@ -8710,6 +8756,17 @@ impl Checker {
+@@ -8710,6 +8757,17 @@ impl Checker {
                                  ),
                              ));
                          }
@@ -83,7 +85,7 @@ index 826e1a748..6ff5ddcd1 100644
 +                                return Err(Error::at(
 +                                    f.span,
 +                                    crate::diagnostic!(
-+                                        "{} is checked only by its precondition, so its declaration must state the precondition the base library gives it: {}",
++                                        "type mismatch: runtime intrinsic {} requires its complete canonical guard and result contract: {}",
 +                                        f.symbol, text
 +                                    ),
 +                                ));

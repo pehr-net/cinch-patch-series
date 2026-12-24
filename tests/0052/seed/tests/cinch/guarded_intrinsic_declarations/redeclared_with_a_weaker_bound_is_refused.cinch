@@ -1,4 +1,4 @@
--- expect: refuse "must state the precondition the base library gives it"
+-- expect: refuse "requires its complete canonical guard"
 -- A bound weaker than data/bytes' (no lower bound on the position) is refused too.
 import data/core
 import data/bytes

@@ -1,0 +1,372 @@
+Subject: [PATCH] A self-recursive function returns its product in registers,
+ and its CPR worker borrows
+
+A definition whose every leaf builds the same product gets a CPR worker
+(`name#cpr`) returning the product's words in registers, and its callers
+fold the result without allocating it. A leaf that calls the definition
+itself made the scan (`cpr-term-ctor`) find no product, so a recursive
+search returning a pair, a state machine stepping to its next state, or a
+loop written as a tail call allocated its result on every return.
+
+The scan now treats a saturated self call as neutral, read through any
+proof it carries as `call-spine` reads a call: the product is the one the
+other leaves build, and a definition whose leaves all call itself has none. In the CPR worker such a leaf calls the definition's own CPR
+worker and returns its aggregate (`cpr-tail-call`), which LLVM's tail call
+elimination makes a loop. The boxed worker is unchanged.
+
+The CPR worker owned every argument whatever the definition's borrow mode,
+so a caller duplicated each argument it kept and the worker released it,
+and a definition with a CPR plan could not receive a stack-allocated
+(frame) argument (`def-frame-borrow-unsafe`). The worker now borrows the
+parameters its definition's borrow mode lends, as the `#b` worker does
+(`cpr-lent-mask`), and each call of it (`fold-cpr-case`,
+`tail-fold-result-case`, `cpr-tail-call`) passes those arguments lent,
+releasing its own temporaries after the call. A frame argument may then
+reach a `#cpr` parameter the definition borrows (`frame-args-lent`); a
+`#cprww` worker, which unpacks its arguments, still owns them, so a
+definition with both plans stays frame-unsafe. A definition whose
+parameters are all words has no borrow mode and compiles as before.
+---
+ compiler/cinch/ownership.cinch            |  3 +-
+ compiler/cinch/runtime-ir/array.cinch     | 78 +++++++++++++++--------
+ compiler/cinch/runtime-ir/match.cinch     | 24 ++++---
+ compiler/cinch/runtime-ir/post-pass.cinch |  3 +-
+ compiler/cinch/runtime-ir/tail.cinch      | 56 +++++++++++++---
+ 5 files changed, 116 insertions(+), 48 deletions(-)
+
+diff --git a/compiler/cinch/ownership.cinch b/compiler/cinch/ownership.cinch
+index b9b2954c4..cb7bf4383 100644
+--- a/compiler/cinch/ownership.cinch
++++ b/compiler/cinch/ownership.cinch
+@@ -518,7 +518,8 @@ filter-rec-pids members pids = case members of
+ -- Matches `seed/src/stack.rs::with_frame_safety`. A borrowed parameter `idx`
+ -- of a local unit can safely receive a `RC_FRAME` pointer ONLY when:
+ --   * the callee itself uses its ordinary `#b` ABI (single proof stage,
+---     non-polymorphic, no captured/given values, no `ev`, no `#cpr`/`#csr`/`#ww`,
++--     non-polymorphic, no captured/given values, no `ev`, no `#csr`/`#ww` (a `#cpr`
++--     worker borrows as `#b` does, so it qualifies),
+ --     word arguments/result, zero `val-*` ops — filtered via `owned-only`),
+ --   * the parameter only flows into `CCase` projection (without `CPVar`/`CPAs`
+ --     aliasing), `is-readonly-builtin-name`, or non-case-scrutinee calls to
+diff --git a/compiler/cinch/runtime-ir/array.cinch b/compiler/cinch/runtime-ir/array.cinch
+index e8a2dce49..7b1843a94 100644
+--- a/compiler/cinch/runtime-ir/array.cinch
++++ b/compiler/cinch/runtime-ir/array.cinch
+@@ -36,7 +36,7 @@ import cinch/runtime-ir/llvm (
+   unsupported, val-code, wide-code, with-descriptor
+ )
+ import cinch/runtime-ir/ownership (
+-  apply-words, array-argument-classes, array-head-class, clause-pattern-irrefutable,
++  apply-words, array-argument-classes, array-head-class, call-spine, clause-pattern-irrefutable,
+   constructor-call-context, count-line, deferred-constructor, erased-constructor-call,
+   fast-bytes-builtin, foreign-marshal-one, foreign-null-message, knot-local, knot-pointer,
+   knot-read, lookup-hints, name-listed, term-fields, term-types, typed-arguments, unwrap-let-var,
+@@ -81,12 +81,12 @@ import text/scan (string-contains, string-starts-with)
+ import text/show (nat-to-string)
+ 
+ export TrmcStep (..), all-clause-patterns-irrefutable, all-i64-types, allocate-knots,
+-  allocate-trmc-slots, allocate-typed-loop-args, any-val-term, args-have-frame-borrowed,
++  allocate-trmc-slots, allocate-typed-loop-args, any-val-term, args-have-frame-borrowed, frame-args-lent,
+   array-binder-field, array-drop-arguments, array-drop-classes, array-element-class, array-list-abi,
+   atomic-runtime-extern, borrowed-parameter-roots, builtin-inline-attr, builtin-result-attr,
+   bytes-access-worker, bytes-access-worker-ex, call-fastcc, capture-pairs, capture-roots,
+   capture-types, capture-values, captured-bindings, class-llvm, class-method-slots, clear-knots,
+-  copy-closure-bytes, copy-givens, count-call, cpr-agg-type, cpr-emit-insert, cpr-plan,
++  copy-closure-bytes, copy-givens, count-call, cpr-agg-type, cpr-lent-mask, cpr-emit-insert, cpr-plan,
+   def-isa-mask, default-own, definition-has-non-word, analyze-worker, non-word-signature,
+   quant-has-type-or-effect-kind, definition-result-llvm, definition-self-values,
+   definition-sret-result, definition-wide-result, description-word, dictionary-map, ev-apply-words,
+@@ -305,6 +305,16 @@ args-have-frame-borrowed locals args = any (\a -> case unwrap-let-var a of
+     Some id -> is-frame-borrowed-id id locals
+     None -> False) args
+ 
++-- | Whether every frame-allocated argument lands in a parameter the callee borrows (`mask`),
++-- so the callee neither releases nor keeps it.
++frame-args-lent: list/List Local -> list/List CoreTerm -> list/List Bool -> Bool
++frame-args-lent locals args mask = case args of
++  [] -> True
++  a : rest -> case mask of
++    m : more -> (m || not (case unwrap-let-var a of Some id -> is-frame-borrowed-id id locals; None -> False))
++      && frame-args-lent locals rest more
++    [] -> not (args-have-frame-borrowed locals args)
++
+ root-pair: Local -> Option (UType, String)
+ root-pair l = case l of
+   Local id ty value -> Some (ty, value)
+@@ -1302,42 +1312,55 @@ cpr-words: list/List Nat -> Nat
+ cpr-words codes = case codes of
+   [] -> 0
+   c : rest -> (if c == 3 then 2 else 1) + cpr-words rest
++-- | The parameters a definition's CPR worker borrows: its borrow mode when that lends any
++-- parameter, as the `#b` worker takes it; otherwise none, and the worker owns every argument.
++cpr-lent-mask: Writer -> CoreDefinition -> Nat -> list/List Bool
++cpr-lent-mask w d arity = case hash-map/lookup (d.name) (program-borrow-modes (writer-program w)) of
++  Some mask | length-nat mask == arity && any (\b -> b) mask -> mask
++  other -> []
+ cpr-agg-type: list/List String -> String
+ cpr-agg-type llvms = cat ["{ ", join llvms, " }"]
+-cpr-term-ctor: CoreTerm -> Option (String, list/List CoreTerm)
+-cpr-term-ctor term = case term of
+-  CIf sp ty test yes no -> cpr-merge-ctor (cpr-term-ctor yes) (cpr-term-ctor no)
+-  CCase sp ty value alts -> cpr-alts-ctor alts
+-  CGuard sp ty cond body -> cpr-term-ctor body
+-  CLet sp ty id name sc rhs body -> cpr-term-ctor body
+-  CRequire sp ty body -> cpr-term-ctor body
+-  CProved sp ty ev body -> cpr-term-ctor body
+-  CRefine sp ty ev body -> cpr-term-ctor body
+-  CRefineProof sp ty witness body -> cpr-term-ctor body
+-  CDischarge sp ty ev _ body -> cpr-term-ctor body
+-  CForget sp ty body -> cpr-term-ctor body
+-  CCast sp ty body -> cpr-term-ctor body
++-- | The product every leaf of a definition builds: its constructor and one leaf's fields.
++-- A saturated self call (`self`, `arity` runtime arguments, read through any proof it
++-- carries as `call-spine` reads a call) returns whatever the other leaves build, so it is
++-- neutral (`#self`); a definition all of whose leaves call itself has no product.
++cpr-term-ctor: String -> Nat -> CoreTerm -> Option (String, list/List CoreTerm)
++cpr-term-ctor self arity term = case term of
++  CIf sp ty test yes no -> cpr-merge-ctor (cpr-term-ctor self arity yes) (cpr-term-ctor self arity no)
++  CCase sp ty value alts -> cpr-alts-ctor self arity alts
++  CGuard sp ty cond body -> cpr-term-ctor self arity body
++  CLet sp ty id name sc rhs body -> cpr-term-ctor self arity body
++  CRequire sp ty body -> cpr-term-ctor self arity body
++  CProved sp ty ev body -> cpr-term-ctor self arity body
++  CRefine sp ty ev body -> cpr-term-ctor self arity body
++  CRefineProof sp ty witness body -> cpr-term-ctor self arity body
++  CDischarge sp ty ev _ body -> cpr-term-ctor self arity body
++  CForget sp ty body -> cpr-term-ctor self arity body
++  CCast sp ty body -> cpr-term-ctor self arity body
+   CTuple sp ty fields -> case term-fields fields of
+     Some args | length-nat args >= 2 && length-nat args <= 3 -> Some ("#tuple", args)
+     other -> None
+   other -> case erased-constructor-call term [] of
+     Some (name, actuals, args) -> Some (name, args)
+-    None -> None
++    None -> case call-spine term [] of
++      Some (name, actuals, args) | name == self && length-nat args == arity -> Some ("#self", [])
++      other -> None
+ cpr-merge-ctor: Option (String, list/List CoreTerm) -> Option (String, list/List CoreTerm) -> Option (String, list/List CoreTerm)
+ cpr-merge-ctor a b = case a of
+   Some (na, aa) -> case b of
+-    Some (nb, ab) -> if na == nb && length-nat aa == length-nat ab then Some (na, aa) else None
++    Some (nb, ab) -> if na == "#self" then b else if nb == "#self" then a
++      else if na == nb && length-nat aa == length-nat ab then Some (na, aa) else None
+     None -> None
+   None -> None
+-cpr-alts-ctor: CoreTerm -> Option (String, list/List CoreTerm)
+-cpr-alts-ctor alts = case alts of
+-  CAlternative sp pat body (CAlternativesEnd end) -> cpr-term-ctor body
+-  CAlternative sp pat body rest -> cpr-merge-ctor (cpr-term-ctor body) (cpr-alts-ctor rest)
++cpr-alts-ctor: String -> Nat -> CoreTerm -> Option (String, list/List CoreTerm)
++cpr-alts-ctor self arity alts = case alts of
++  CAlternative sp pat body (CAlternativesEnd end) -> cpr-term-ctor self arity body
++  CAlternative sp pat body rest -> cpr-merge-ctor (cpr-term-ctor self arity body) (cpr-alts-ctor self arity rest)
+   other -> None
+-cpr-clauses-ctor: list/List CoreClause -> Option (String, list/List CoreTerm)
+-cpr-clauses-ctor clauses = case clauses of
+-  [CoreClause sp pats body] -> cpr-term-ctor body
+-  (CoreClause sp pats body) : rest -> cpr-merge-ctor (cpr-term-ctor body) (cpr-clauses-ctor rest)
++cpr-clauses-ctor: String -> Nat -> list/List CoreClause -> Option (String, list/List CoreTerm)
++cpr-clauses-ctor self arity clauses = case clauses of
++  [CoreClause sp pats body] -> cpr-term-ctor self arity body
++  (CoreClause sp pats body) : rest -> cpr-merge-ctor (cpr-term-ctor self arity body) (cpr-clauses-ctor self arity rest)
+   [] -> None
+ -- A state transition often projects a scalar and returns the rebuilt state.
+ -- Keep the two words in registers. Restrict this plan to a single match
+@@ -1375,8 +1398,9 @@ cpr-plan w d classes = case definition-context d classes w of
+     else case d.clauses of
+       (CoreClause at patterns body) : rest ->
+         if length-nat (proof-stage-arities patterns 0) /= 1 || list-null (runtime-parameters patterns) then None
+-        else (case cpr-clauses-ctor (d.clauses) of
++        else (case cpr-clauses-ctor (d.name) (length-nat (runtime-parameters patterns)) (d.clauses) of
+           None -> pair-cpr-plan scoped d
++          Some (ctor, sample-args) | ctor == "#self" -> None
+           Some (ctor, sample-args) | ctor == "#tuple" -> case pair-cpr-plan scoped d of
+             Some plan -> Some plan
+             None -> tuple-cpr-plan scoped classes sample-args
+diff --git a/compiler/cinch/runtime-ir/match.cinch b/compiler/cinch/runtime-ir/match.cinch
+index ffed2a45b..d0cf4ad51 100644
+--- a/compiler/cinch/runtime-ir/match.cinch
++++ b/compiler/cinch/runtime-ir/match.cinch
+@@ -1,4 +1,5 @@
+ import algebra/semigroup
++import cinch/borrow (any-borrowed)
+ import cinch/core/grind/simplex (core-alternative-covers)
+ import cinch/core/late-case (cancel-construction)
+ import cinch/core/ops (CoreDefinition, unique)
+@@ -25,7 +26,7 @@ import cinch/runtime-ir/alloc (
+ )
+ import cinch/runtime-ir/array (
+   all-clause-patterns-irrefutable, allocate-knots, args-have-frame-borrowed, clear-knots,
+-  cpr-agg-type, cpr-plan, function-is-multiversion, inline-admitted, inline-depth, parameter-locals,
++  cpr-agg-type, cpr-lent-mask, cpr-plan, frame-args-lent, function-is-multiversion, inline-admitted, inline-depth, parameter-locals,
+   parameter-value, pop-inline, push-inline, release-terms, runtime-source-position,
+   runtime-source-restore, wide-knot, ww-flatten-args, ww-param-llvms
+ )
+@@ -1339,11 +1340,12 @@ ordinary-worker-result hooks definitions locals roots w failed body =
+     (done, word) -> (drop-locals remaining done, word)
+ fold-cpr-case: ExprHooks -> list/List CoreDefinition -> list/List Local -> Writer -> CoreTerm -> CoreTerm -> Option (Writer, String)
+ fold-cpr-case hooks definitions locals w value alternatives = case call-spine value [] of
+-  Some (name, actuals, args) -> if args-have-frame-borrowed locals args then None else case worker-binding name w of
++  -- A frame-allocated argument reaches only a `#cpr` parameter its definition borrows.
++  Some (name, actuals, args) -> let framed = args-have-frame-borrowed locals args in case worker-binding name w of
+     Some (WorkerBinding d uses-ev _) -> if length-nat args /= length-nat (definition-parameters d) || uses-ev then None else
+       (case source-scheme-classes (w.context) (scheme-params (d.scheme)) actuals of
+         Some classes -> case cpr-plan w d classes of
+-          Some (ctor, fclasses, fllvms) -> case fold-alternatives alternatives ctor (length-nat fclasses) of
++          Some (ctor, fclasses, fllvms) | not framed || ((case ww-plan w d classes of None -> True; Some _ -> False) && frame-args-lent locals args (cpr-lent-mask w d (length-nat args))) -> case fold-alternatives alternatives ctor (length-nat fclasses) of
+             FoldCase fields body -> if row-guarded body then None else
+               let agg-ty = cpr-agg-type fllvms in
+               let (cpr-sym, demand, call-args, call-llvms) = (case ww-plan w d classes of
+@@ -1351,15 +1353,21 @@ fold-cpr-case hooks definitions locals w value alternatives = case call-spine va
+                       Some flat-args -> (symbol (cat [specialized-name name classes, "#cprww"]), CprWwDemand name classes, flat-args, ww-param-llvms wparams)
+                       None -> (symbol (cat [specialized-name name classes, "#cpr"]), CprDemand name classes, args, value-llvms (w.context) (term-types args)))
+                     None -> (symbol (cat [specialized-name name classes, "#cpr"]), CprDemand name classes, args, value-llvms (w.context) (term-types args))) in
+-              (case hooks.hook-exprs definitions locals (request-demand demand w) call-args of
+-                (evaluated, arg-words) -> case typed-call evaluated agg-ty cpr-sym (typed-values call-llvms arg-words) of
+-                  (called, agg) -> case cpr-emit-extract called agg-ty agg fllvms 0 of
++              -- `#cpr` borrows what its definition's borrow mode lends (cpr-lent-mask); `#cprww` owns.
++              let mask = case demand of
++                    CprDemand _ _ -> cpr-lent-mask w d (length-nat args)
++                    other -> [] in
++              (case (if any-borrowed mask then (eval-borrow-args hooks) definitions locals (request-demand demand w) call-args mask
++                    else (case hooks.hook-exprs definitions locals (request-demand demand w) call-args of (e, v) -> (e, v, []))) of
++                (evaluated, arg-words, post-drops) -> case typed-call evaluated agg-ty cpr-sym (typed-values call-llvms arg-words) of
++                  (called0, agg) -> let called = drop-locals post-drops called0 in case cpr-emit-extract called agg-ty agg fllvms 0 of
+                     (extracted, fwords) -> case hooks.hook-expr definitions (folded-locals locals fields fclasses fwords) extracted body of
+                       (done, result) -> Some (cpr-release-fields fclasses fwords done, result))
+             other -> None
+-          None -> (fold-csr-case hooks) definitions locals w name args classes None (csr-plan w d classes) alternatives
++          Some _ -> None
++          None -> if framed then None else (fold-csr-case hooks) definitions locals w name args classes None (csr-plan w d classes) alternatives
+         None -> None)
+-    None -> case (writer-program w).object of
++    None -> if framed then None else case (writer-program w).object of
+       Some provider -> case class-vector (w.context) actuals of
+         Some classes -> case object-variant name classes provider of
+           Some unit -> case (unit.result-niche, unit.result, class-vector (w.context) (term-types args)) of
+diff --git a/compiler/cinch/runtime-ir/post-pass.cinch b/compiler/cinch/runtime-ir/post-pass.cinch
+index ef936a59c..391109876 100644
+--- a/compiler/cinch/runtime-ir/post-pass.cinch
++++ b/compiler/cinch/runtime-ir/post-pass.cinch
+@@ -48,7 +48,7 @@ import data/hash-map (HashMap)
+ import cinch/runtime-ir/plan (BindingIndex, CallableBindings, DataIndex, ForeignBindings, GlobalOutput, InlinePlan, NoInline, ProgramInfo, RuntimeContext, UnfoldShape, WorkerQueue, Writer, arguments, arity, assemble-ir-module, base, cat, constructor, definition-all-parameters, definition-context, definition-parameters, definition-uses-ev, definition-value-dependencies, demand-key, display-global-name, empty-queue, entry, erased-kind, exposed-worker, field-owner, fresh, function-open, index-data, insn4, insn6, is-val-class, is-wasm-arch, join, line, line-label, list-is-singleton, list-non-empty, list-null, named, nat-to-i64-clamped, pattern-type, program-ownership, program-returns-unique, refuse, render-globals, runtime-givens, runtime-source-class, specialized-name, symbol, target-caps-of-wasm, type-value-size-align, wide-scalar, word-class, WorkerBinding, worker-definition, writer-program, ww-plan)
+ import cinch/runtime-ir/llvm (class-owner, count-line-class-obj, count-line-leaf, immortal-word, instance-binding, is-immortal-enum-type, is-leaf-drop-type, is-published-monomorphic-dict, is-source-dict-name, method-at, method-own-classes, method-reference, request-shape-for, runtime-source-count, same-classes, unsupported)
+ import cinch/runtime-ir/ownership (apply-words, builtin-known, count-line-class, emit-bubble-walk, external-prim-isa-mask, foreign-c-result, foreign-c-type-for, foreign-marshal-one, in-loop-locals, inline-body-shape, lookup-hints, name-listed, program-imported-borrows, typed-call, wide-refusal)
+-import cinch/runtime-ir/array (cpr-plan, analyze-worker, definition-has-non-word, definition-result-llvm, par-prefix, pattern-types, peel-arrows, plain-demand, primitive-worker-isa, value-signature)
++import cinch/runtime-ir/array (analyze-worker, definition-has-non-word, definition-result-llvm, par-prefix, pattern-types, peel-arrows, plain-demand, primitive-worker-isa, value-signature)
+ import cinch/runtime-ir/foreign (csr-plan, version-present, with-versions)
+ import cinch/runtime-ir/alloc (closure, demand-worker, foreign-pointer-check, foreign-result-word, match-fields-for, match-parameters-for, request-demand, runtime-source-worker, static-closure-with)
+ import cinch/runtime-ir/expr (apply-terms-class, expression)
+@@ -1574,7 +1574,6 @@ def-frame-borrow-unsafe w0 d =
+   || (case definition-context d [] w0 of
+         None -> True
+         Some ctx -> definition-has-non-word ctx d (pattern-types (definition-parameters d)))
+-  || (case cpr-plan w0 d [] of Some _ -> True; None -> False)
+   || (case csr-plan w0 d [] of Some _ -> True; None -> False)
+   || (case ww-plan w0 d [] of Some _ -> True; None -> False)
+ 
+diff --git a/compiler/cinch/runtime-ir/tail.cinch b/compiler/cinch/runtime-ir/tail.cinch
+index d1f521efd..27bcf0be7 100644
+--- a/compiler/cinch/runtime-ir/tail.cinch
++++ b/compiler/cinch/runtime-ir/tail.cinch
+@@ -20,12 +20,14 @@ import cinch/report
+ import cinch/runtime-ir/accumulator (accumulator-loop)
+ import cinch/runtime-ir/alloc (
+   allocate-typed, bundled-let, closure-with, demand-worker, emit-memcmp-eq, fuse-scoped-arity,
+-  fuse-scoped-call, match-fields-for, register-site, request-demand, simple-word-let,
++  eval-borrow-args, fuse-scoped-call, match-fields-for, register-site, request-demand, simple-word-let,
+   specialize-local
+ )
+ import cinch/runtime-ir/array (
+   TrmcStep, allocate-trmc-slots, allocate-typed-loop-args, args-have-frame-borrowed, call-fastcc,
+-  capture-roots, capture-types, capture-values, captured-bindings, cpr-agg-type, cpr-emit-insert,
++  frame-args-lent,
++  borrowed-parameter-roots, capture-roots, capture-types, capture-values, captured-bindings,
++  cpr-agg-type, cpr-emit-insert, cpr-lent-mask,
+   cpr-plan, def-isa-mask, definition-has-non-word, definition-result-llvm, definition-sret-result,
+   ev-bound-pairs, ev-opening-rigid-pairs, ev-root-pairs, ev-subst-clauses, function-hints,
+   function-is-multiversion, llvm-hint, load-typed-loop-args, niche-owner-ctor, parameter-roots,
+@@ -620,7 +622,7 @@ cpr-worker definitions name classes w = case worker-definition name w of
+             (CoreClause at patterns body) : rest ->
+               let parameters = runtime-parameters patterns
+                   types = pattern-types parameters
+-                  roots = parameter-roots parameters 0
++                  roots = borrowed-parameter-roots parameters 0 (cpr-lent-mask scoped d (length-nat parameters))
+                   prefix = self-binding scoped d classes
+                   agg-ty = cpr-agg-type fllvms
+                   cpr-name = cat [specialized-name name classes, "#cpr"]
+@@ -688,7 +690,36 @@ cpr-result definitions ctor fllvms agg-ty locals roots w failed input = let term
+           let dropped = drop-locals roots evaluated in
+           case cpr-emit-insert dropped agg-ty "poison" (typed-values fllvms vals) 0 of
+             (built, agg) -> insn4 (runtime-source-result built term cname agg-ty agg None args vals) "  ret " agg-ty " " agg
+-    other -> line (refuse w (Span 0 0 1 1) "CPR worker leaf disagrees with product constructor") "  unreachable"
++    other -> case cpr-tail-call definitions agg-ty locals roots w term of
++      Some done -> done
++      None -> line (refuse w (Span 0 0 1 1) "CPR worker leaf disagrees with product constructor") "  unreachable"
++-- | A saturated call in a CPR worker's tail whose callee's CPR worker returns the same
++-- aggregate (the scan admits only the definition's own call): the callee's aggregate is
++-- this worker's result, so the product stays in registers across the recursion.
++cpr-tail-call: list/List CoreDefinition -> String -> list/List Local -> list/List Local -> Writer -> CoreTerm -> Option Writer
++cpr-tail-call definitions agg-ty locals roots w term = case call-spine term [] of
++  Some (name, actuals, args) -> case worker-binding name w of
++    Some (WorkerBinding d uses-ev _) | not uses-ev && length-nat args == length-nat (definition-parameters d) ->
++      (case source-scheme-classes (w.context) (scheme-params (d.scheme)) actuals of
++        Some classes -> case cpr-plan w d classes of
++          Some (ctor, field-classes, llvms) | cpr-agg-type llvms == agg-ty ->
++            let callee = symbol (cat [specialized-name name classes, "#cpr"])
++                arg-llvms = value-llvms (w.context) (term-types args)
++                mask = cpr-lent-mask w d (length-nat args)
++                planned = request-demand (CprDemand name classes) w
++            in if any-borrowed mask then
++              -- A lent argument stays alive across the call, so this worker's roots and the
++              -- call's own temporaries are released after it, not before.
++              (case eval-borrow-args (expr-hooks ()) definitions locals planned args mask of
++                (evaluated, vals, post-drops) -> case typed-call evaluated agg-ty callee (typed-values arg-llvms vals) of
++                  (called, agg) -> Some (insn4 (drop-locals roots (drop-locals post-drops called)) "  ret " agg-ty " " agg))
++            else (case expressions definitions locals planned args of
++              (evaluated, vals) -> case typed-call (drop-locals roots evaluated) agg-ty callee (typed-values arg-llvms vals) of
++                (called, agg) -> Some (insn4 called "  ret " agg-ty " " agg))
++          other -> None
++        None -> None)
++    other -> None
++  None -> None
+ -- Evaluate projection before resetting the cell. The match has already
+ -- loaded its scalar field, so the projection and let bindings own no roots.
+ pair-return: list/List CoreDefinition -> list/List Local -> list/List Local -> Writer -> UType -> String -> CorePattern -> CoreTerm -> Option Writer
+@@ -987,22 +1018,27 @@ product-pattern pattern = case pattern of
+ tail-fold-result-case: list/List CoreDefinition -> list/List Local -> list/List Local -> TailContext -> Writer -> String -> CoreTerm -> CoreTerm -> Option Writer
+ tail-fold-result-case definitions locals roots context w failed value alternatives =
+   case call-spine value [] of
+-    Some (name, actuals, args) -> if args-have-frame-borrowed locals args then None else case worker-binding name w of
++    Some (name, actuals, args) -> let framed = args-have-frame-borrowed locals args in case worker-binding name w of
+       Some (WorkerBinding d uses-ev _) | length-nat args == length-nat (definition-parameters d) ->
+         (case source-scheme-classes (w.context) (scheme-params (d.scheme)) actuals of
+-          Some classes -> case csr-plan w d classes of
++          -- A frame-allocated argument reaches only a `#cpr` parameter its definition borrows.
++          Some classes -> if framed && not (frame-args-lent locals args (cpr-lent-mask w d (length-nat args))) then None else case csr-plan w d classes of
++            Some _ | framed -> None
+             None -> case alternatives of
+               CAlternative _ pattern alt-body (CAlternativesEnd _) | product-pattern pattern && not (row-guarded alt-body || uses-ev) ->
+                 (case cpr-plan w d classes of
+                   Some (ctor, field-classes, llvms) -> case fold-alternatives alternatives ctor (length-nat field-classes) of
+                     FoldCase fields body ->
+-                      let (moved, remaining) = move-cpr-inputs locals roots args alternatives in
++                      let mask = cpr-lent-mask w d (length-nat args) in
++                      let (moved, remaining) = if any-borrowed mask then (locals, roots) else move-cpr-inputs locals roots args alternatives in
+                       let agg-ty = cpr-agg-type llvms
+                           callee = symbol (cat [specialized-name name classes, "#cpr"])
+                           arg-llvms = value-llvms (w.context) (term-types args)
+-                      in (case expressions definitions moved (request-demand (CprDemand name classes) w) args of
+-                        (evaluated, vals) -> case typed-call evaluated agg-ty callee (typed-values arg-llvms vals) of
+-                          (called, agg) -> case cpr-emit-extract called agg-ty agg llvms 0 of
++                          planned = request-demand (CprDemand name classes) w
++                      in (case (if any-borrowed mask then eval-borrow-args (expr-hooks ()) definitions moved planned args mask
++                            else (case expressions definitions moved planned args of (e, v) -> (e, v, []))) of
++                        (evaluated, vals, post-drops) -> case typed-call evaluated agg-ty callee (typed-values arg-llvms vals) of
++                          (called, agg) -> case cpr-emit-extract (drop-locals post-drops called) agg-ty agg llvms 0 of
+                             (ready, words) -> Some (tail-result definitions (fold-field-locals fields words <> moved) (fold-field-roots fields field-classes words <> remaining) context ready failed body))
+                     other -> None
+                   None -> None)
+-- 
+2.53.0
+

@@ -1,12 +1,12 @@
 Subject: [PATCH] check: a wrapping I64 step by a literal reads as exact where the facts keep it in range
 
-`bytes-load-le32-at` states its precondition in `I64` terms,
-`i + 4 <= bytes-len-i64 b`, and the obvious guard is `I64` too:
+`load-le32-at` states its precondition in `I64` terms,
+`i + 4 <= len-i64 b`, and the obvious guard is `I64` too:
 `if 0 <= i && i <= wrapping-sub-i64 n 4`. The seed refused it: a
 branch fact over a machine integer may not use `+` or `-` (which wrap),
 and the `wrapping-` steps that compile are read as opaque calls, so the
 guard said nothing about `n - 4`. The standard library goes through
-`Nat` instead (`nat-from-i64 i <= n - 4`).
+`Nat` instead (`nat/from-i64 i <= n - 4`).
 
 A comparison's operands are now read through `fact_index`: a base
 `wrapping-add-i64` or `wrapping-sub-i64` (`prim/machine`) by an integer
@@ -26,7 +26,7 @@ The commit beside this one reads the same steps in the self-hosted
 checker; both give the same answers, which the cases in
 `seed/tests/cinch/wrapping_step_bounds` hold on each. Accepted, each refused before: `0 <= i && i <= wrapping-sub-i64 n 4`,
 with or without `4 <= n`, and `0 <= i && i < 2147483648 &&
-wrapping-add-i64 i 4 <= n`, before `bytes-load-le32-at b i`. Refused:
+wrapping-add-i64 i 4 <= n`, before `load-le32-at b i`. Refused:
 `0 <= i && wrapping-add-i64 i 4 <= n`, whose sum can wrap;
 `i <= wrapping-sub-i64 n 3`; `i <= wrapping-sub-i64 n
 (-9223372036854775807)`, which wraps; the bound without `0 <= i`. A
@@ -65,7 +65,7 @@ bound held in a `let` is not read through, on either compiler.
 +    /// A comparison against an exact wrapping difference by a literal,
 +    /// stated with the literal added on the other side: `x <= n - 4` is
 +    /// `x + 4 <= n`, the same statement over the integers, in the form a
-+    /// precondition states (`i + 4 <= bytes-len-i64 b`). The difference
++    /// precondition states (`i + 4 <= len-i64 b`). The difference
 +    /// reader treats arithmetic over a machine integer as one term, so only
 +    /// that form meets the obligation.
 +    fn difference_as_sum(&self, env: &Env, lhs: &ast::Term, rhs: &ast::Term, li: ITerm, ri: ITerm) -> (ITerm, ITerm) {

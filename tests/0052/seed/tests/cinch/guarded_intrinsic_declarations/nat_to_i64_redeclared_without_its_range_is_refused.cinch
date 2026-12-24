@@ -1,4 +1,4 @@
--- expect: refuse "must state the precondition the base library gives it"
+-- expect: refuse "requires its complete canonical guard"
 -- `nat/to-i64` declared again without its range would let a call reach the runtime's compiler-bug trap.
 import data/core
 import data/machine

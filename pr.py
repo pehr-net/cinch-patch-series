@@ -37,17 +37,24 @@ gate, so Stage 3 sees the item's library rather than main's; the same for every
 `seed/tests/*.rs` it adds or changes, where a suite passes when the item fails no test that
 plain upstream passes, on the seed and on Stage 3 alike (SUITES_GATE; the tests failing on both
 are named); an item that changes `tools/cinch-bootstrap` runs that crate's `cargo test --lib`;
+the series' refusal corpus, `refuse/`, goes through the same Stage 3 runner, every case but
+those whose `-- needs:` line names another item, so a refusal a build should make and does not
+fails the check;
 --lib adds the seed's `cargo test --lib`, and each --seed-test NAME one of the seed's existing test files, both in release, since a debug test
 binary carries the whole compiler unoptimised and runs for most of an hour.
 Each gate prints its wall time. On success the branch is written as a git bundle to
 target/pr-bundles/N.bundle (the product, a few kilobytes). However the check ends, the tree's
-build outputs are removed (working state, several gigabytes); upstream's `cache gc` keeps
-the shared build cache under 6 GiB; and it refuses to start with less than 12 GB free.
-A check holds its lane's lock (work/pr-input-LANE.lock) from before it sends the item until
-the bundle is written; a second check in the same lane refuses at once, naming the holder, and
-exits 75. Gate logs are the lane's own, in target/pr-logs-LANE. The check runs as the
-lane's own unit, so the runner's infra/stop.py lists and stops it, and the
-lock ends with it.
+build outputs are removed (working state, several gigabytes), after a check that ends with the
+shared build cache over its cap has swept it with upstream's `cache gc`, taking its turn at the
+cache's gate (the runner's sandbox.CACHE_SWEEP); and it refuses to start with less than 12 GB
+free.
+A check's unit holds its lane's lock (work/pr-lane-LANE.lock) from before it touches the
+lane's input until the bundle is written; a second check in the same lane refuses at once,
+naming the holder, and exits 75. The item reaches the VM in an inbox of the run's own
+(work/pr-input-in-RUN-LANE), moved into the lane's input once the lock is held. Gate logs are
+the lane's own, in target/pr-logs-LANE. The check runs as the lane's own unit, which writes to
+a log its client follows (target/unit-logs-LANE), so a cut ssh session leaves it running; the
+runner's infra/stop.py lists and stops it, and the lock ends with it.
 The commits a check makes carry the committer date of the item's last series commit (its
 patches and tests), so rechecking an unchanged item on the same upstream base gives the same
 hash; an item with uncommitted changes gets the check's own clock, and the check says so.
@@ -61,8 +68,9 @@ take copies that bundle here and fetches it into conf.PR['fork'] as branch pr/N.
 is pushed: pushing makes it public, a decision taken item by item."""
 import argparse
 import io
-import re
 import os
+import re
+import secrets
 import shlex
 import socket
 import subprocess
@@ -81,7 +89,7 @@ def runner():
     """Import the runner's modules from $CINCH_SERIES_RUNNER/infra into this module, and the
     places on the VM that follow from its sandbox. Only check and take need them, so the item
     logic and its tests run without a runner."""
-    global conf, hosts, sandbox, stage3, TREE, INPUT, BUNDLES  # noqa: PLW0603
+    global conf, hosts, sandbox, stage3, TREE, INPUT, LANE_LOCK, BUNDLES  # noqa: PLW0603
     root = os.environ.get(RUNNER)
     if not root:
         sys.exit(f'{RUNNER}: set it to the runner checkout whose infra/ holds hosts.py, sandbox.py, stage3.py and conf.py')
@@ -94,29 +102,40 @@ def runner():
     # checks from different lanes on one machine never share files. Two checks from one lane still do.
     TREE = f'{sandbox.WORK}/cinch-pr{sandbox.LANE}'
     INPUT = f'{sandbox.WORK}/pr-input{sandbox.LANE}'
+    LANE_LOCK = f'{sandbox.WORK}/pr-lane{sandbox.LANE}.lock'
     BUNDLES = f'{sandbox.TARGET}/pr-bundles{sandbox.LANE}'
 
-# A check holds its lane's lock on the VM from before it writes the lane's input until its bundle
-# is written (the run line returns), so a second check in the same lane can never replace the
-# first one's input or tree. The second refuses at once, naming the holder, rather than wait an
-# hour unseen; BUSY is its exit status. The lock is fd 7 of the shell that runs PUT and RUN, so
-# it ends with that shell: when the check ends, or when the workstation's ssh is cut.
+# A check's own unit holds its lane's lock (the runner's sandbox.unit `lock`, LANE_LOCK) from
+# before it touches the lane's input or tree until its bundle is written, so a second check in
+# the same lane can never replace the first one's. The second refuses at once, naming the holder,
+# rather than wait an hour unseen; BUSY is its exit status. The item reaches the VM in an inbox
+# of the run's own, which the unit moves into INPUT once it holds the lock. The unit writes to a
+# log its client follows, so a cut ssh session leaves it running, still holding the lock. The unit
+# runs as cinch and creates the lock itself. A pr-input-LANE.lock beside INPUT is no lock of
+# pr.py's (it may be root's and closed to cinch); the runner's sweep removes it.
 BUSY = 75
-GUARD = """exec 7>>{LOCK}
-if ! flock -n 7; then
-  echo "busy: a check already holds this lane: $(cat {LOCK}.holder 2>/dev/null || echo 'unknown holder')"
-  exit {BUSY}
-fi
-printf '%s\\n' {HOLDER} > {LOCK}.holder
-{PUT}
-{RUN}"""
 
 
-def guarded(lock, holder, put, run):
-    """GUARD's shell text: take `lock` (refusing if it is held), name `holder` beside it, run
-    `put` (which reads the item from stdin) and then `run`, holding the lock until `run` ends."""
-    return GUARD.format(LOCK=shlex.quote(lock), HOLDER=shlex.quote(holder), BUSY=BUSY,
-                        PUT=f'{put} || {{ echo "could not send the item"; exit 1; }}', RUN=run)
+def with_cache(template, sandbox_, stage3_):
+    """`template` with the runner's cache take and sweep in place of @TAKE@ and @SWEEP@."""
+    sweep = sandbox_.CACHE_SWEEP.replace('{WAIT_S}', str(stage3_.CACHE_WAIT_S)).replace(
+        '{GC}', '(cd {TREE} && tooling/bootstrap.sh cache gc --max-gb {CACHE_GB} | tail -n 1)')
+    return template.replace('@TAKE@', sandbox_.CACHE_TAKE).replace('@SWEEP@', sweep)
+
+
+def sent(inbox):
+    """Shell text that writes the item, a tar on stdin, into `inbox`, or removes it and stops."""
+    q = shlex.quote(inbox)
+    return (f'install -d -o cinch -g cinch {q} && sudo -u cinch tar -xz --no-same-owner -C {q} '
+            f'|| {{ rm -rf {q}; echo "could not send the item"; exit 1; }}')
+
+
+def check_line(unit, inbox, holder, script):
+    """The line a check runs as root on the VM: the item into `inbox`, then the lane's own unit
+    (`unit`, the runner's sandbox.unit), which takes the lane's lock exclusive and only then
+    replaces INPUT with the inbox."""
+    take = f'rm -rf {INPUT} && mv {shlex.quote(inbox)} {INPUT}\n'
+    return sent(inbox) + '\n' + unit(sandbox.BUILD, take + script, owned=True, lock=(LANE_LOCK, 'x', holder))
 
 
 def seed(stage3, stack, rev):
@@ -137,7 +156,10 @@ def seed(stage3, stack, rev):
 # built only when the item's run has a failure, from a worktree of the base beside the check's
 # tree sharing its target directory: on the seed by cargo test, on Stage 3 by the base's own
 # run-stage-targets.sh with the plain Stage 3 SEED as its compiler. Base revisions untouched for
-# 14 days are removed. The tests failing on both are reported by name.
+# 14 days are removed. The tests failing on both are reported by name. Each suite's whole output
+# is kept in {LOGS}/suite-KIND-SUITE.log, the Stage 3 one copied out of the build tree the check
+# removes, so a failing test's own lines can be read after the check ends; a check replaces the
+# logs of the suites it runs.
 SUITES_GATE = """BASES={WORK}/pr-base-suites
 failed_tests() {{
   grep -E '^test .+ \\.\\.\\. FAILED$' "$1" | sed -E 's/^test (.+) \\.\\.\\. FAILED$/\\1/' | LC_ALL=C sort -u
@@ -186,21 +208,29 @@ judge() {{
 }}
 suites() {{
   for t in $SUITES; do
-    cargo test --offline --manifest-path seed/Cargo.toml --test $t > {LOGS}/suite-$t.log 2>&1 || true
-    judge seed $t {LOGS}/suite-$t.log || return 1
+    rm -f {LOGS}/suite-seed-$t.log*
+    cargo test --offline --manifest-path seed/Cargo.toml --test $t > {LOGS}/suite-seed-$t.log 2>&1 || true
+    judge seed $t {LOGS}/suite-seed-$t.log || return 1
   done
 }}
 suites3() {{
   rm -rf $STO
   tooling/run-stage-targets.sh --stage 3 --out $STO --jobs 3 ${{LIBART:+--library-artifact $LIBART}} $SUITES || true
   for t in $SUITES; do
-    judge stage3 $t $STO/$t.log || return 1
+    rm -f {LOGS}/suite-stage3-$t.log*
+    [ ! -f $STO/$t.log ] || cp $STO/$t.log {LOGS}/suite-stage3-$t.log
+    judge stage3 $t {LOGS}/suite-stage3-$t.log || return 1
   done
 }}
 """
 CHECK = """set -e
 G="git -c safe.directory=*"
-trap 'rm -rf {TREE}/build {TREE}/seed/target {TREE}/tools/*/target {TREE}-base' EXIT
+# The shared build cache's sweep (the runner's sandbox.CACHE_SWEEP), run as the check ends,
+# however it ends, before its tree's build outputs go.
+sweep_cache() {{
+@SWEEP@
+}}
+trap 'sweep_cache || true; rm -rf {TREE}/build {TREE}/seed/target {TREE}/tools/*/target {TREE}-base' EXIT
 BASE=$($G -C {WATCH} rev-parse --verify 'origin/main^{{commit}}')
 rm -rf {TREE}
 $G clone -q --shared --no-checkout {WATCH} {TREE}
@@ -234,14 +264,11 @@ export CINCH_SHARED_CACHE={CACHE} CINCH_HEAP_LIMIT=2G CINCH_CARGO_JOBS=3 CARGO_N
 # The seed's test builds carry the whole compiler: without debug info and incremental state
 # they take a fraction of the disk.
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
-# The shared build cache is a cache: upstream's own gc keeps it under 6 GiB, whole entries,
-# least recently used first, active pins kept. It runs only while no Stage 3 build or other
-# check holds the cache (an entry it evicts, a PGO profile, may be in use); the check then
-# holds the cache shared until it ends.
-exec 9>{CACHE}.lock
-if flock -x -n 9; then tooling/bootstrap.sh cache gc --max-gb 6 | tail -n 1
-else echo "cache gc left to a later run: a build is using {CACHE}"; fi
-flock -s 9
+# The shared build cache is a cache: upstream's own gc keeps it under its cap, whole entries,
+# least recently used first, active pins kept. The check holds it shared until it ends
+# (the runner's sandbox.CACHE_TAKE), so no sweep evicts an entry it may read, and sweeps it as
+# it ends when it is over its cap, taking its turn at the cache's gate.
+@TAKE@
 free=$(df --output=avail -BG {WORK} | tail -1 | tr -dc 0-9)
 [ "${{free:-0}}" -ge 12 ] || {{ echo "FAIL disk: {WORK} has ${{free:-no}} GB free, a check needs 12"; exit 1; }}
 mkdir -p {LOGS}
@@ -289,6 +316,23 @@ corpus3() {{
 if [ -n "$SUITES" ] && [ "$($G rev-parse --verify -q "$PIN^{{commit}}")" != "$BASE" ]; then
   echo "note: Stage 3 base results come from the pin's plain Stage 3 ($($G rev-parse --short "$PIN" 2>/dev/null || echo $PIN)) with the tests of base $($G rev-parse --short $BASE)"
 fi
+# The series' refusal corpus (refuse/): each case this item's build can be held to, through
+# the same runner, measuring the item's commit with the one copied case beside it. A case naming
+# another item on its `-- needs:` line waits for that item.
+refuse3() {{
+  d=seed/tests/cinch/series_refuse
+  for c in $(find {INPUT}/refuse -name '*.cinch' | sort); do
+    needs=$(grep -m1 '^-- needs:' $c | sed 's/^-- needs://')
+    other=""; for k in $needs; do [ "$k" = "$N" ] || other="$other $k"; done
+    [ -z "$other" ] || {{ echo "case $c awaits$other"; continue; }}
+    rm -rf $d $STO; mkdir -p $d; cp $c $d/
+    CINCH_CORPUS_CASE={TREE}/$d/$(basename $c) tooling/run-stage-targets.sh --allow-dirty --stage 3 --out $STO --jobs 3 ${{LIBART:+--library-artifact $LIBART}} --filter one_corpus_case cinch_corpus \
+      || {{ tail -n 40 $STO/cinch_corpus.log; rm -rf $d; echo "case $c failed"; return 1; }}
+    echo "case $c held"
+  done
+  rm -rf $d
+}}
+[ -d {INPUT}/refuse ] && gate refuse-stage3 refuse3
 [ -z "$SUITES" ] || gate suites-stage3 suites3
 [ -z "$SUITES" ] || grep -h "failing on the base too" {LOGS}/suites-stage3.log || true
 [ "$LIB" = 1 ] && gate seed-lib cargo test --offline --release --manifest-path seed/Cargo.toml --lib
@@ -372,6 +416,7 @@ def pack(patches, tests):
             info = tarfile.TarInfo(f'messages/{stem}.txt')
             info.size = len(data)
             tar.addfile(info, io.BytesIO(data))
+        tar.add(REPO / 'refuse', 'refuse', filter=lambda t: t if t.isdir() or t.name.endswith('.cinch') else None)
         if tests.is_dir():
             tar.add(tests, 'tests/tree', filter=lambda t: None if t.name.endswith('MESSAGE') else t)
             data = with_trailer((tests / 'MESSAGE').read_text()).encode()
@@ -428,17 +473,20 @@ def main():
         payload, branch = pack(patches, tests), ''
         date = item_date(patches, tests)
         print('date:', date or "none fixed: the item has uncommitted changes, so this check's commits will not be reproduced")
-    put = f'rm -rf {INPUT} && install -d -o cinch -g cinch {INPUT} && sudo -u cinch tar -xz --no-same-owner -C {INPUT}'
+    inbox = f'{sandbox.WORK}/pr-input-in-{os.getpid()}{secrets.token_hex(2)}{sandbox.LANE}'
     author, email = conf.PR['author']
     compiler = seed(stage3, stack, conf.CINCH['commit'])
     print('seed:', compiler)
-    script = CHECK.format(TREE=TREE, WATCH=stage3.WATCH, INPUT=INPUT, CACHE=stage3.CACHE, LOGS=f'{sandbox.TARGET}/pr-logs{sandbox.LANE}',
+    script = with_cache(CHECK, sandbox, stage3).format(
+                          CACHE_GB=stage3.CACHE_GB, TREE=TREE, WATCH=stage3.WATCH, INPUT=INPUT, CACHE=stage3.CACHE, LOGS=f'{sandbox.TARGET}/pr-logs{sandbox.LANE}',
                           BUNDLES=BUNDLES, WORK=sandbox.WORK, SEED=compiler)
     head = f'N={n}\nSEEDTESTS={shlex.quote(" ".join(args.seed_test))}\nLIB={int(args.lib)}\nDOCS={int(n.startswith("d"))}\nAUTHOR={shlex.quote(author)}\nEMAIL={shlex.quote(email)}\nBRANCH={shlex.quote(branch)}\nDATE={shlex.quote(date)}\nPIN={shlex.quote(conf.CINCH['commit'])}\n'
     holder = (f'pr.py check {n} from {socket.gethostname()}:{REPO}, pid {os.getpid()}, '
               f'since {time.strftime("%Y-%m-%d %H:%M:%S %Z")}')
-    line = guarded(f'{INPUT}.lock', holder, put, sandbox.unit(sandbox.BUILD, head + script, owned=True))
+    line = check_line(sandbox.unit, inbox, holder, head + script)
     code = hosts.ssh(stack, 'sudo bash -c ' + shlex.quote(line), input=payload).returncode
+    if code == BUSY:
+        hosts.ssh(stack, f'sudo rm -rf {shlex.quote(inbox)}')
     sys.exit(code)
 
 

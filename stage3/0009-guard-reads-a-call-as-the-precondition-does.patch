@@ -21,10 +21,12 @@ Checked with a region-indexed and a plain `Box`: `if 2 < len b` and
 `if 0 <= i && i < len b` before `get b i` are accepted; an unguarded
 call, `get b 3` under `2 < len b`, a guard on another box, on another
 function, in the wrong direction, or in the else branch are refused.
-
+---
+diff --git a/compiler/cinch/core/reduce.cinch b/compiler/cinch/core/reduce.cinch
+index ef18b0d03..9acedb16b 100644
 --- a/compiler/cinch/core/reduce.cinch
 +++ b/compiler/cinch/core/reduce.cinch
-@@ -327,7 +327,7 @@
+@@ -505,7 +505,7 @@ ordinary-arithmetic gamma facts term = case term of
        (case actual-index gamma facts input of Some value -> byte-observation-reading gamma value; None -> None)
      else if string-length-function ty function symbol role then
        (case actual-index gamma facts input of Some value -> string-length-reading gamma value; None -> None)
@@ -33,7 +35,7 @@ function, in the wrong direction, or in the else branch are refused.
    CRefine s ty evidence body -> if certified-refinement gamma facts ty evidence body then core-arithmetic gamma facts body else None
    CRefineProof s ty witness body -> if scoped-refinement-proof gamma facts ty witness body then core-arithmetic gamma facts body else None
    CForget s ty body -> if forgotten gamma facts ty body then (case body of
-@@ -360,13 +360,13 @@
+@@ -538,13 +538,13 @@ ordinary-arithmetic gamma facts term = case term of
          Some b -> Some (if op == "+" then APlus a b else if op == "*" then ATimes a b else AMinus a b)
          None -> None
        None -> None
@@ -49,14 +51,14 @@ function, in the wrong direction, or in the else branch are refused.
    CLet sp ty id name sc rhs body ->
      if pure-let-for-reading gamma facts id sc rhs then
        let claim = scoped-core-let-fact gamma facts id sc rhs in
-@@ -2526,6 +2526,33 @@
+@@ -2704,6 +2704,33 @@ core-strict-functional-term fuel gamma visiting term = if fuel == 0 || not (core
    CRefineProof sp ty certificate body -> core-strict-functional-term (fuel - 1) gamma visiting body
    CDischarge sp ty evidence explicit body -> core-strict-functional-term (fuel - 1) gamma visiting body
    other -> False
 +-- | A call's value in arithmetic: its refinement's equality when its type is
 +-- refined, else the opaque application a precondition holds for the same call,
 +-- so a branch on `i < len b` is evidence for an obligation `i < len b`.
-+call-reading: ProofScope -> List Proposition -> UType -> CoreTerm -> Option Arithmetic
++call-reading: ProofScope -> list/List Proposition -> UType -> CoreTerm -> Option Arithmetic
 +call-reading gamma facts ty term = case pure-refined-call-reading gamma facts ty term of
 +  Some value -> Some value
 +  None -> case guard-call-index gamma facts term of
@@ -69,7 +71,7 @@ function, in the wrong direction, or in the else branch are refused.
 +-- body, and the solver compares it as an uninterpreted application. Type
 +-- arguments at the use (a region) do not enter the index, as they do not in
 +-- the predicate.
-+guard-call-index: ProofScope -> List Proposition -> CoreTerm -> Option UType
++guard-call-index: ProofScope -> list/List Proposition -> CoreTerm -> Option UType
 +guard-call-index gamma facts term = if not (contract-equal (core-effects term) (URow UEnd) && core-application-chain gamma facts term && proof-term gamma facts term && integer-index-carrier (numeric-carrier-view (core-type term))) then None else
 +  case structural-core-spine (structural-core-undischarged term) [] of
 +    (CUse sp function (GlobalSymbol name) role actuals, inputs) -> if role /= "value" then None else
@@ -80,6 +82,6 @@ function, in the wrong direction, or in the else branch are refused.
 +          if typed-index-admissible index then Some index else None
 +        other -> None)
 +    other -> None
- scoped-opaque-call-reading: ProofScope -> List Proposition -> CoreTerm -> Option Arithmetic
+ scoped-opaque-call-reading: ProofScope -> list/List Proposition -> CoreTerm -> Option Arithmetic
  scoped-opaque-call-reading gamma facts term = if not (contract-equal (core-effects term) (URow UEnd) && core-application-chain gamma facts term && proof-term gamma facts term && integer-index-carrier (numeric-carrier-view (core-type term))) then None else
    case structural-core-spine (structural-core-undischarged term) [] of

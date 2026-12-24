@@ -1,0 +1,8 @@
+tests: a FixedArray index is proved below the length on both compilers
+
+Eight cases in fixed_array_index. An index the program has not bounded is
+refused for each accessor: fixedArrayGet, fixedArraySet, fixedArrayRef and
+fixedArrayMut, and a read under `i <= 4` on a four-element array. The
+edge of what is accepted: literals 0 and 3 run, literal 4 is refused, and
+an index bounded by the caller's precondition `(i < 4) =>` runs at 3. Each
+holds on the seed and on Stage 3.
