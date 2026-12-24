@@ -92,7 +92,8 @@ fn a_bytes_store_does_not_alias_its_kind_check() {
     let store_tag = tbaa_of(store).unwrap_or_else(|| panic!("an untagged payload store: {store}\n{body}"));
     assert_ne!(header_tag, store_tag, "{body}");
     // Where the module tags its other header-word loads (the reference count's), the kind check
-    // uses the same tag: a tag of its own would not alias their stores either.
-    let others = header_load_tags(&ir, "bytesStoreLe64At");
+    // uses the same tag: a tag of its own would not alias their stores either. Every Bytes access
+    // shares the kind check, so none of their wrappers is read as another header access.
+    let others = header_load_tags(&ir, "runtime.bytes");
     assert!(others.is_empty() || others.contains(&header_tag), "{header_tag} is not among {others:?}");
 }
