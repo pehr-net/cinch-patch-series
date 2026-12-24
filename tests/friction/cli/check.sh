@@ -10,13 +10,16 @@ cinch=$stage/cinch
 here=$(cd "$(dirname "$0")" && pwd)
 W=${PORT_CACHE:-$PWD}/friction-cli; rm -rf "$W"; mkdir -p "$W"; cd "$W" || exit 2
 say() { printf '%-3s %-7s %s\n' "$1" "$2" "$3"; }
-runtime=$(find "$stage/.." -path '*library-runtime*' -name 'libcinch*.a' 2>/dev/null | head -1)
+# The runtime archive Stage 3's build links, as base-objects.json names it. Stage 3's build
+# writes its refusal to PREFIX.ll.diagnostics, not to its output.
+runtime=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["runtime_archive"])' "$stage/base-objects.json" 2>/dev/null)
 
 # 10: the installed compiler builds a program whose entry imports a module beside it.
 mkdir -p t10
 printf 'import data/core\n\nexport seven\n\nseven: Int\nseven = 7\n' > t10/lib.cinch
 printf 'import data/core\nimport lib\n\nmain: Int\nmain = seven\n' > t10/main.cinch
 out=$(cd t10 && "$cinch" --interfaces "$stage/base.cpk" --objects "$stage/base-objects.json" build "$runtime" prog ./main.cinch 2>&1); code=$?
+out="$out$(cat t10/prog.ll.diagnostics 2>/dev/null)"
 if [ $code -eq 0 ]; then say 10 fixed "a sibling module resolved"
 elif echo "$out" | grep -q "missing source module or checked interface"; then say 10 open "$(echo "$out" | grep -m1 'missing source module')"
 else say 10 unclear "exit $code, runtime ${runtime:-not found}: $(echo "$out" | tail -1)"; fi
@@ -29,10 +32,12 @@ elif echo "$out" | grep -q "sub-of"; then say 11 fixed "$(echo "$out" | grep -m1
 elif echo "$out" | grep -q "symbols collide"; then say 11 open "$(echo "$out" | grep -m1 'symbols collide')"
 else say 11 unclear "exit $code: $(echo "$out" | tail -1)"; fi
 
-# 27: `cinch build --shared`, which reference/01 and 15 document, exists on Stage 3.
+# 27: `cinch build --shared`, which reference/01 and 15 document, exists on Stage 3. Its
+# `-C shared` spelling is parsed and dropped: the build still asks for `main`.
 out=$(cd t10 && "$cinch" --interfaces "$stage/base.cpk" --objects "$stage/base-objects.json" build --shared "$runtime" lib ./lib.cinch 2>&1); code=$?
+c=$(cd t10 && "$cinch" --interfaces "$stage/base.cpk" --objects "$stage/base-objects.json" -C shared build "$runtime" libc ./lib.cinch >/dev/null 2>&1; echo "-C shared exit $?: $(cat libc.ll.diagnostics 2>/dev/null | head -1)")
 if [ $code -eq 0 ]; then say 27 fixed "build --shared accepted"
-else say 27 open "exit $code: $(echo "$out" | tail -1)"; fi
+else say 27 open "build --shared exit $code: ${out:-no message}; $c"; fi
 
 # 28: the library object carries absolute relocations in .text (R_X86_64_64).
 obj=$(find "$stage/.." -path '*library-provider*' -name '*.o' -size +1M 2>/dev/null | head -1)

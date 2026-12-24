@@ -1,4 +1,4 @@
--- expect: check
+-- expect: run 0
 -- Declared again with exactly the bound data/bytes gives it, the access checks where its bound is proved.
 import data/core
 import data/bytes

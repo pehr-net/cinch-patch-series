@@ -1,0 +1,9 @@
+-- expect: run 71
+-- Declared again without data/bytes' 0 to 255 value range, a stored 300 passes the declaration and the runtime's own test traps it.
+import data/core
+import data/bytes
+
+foreign import ccall "cinch.runtime.bytesSet" raw-set: (i < len b) => (b: Bytes) -> (i: Nat) -> Nat -> Unit
+
+main: Int
+main = let b = new 4 in if 0 < len b then (let written = raw-set b 0 300 in 0) else 1

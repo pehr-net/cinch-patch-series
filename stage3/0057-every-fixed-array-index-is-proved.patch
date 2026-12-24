@@ -1,0 +1,95 @@
+Subject: [PATCH] Prove every FixedArray index is below the array's length
+
+`fixedArrayGet`, `fixedArraySet`, `fixedArrayRef` and `fixedArrayMut`
+checked a literal index against the array's length and any other index
+only for its type. Core re-typing does not read the index, and lowering
+emits `getelementptr inbounds` and a load or store with no test, so an
+index the program had not bounded read or wrote past a stack array: on
+Stage 3, index 4 of a four-element `fixedArrayRepeat` compiled and read
+past it. The seed proves `i < n` for every index
+(`check_fixed_array_index`), so the two compilers disagreed, and these
+are the only accesses with no runtime check behind their proof.
+
+`check-fixed-array-index` now proves a non-literal index below the
+length from the facts in scope, through the checker's own operation
+obligations: `operation-goal` gains an internal `#index-below`, read as
+`index < length` over the index's checked value, and
+`scoped-prove-index` proves it as subtraction and division are proved.
+A precondition such as `(i < 4) =>` supplies the fact, and so does a
+branch such as `if i < 4`, which the seed does not take; an index with
+no fact, or only `i <= 4`, is refused with the seed's wording. A literal index is
+checked as before.
+---
+ compiler/cinch/core/bytes.cinch  |  5 ++++-
+ compiler/cinch/core/reduce.cinch |  4 ++++
+ compiler/cinch/infer/expr.cinch  | 12 ++++++++++--
+ 3 files changed, 18 insertions(+), 3 deletions(-)
+
+diff --git a/compiler/cinch/core/bytes.cinch b/compiler/cinch/core/bytes.cinch
+index a19745f25..763b50645 100644
+--- a/compiler/cinch/core/bytes.cinch
++++ b/compiler/cinch/core/bytes.cinch
+@@ -119,7 +119,7 @@ export bv-goal-refusal, bv-goal-refusal-with-params, byte-allocation-contract, b
+   proof-term-refusal, prove-grind-check, prove-predicates, prove-refinement, prove-subtraction,
+   refresh-certificates, replace-source-definition, scope-without-proofs, scoped-borrow-read-index,
+   scoped-core-equation-facts, scoped-erased-witness-with, scoped-proof-reference,
+-  scoped-prove-division, scoped-prove-refinement, scoped-prove-subtraction,
++  scoped-prove-division, scoped-prove-refinement, scoped-prove-index, scoped-prove-subtraction,
+   scoped-refinement-predicate, scoped-total-call-index, seal-definition,
+   seal-definition-with-bodies, seal-definition-with-checked-contracts,
+   seal-definition-with-contracts, seal-definition-with-effects, simp-erased-goal,
+@@ -275,6 +275,9 @@ scoped-prove-subtraction: ProofScope -> list/List Proposition -> CoreTerm -> Cor
+ scoped-prove-subtraction gamma facts first second = scoped-prove-operation gamma facts "-" first second
+ scoped-prove-division: ProofScope -> list/List Proposition -> CoreTerm -> CoreTerm -> Option Proof
+ scoped-prove-division gamma facts first second = scoped-prove-operation gamma facts "/" first second
++-- An index proved below a bound: a FixedArray access reads only where `index < bound`.
++scoped-prove-index: ProofScope -> list/List Proposition -> CoreTerm -> CoreTerm -> Option Proof
++scoped-prove-index gamma facts index bound = scoped-prove-operation gamma facts "#index-below" index bound
+ let-type-may-prove: UType -> Bool
+ let-type-may-prove ty = case core-list-element ty of
+   Some element -> True
+diff --git a/compiler/cinch/core/reduce.cinch b/compiler/cinch/core/reduce.cinch
+index ef18b0d03..3527ff562 100644
+--- a/compiler/cinch/core/reduce.cinch
++++ b/compiler/cinch/core/reduce.cinch
+@@ -904,6 +904,10 @@ operation-goal gamma facts op first second =
+   if op == "-" then subtraction-goal gamma facts first second
+   else if op == "/" && same-number-sort (core-type first) (core-type second) then
+     (case core-arithmetic gamma facts second of Some divisor -> Some (PCompare Unequal divisor (AInteger 0)); None -> None)
++  else if op == "#index-below" then
++    (case (core-arithmetic gamma facts first, core-arithmetic gamma facts second) of
++      (Some index, Some bound) -> Some (PCompare Less index bound)
++      other -> None)
+   else None
+ operation-obligation: ProofScope -> list/List Proposition -> String -> CoreTerm -> CoreTerm -> Option (Proposition, list/List Proposition)
+ operation-obligation gamma facts op first second = case operation-goal gamma facts op first second of
+diff --git a/compiler/cinch/infer/expr.cinch b/compiler/cinch/infer/expr.cinch
+index 87a5da304..a73149739 100644
+--- a/compiler/cinch/infer/expr.cinch
++++ b/compiler/cinch/infer/expr.cinch
+@@ -22,7 +22,7 @@ import cinch/core/obligations (erasable-value-argument, replace-utype)
+ import cinch/core/contract-ops (reflexive-equality)
+ import cinch/core/grind/simplex (PriorCaseGuard, decision-type)
+ import cinch/core/reduce (extend-case-guards, normalize-core-type, prior-guard-case-facts, prove-erased-goal, rewrite-proof-goal, scoped-core-predicates, scoped-decision-valid, scoped-erased-witness)
+-import cinch/core/bytes (normalize-case-guards, scoped-prove-division, scoped-prove-subtraction)
++import cinch/core/bytes (normalize-case-guards, scoped-prove-division, scoped-prove-index, scoped-prove-subtraction)
+ import cinch/core (rewrite-proof-refusal)
+ import cinch/layout (fixed-array-parts)
+ import cinch/instance
+@@ -209,7 +209,15 @@ check-fixed-array-index classes kinds families env locals arr-len idx-expr st =
+         if k < arr-len then (CInt isp (primitive-type "Usize") (int-to-string iv), st)
+         else term-error isp ("fixedArray index " <> digits <> " out of bounds for length " <> nat-to-string arr-len) st
+     None -> term-error isp "invalid fixedArray index literal" st)
+-  other -> check classes kinds families env locals idx-expr (primitive-type "Usize") st
++  other ->
++    let before = store-error-count st in
++    case check classes kinds families env locals idx-expr (primitive-type "Usize") st of
++      (idx-term, checked) -> if store-error-count checked > before then (idx-term, checked) else
++        let isp = expr-span idx-expr
++            bound = CInt isp (primitive-type "Usize") (nat-to-string arr-len) in
++        (case scoped-prove-index (proof-context env checked) (proof-facts env) (normalize-term-types checked idx-term) bound of
++          Some evidence -> (idx-term, checked)
++          None -> term-error isp ("cannot prove `FixedArray` index bounds (`i < n`): the index is not shown to be below the length " <> nat-to-string arr-len) checked)
+ infer-fixed-array-get: list/List (String, Kind) -> TypeContext -> ConstructorFamilies -> list/List CheckedBinding -> list/List (String, UType) -> Span -> list/List Expr -> Store -> (CoreTerm, Store)
+ infer-fixed-array-get classes kinds families env locals sp args st = case args of
+   [arr-expr, idx-expr] -> case infer classes kinds families env locals arr-expr st of

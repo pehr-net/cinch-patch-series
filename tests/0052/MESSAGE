@@ -1,6 +1,8 @@
-tests: a guarded runtime intrinsic declared again must state the precondition the base library gives it
+Test a redeclared byte or Nat intrinsic against its precondition
 
 A declaration of cinch.runtime.bytesLoadLe32At with no bound, or with a bound
 weaker than data/bytes', is refused, and so are `nat/sub` without `b <= a` and
 `nat/to-i64` without its range; the same declarations with the exact
-precondition check, and their calls need it proved.
+precondition check, and run, with their calls' preconditions proved. A
+`bytes/set` declared without its 0 to 255 value range still compiles, and
+the runtime traps a value above it.

@@ -1,0 +1,21 @@
+-- expect: run 0
+-- The guard form `from-i64 j <= from-i64 n - 4` under `0 <= j && 4 <= n`
+-- decides exactly the bound `j + 4 <= n`, at the smallest and largest
+-- lengths, and `from-i64` keeps the value across the whole `I64` range,
+-- on either side of `2^62` included.
+import data/nat (from-i64, to-i64)
+
+fits: I64 -> I64 -> Bool
+fits j n = if 0 <= j && 4 <= n then from-i64 j <= from-i64 n - 4 else False
+
+main: [IO] Int
+main =
+  let top = 9223372036854775807 in
+  let small = fits 0 4 && not (fits 1 4) && not (fits 0 3) && fits 5 9 && not (fits 6 9) in
+  let large = fits 9223372036854775803 top && not (fits 9223372036854775804 top) && fits 0 top in
+  let kept = from-i64 9223372036854775807 == 9223372036854775807 && to-i64 (from-i64 9223372036854775807) == top in
+  let exact = from-i64 0 == 0 && from-i64 9223372036854775807 - from-i64 9223372036854775803 == 4 in
+  let low = from-i64 4611686018427387903 == 4611686018427387903 && to-i64 (from-i64 4611686018427387903) == 4611686018427387903 in
+  let high = from-i64 4611686018427387904 == 4611686018427387904 && to-i64 (from-i64 4611686018427387904) == 4611686018427387904 in
+  let across = from-i64 4611686018427387903 < from-i64 4611686018427387904 && from-i64 4611686018427387904 - from-i64 4611686018427387903 == 1 in
+  if small && large && kept && exact && low && high && across then 0 else 1

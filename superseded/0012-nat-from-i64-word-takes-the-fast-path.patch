@@ -1,0 +1,62 @@
+Subject: [PATCH] nat/from-i64's runtime word takes the immediate fast path
+
+`nat/from-i64` reaches LLVM two ways. A call the ownership pass
+recognises by its stdlib name is written inline (`inline-nat-from-i64`):
+a small non-negative value becomes the immediate word `(x << 1) | 1`
+with no call. A call resolved to the foreign import's runtime word,
+`cinch.runtime.natFromI64`, gets that word's worker, which called
+`cinch_nat_from_i64` every time. The standard library's own bound for an
+`I64` position takes the second way: `load-le32-at` and
+`load-le64-at` state `i + 4 <= len-i64 b`, which only a
+`Nat` comparison discharges (`nat/from-i64 i <= n - 4`, the form
+`crypto/ml-dsa` and `crypto/ml-kem` use), so every bounds-checked word
+load in such code paid a runtime call before its one load.
+
+The worker now writes `nat-from-i64-fast`, the form the bytes and array
+workers already use for a count: a value up to 2^62 - 1, unsigned, is
+tagged inline, and anything else, a negative value included, still
+calls the runtime, so every result is unchanged. Three lines: the
+helper is exported from `runtime-ir/array` and used in `runtime-ir/prim`.
+
+A loop of `load-le32-at` reads guarded that way (2M passes of 27
+loads, ThinLTO, -O2) called `cinch_nat_from_i64` on every load, 96M of
+3.73G instructions (2.6%); with this change it is not called, and the
+loop's result is unchanged. Stage 3 builds itself with it, and the case
+`nat_from_i64_edges` converts 0, 2^62 - 1, 2^62 and the `I64` maximum,
+either side of the inline range.
+---
+diff --git a/compiler/cinch/runtime-ir/array.cinch b/compiler/cinch/runtime-ir/array.cinch
+index 9dd089526..2bdd6197f 100644
+--- a/compiler/cinch/runtime-ir/array.cinch
++++ b/compiler/cinch/runtime-ir/array.cinch
+@@ -94,6 +94,7 @@ export TrmcStep (..), all-clause-patterns-irrefutable, all-i64-types, allocate-k
+   external-param-types, factory-bindings, float-compare-word, foreign-null-declarations,
+   function-hints, function-is-multiversion, given-word, inline-admitted, inline-depth,
+   known-rec-locals, length-word, llvm-hint, load-typed-loop-args, memo-worker, merged-arguments,
++  nat-from-i64-fast,
+   mvar-drop-arguments, mvar-runtime-mode, mvar-runtime-operation, niche-owner-ctor, pair-classes,
+   par-entry, par-prefix, parameter-locals, parameter-roots, parameter-value, pattern-types,
+   peel-arrows, physical-words, plain-demand, platform-arguments, platform-drops, pop-inline,
+diff --git a/compiler/cinch/runtime-ir/prim.cinch b/compiler/cinch/runtime-ir/prim.cinch
+index d0f7d6031..1b099d3db 100644
+--- a/compiler/cinch/runtime-ir/prim.cinch
++++ b/compiler/cinch/runtime-ir/prim.cinch
+@@ -36,7 +36,8 @@ import cinch/runtime-ir/array (
+   array-binder-field, array-drop-arguments, array-drop-classes, array-element-class, array-list-abi,
+   atomic-runtime-extern, builtin-inline-attr, builtin-result-attr, bytes-access-worker,
+   bytes-access-worker-ex, count-call, description-word, float-compare-word, length-word,
+-  mvar-drop-arguments, mvar-runtime-mode, mvar-runtime-operation, pair-classes, par-entry,
++  mvar-drop-arguments, mvar-runtime-mode, mvar-runtime-operation, nat-from-i64-fast, pair-classes,
++  par-entry,
+   pattern-types, platform-arguments, platform-drops, prelude-declared-intrinsic,
+   prelude-declared-use, primitive-arguments, primitive-worker-isa, result-binder-fields,
+   scalar-comparison-predicate, scalar-worker-operands, scalar-worker-to-u32, slot-lower,
+@@ -636,7 +637,7 @@ builtin-worker name w =
+     else if name == "b.pollCancel" then call started "@cinch_task_poll_cancel" []
+     else if name == "cinch.runtime.bytesNew" then (case allocation-length started of
+       (converted, length) -> case call converted "@cinch_bytes_new" [length] of (done, result) -> (count-line False "%arg0" done, result))
+-    else if name == "cinch.runtime.natFromI64" then call started "@cinch_nat_from_i64" ["%arg0"]
++    else if name == "cinch.runtime.natFromI64" then nat-from-i64-fast started "%arg0" False
+     else if name == "cinch.runtime.natToI64" then (case call started "@cinch_nat_to_i64" ["%arg0"] of (done, result) -> (count-op False (UCon "Nat" KType) "%arg0" done, result))
+     else if name == "cinch.runtime.bytesLen" then bytes-access-worker started "len"
+     else if name == "cinch.runtime.bytesGet" then bytes-access-worker started "get"
