@@ -11,6 +11,35 @@ builds Cinch with these patches on their own machines. `pr.py` runs here, with t
 checkout named by `CINCH_SERIES_RUNNER`.
 The [friction log](friction.md), what using Cinch taught us item by item, is the series' input.
 
+What `pr.py` asks of a runner, so that you can write one for your own machines:
+
+- r1. **The modules** its docstring names, in `infra/` of the checkout `CINCH_SERIES_RUNNER` names:
+  how to reach a machine, the sandbox a build runs in, and where a plain Stage 3 stands.
+- r2. **The base**: `--base REV`, a revision of the machine's clone of Cinch. The check prints the
+  full commit it used.
+- r3. **The compiler**: `--compiler TREE`, or `CINCH_SERIES_COMPILER`, a Cinch tree on the machine at
+  exactly the base, unpatched, with its Stage 3 built. It seeds the check and gives the results
+  on plain upstream that the item is judged against. A tree at another commit is refused.
+  `TREE.lock` is held shared while the check runs, so whatever manages the tree can tell it is in
+  use. A runner may choose instead, by a function `base_compiler(machine, base)` in its
+  `stage3.py`.
+- r4. **The phases**: `--phase build` needs a machine's build capacity (`--jobs N` of it) and keeps
+  the tree; `--phase test` runs the remaining gates on that tree and removes it. Together they are
+  the whole check, so a runner can build several items at once and test each as it is ready.
+- r6. **The wide gate** (`wide.py`): every upstream `seed/tests` suite with the item applied, on the
+  seed and on Stage 3, judged against plain upstream test by test and corpus case by case. An item
+  that changes `compiler/` or `seed/src` can break a suite it never touches, so its check says a
+  wide run is owed, and it needs one before it is posted: `--wide` in a whole check, or `--phase
+  wide` on a kept tree, whose item may be a branch combining several. `pr.py base seed` and `pr.py
+  base stage3` make upstream's own results, once per base revision, for every item to read; both
+  sides run on one machine, since a result may depend on it. It is hours of work: `--jobs N` is for
+  each side, failures print as they land, and `--first SUITE` puts a suite early.
+- r5. **The record**: a check that passes leaves `N.bundle`, the branch, and `N.json`: the item, its
+  commit, the base, the compiler and the commit that compiler was built from.
+- r7. **Taking a branch**: `pr.py take N` leaves the `passes on base: REASON` comment lines, which the
+  gates read, out of the commits it makes as `pr/N`. It lists them, and refuses if anything else
+  would differ from the tree that was checked, which stays as `refs/checked/N`.
+
 **The compiler patches are parked** (Pehr, 2026-12-20) in `parked-seed/`. Each changes the
 Rust seed (`seed/`, Stage 0), which bootstraps Cinch; the compiler users install is Stage
 3, written in Cinch (`compiler/`), with an optimiser of its own. Every speed figure below
@@ -200,7 +229,11 @@ add the line here when it is given. Each line names the change and the workspace
 - z. 0073: an import form opening no bare names; dropped, since `import X as x` already is one
   (workspace imports, held/0073-evidence-whole-module-imports.md).
 
-0071 is the next free number.
+- za. 0071: a finalized block's reclaimer on the fast free (the relgraph session).
+- zb. 0072: `String` as an export parameter, deferred (the export routes).
+- zc. 0074 to 0079: taken; 0080: the line of an imported declaration in its errors (0056's sister).
+
+0081 is the next free number.
 
 The `crates` and `pypi` routes (cinch-bindings' project/README.md, "Calling Rust and Python") need no patch
 and have none: a foreign import's symbol is any string and Stage 3 emits it as written, so
@@ -596,6 +629,7 @@ face, with the table of all three.
 | `friction-rust-seed.md` | The friction log's parked seed items |
 | `cinch-upstream.md` | What Cinch's repository has done since our pin |
 | `pr.py` | An item made into a pull-request branch and checked on a build machine, through the private runner |
+| `stage3/0071-*` | none | The small heap's fast free leaves a finalized block (`Managed`, `LocalManaged`, `Owned`) to the slow path that runs its reclaimer, in `dispose_fast` (rc.rs) and `cinch_free` (abi.rs) | At `078988572`, on Stage 3 with a base artifact built from the tree, a program whose reclaimer sets a byte exits 0 without the change and 1 with it; `seed/runtime/tests/finalized_fast_free.rs` fails without it and passes with it. The kit's check at `dd48b4847` is running (`stage3/0071-description.md`) | A `Managed` value's reclaimer never ran with the fast free on, the default since 54af62faa, so a program holding a file or a foreign handle never released it |
 
 ## Licence
 
