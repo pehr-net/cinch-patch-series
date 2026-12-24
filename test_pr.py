@@ -1,4 +1,5 @@
 """Which patches pr.py takes for an item: `python3 -m unittest test_pr` from this checkout."""
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -40,6 +41,18 @@ class ItemPatches(unittest.TestCase):
     def test_no_patch_at_all_is_refused(self):
         with self.assertRaises(SystemExit):
             pr.item('0099')
+
+
+class Runner(unittest.TestCase):
+    def test_without_the_runner_named_check_and_take_stop_saying_which_variable(self):
+        saved = os.environ.pop(pr.RUNNER, None)
+        try:
+            with self.assertRaises(SystemExit) as stop:
+                pr.runner()
+            self.assertIn('CINCH_SERIES_RUNNER', str(stop.exception))
+        finally:
+            if saved is not None:
+                os.environ[pr.RUNNER] = saved
 
 
 if __name__ == '__main__':

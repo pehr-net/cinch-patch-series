@@ -14,15 +14,16 @@ committed with its own message, then
 `tests/N/`, laid out as upstream's tree (`seed/tests/cinch/<suite>/<case>.cinch`),
 committed with the message in its `MESSAGE` file. A documentation item, `dN`, is
 `docs/N-*.patch` alone, and its only gate is that it applies and passes
-`git diff --check`. Authorship and trailer: the private runner's conf.PR.
+`git diff --check`. Authorship and trailer: the runner's conf.PR.
 
-Runs from this checkout, with the private runner's scripts and conf (this repository's conf.INFRA).
+Runs from this checkout, with the scripts and settings of the private runner whose checkout
+CINCH_SERIES_RUNNER names: its infra/ holds hosts.py, sandbox.py, stage3.py and conf.py.
 
 check runs in the build sandbox, with no network: it clones upstream main from the --watch
 clone into work/cinch-pr-LANE (working state, replaced by the lane's next check; one check per lane at a time), commits the item on
 branch pr/N, and runs the gates upstream's AGENTS.md asks of a lane: `tooling/bootstrap.sh
 --seed-stage3 SEED check` (stages 2 and 3 from an earlier Stage 3, their fixed point, smokes
-and the interface self-check). SEED is plain main's Stage 3 from the private runner's `infra/stage3.py build`, in
+and the interface self-check). SEED is plain main's Stage 3 from the runner's `infra/stage3.py build`, in
 work/cinch-stage3, standing in for upstream's cached N-1: a cold check never passes here to
 cache one, since on main `afc1a8f94` its stage 0 smoke fails on Linux. Then every
 case the item adds, through `cargo test --test cinch_corpus` on the seed and again on the
@@ -53,31 +54,32 @@ import shlex
 import subprocess
 import sys
 import tarfile
-import importlib.util
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent
+# The runner checkout whose infra/ supplies the scripts a check runs through (hosts, sandbox,
+# stage3) and their settings (conf, with PR: authorship, trailer and the fork's push-only copy).
+RUNNER = 'CINCH_SERIES_RUNNER'
 
 
-def _series_conf():
-    'This repository\'s conf.py, under a name of its own: `conf` is the private runner\'s.'
-    spec = importlib.util.spec_from_file_location('series_conf', REPO / 'conf.py')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-sys.path.insert(0, str((REPO / _series_conf().INFRA).resolve() / "infra"))
-import conf  # noqa: E402 - the private runner's, found through conf.INFRA
-import hosts  # noqa: E402
-import sandbox  # noqa: E402
-import stage3  # noqa: E402
-
-# One tree, input and bundle folder per lane (the the private runner checkout pr.py runs through), so
-# checks from different lanes on one VM never share files. Two checks from one lane still do.
-TREE = f'{sandbox.WORK}/cinch-pr{sandbox.LANE}'
-INPUT = f'{sandbox.WORK}/pr-input{sandbox.LANE}'
-BUNDLES = f'{sandbox.TARGET}/pr-bundles{sandbox.LANE}'
+def runner():
+    """Import the runner's modules from $CINCH_SERIES_RUNNER/infra into this module, and the
+    places on the VM that follow from its sandbox. Only check and take need them, so the item
+    logic and its tests run without a runner."""
+    global conf, hosts, sandbox, stage3, TREE, INPUT, BUNDLES  # noqa: PLW0603
+    root = os.environ.get(RUNNER)
+    if not root:
+        sys.exit(f'{RUNNER}: set it to the runner checkout whose infra/ holds hosts.py, sandbox.py, stage3.py and conf.py')
+    sys.path.insert(0, str(Path(root).expanduser().resolve() / 'infra'))
+    import conf  # noqa: PLC0415
+    import hosts  # noqa: PLC0415
+    import sandbox  # noqa: PLC0415
+    import stage3  # noqa: PLC0415
+    # One tree, input and bundle folder per lane (the runner checkout pr.py runs through), so
+    # checks from different lanes on one machine never share files. Two checks from one lane still do.
+    TREE = f'{sandbox.WORK}/cinch-pr{sandbox.LANE}'
+    INPUT = f'{sandbox.WORK}/pr-input{sandbox.LANE}'
+    BUNDLES = f'{sandbox.TARGET}/pr-bundles{sandbox.LANE}'
 
 CHECK = """set -e
 G="git -c safe.directory=*"
@@ -233,6 +235,7 @@ def pack(patches, tests):
 
 
 def main():
+    runner()
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('step', choices=('check', 'take'), help='check writes work/cinch-pr-LANE and a bundle on the VM; take fetches it here')
     ap.add_argument('n', help='the item number, as in the patch file names (0013)')

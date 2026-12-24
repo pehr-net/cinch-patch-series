@@ -6,8 +6,9 @@ ports and the bindings taught us. Each item goes upstream only when Pehr decides
 and the reason it would be valued upstream is written beside it, because a finished patch is
 not by itself a reason. One has been sent and merged: 0014, as iand675/cinch#351.
 
-The commands named `infra/...` below are the private runner's and run in the private runner's checkout,
-which reads the patches from this checkout (its conf.PATCH_SERIES); `pr.py` runs here.
+The commands named `infra/...` below are the private runner's: the maintainers' tooling that
+builds Cinch with these patches on their own machines. `pr.py` runs here, with the runner's
+checkout named by `CINCH_SERIES_RUNNER`.
 The [friction log](friction.md), what using Cinch taught us item by item, is the series' input.
 
 **The compiler patches are parked** (Pehr, 2026-12-20) in `parked-seed/`. Each changes the
@@ -471,8 +472,7 @@ are tested before treating any of them as an error.
 This is one of our three Cinch projects: the Cinch Ports, the Cinch Bindings and the Cinch Patch
 Series. Each has a page on the fork's
 [`pehr/projects` branch](https://github.com/pehr-net/cinch/tree/pehr/projects), their public
-face; the private runner's README
-holds the table of all three.
+face, with the table of all three.
 
 | Path | What it holds |
 | --- | --- |
@@ -482,7 +482,7 @@ holds the table of all three.
 | `friction.md` | The friction log: what using Cinch taught us, item by item, numbered |
 | `friction-rust-seed.md` | The friction log's parked seed items |
 | `cinch-upstream.md` | What Cinch's repository has done since our pin |
-| `pr.py`, `conf.py` | An item made into a pull-request branch and checked on the VM, through the private runner |
+| `pr.py` | An item made into a pull-request branch and checked on a build machine, through the private runner |
 
 ## Licence
 
@@ -492,7 +492,6 @@ licence, Apache-2.0 WITH LLVM-exception since main `65ea4eeaa` (2026-12-21).
 
 ## Where it lives
 
-`origin` is `https://github.com/pehr-net/cinch-patch-series.git`, on our own Forgejo: the
-authoritative archive. The repository goes public on github.com/pehr-net only when Pehr says it
-is ready for feedback (2026-12-23). An item reaches the fork only by `pr.py take`, and upstream
-only when Pehr sends it.
+[github.com/pehr-net/cinch-patch-series](https://github.com/pehr-net/cinch-patch-series)
+carries its main branch; the maintainers keep the working archive on their own git server. An
+item reaches the fork only by `pr.py take`, and upstream only when Pehr sends it.
