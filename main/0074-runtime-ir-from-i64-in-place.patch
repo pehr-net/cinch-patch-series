@@ -1,8 +1,8 @@
-From 6b5b056329c47a3ab89ca8eb3f45990e4a62f79e Mon Sep 17 00:00:00 2001
+From f372f0de0ffcd70b9465b921bbfaf5f7b7f36d83 Mon Sep 17 00:00:00 2001
 From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
-Date: Thu, 24 Dec 2026 03:17:47 -0600
-Subject: [PATCH] runtime-ir: convert a non-negative I64 to Nat in place on
- 64-bit targets
+Date: Thu, 24 Dec 2026 03:55:40 -0600
+Subject: [PATCH] runtime-ir: tag a non-negative I64 as an immediate Nat in
+ place on 64-bit targets
 
 `from-i64` reached the optimiser as a call to `cinch_nat_from_i64`,
 which it cannot see into, so a guard written in the library's form,
@@ -10,56 +10,93 @@ which it cannot see into, so a guard written in the library's form,
 calls and its Nat subtraction and comparison, tag tests and all, in
 every pass of a loop.
 
-On a 64-bit target every non-negative I64 is an immediate Nat
-(`NAT_IMMEDIATE_MAX` is `2^63 - 1`), and the runtime entry returns
-`(x << 1) | 1` for it and raises for a negative `x`. The worker now
-emits that in place, through the existing `inline-nat-from-i64`,
-whose negative branch calls the same entry, so it decides exactly
-what the call did. With the words visible, the guard's facts fold the
-tag tests and the Nat arithmetic down to I64 compares. A 32-bit
-target keeps the call, since there the immediate range is smaller.
+On a 64-bit target the runtime makes every non-negative I64 an
+immediate Nat (`NAT_IMMEDIATE_MAX` is `2^63 - 1`): `cinch_nat_from_i64`
+returns `(x << 1) | 1` for it and raises for a negative `x`. The
+`natFromI64` worker now writes `nat-from-i64-fast`, which tags in place
+and calls the same entry otherwise, so it decides exactly what the call
+did. That helper, which the bytes workers also use for a length, took
+the inline path only up to `2^62 - 1`; on a 64-bit target its bound is
+now `NAT_IMMEDIATE_MAX`, so it is the test `x >= 0`, and a guard's
+`0 <= j` decides it. With the words visible, the guard's facts fold the
+tag tests and the Nat arithmetic down to I64 compares. A 32-bit target
+keeps the call and the narrower bound.
 ---
- compiler/cinch/runtime-ir/ownership.cinch |  2 +-
- compiler/cinch/runtime-ir/prim.cinch      | 10 ++++++++--
- 2 files changed, 9 insertions(+), 3 deletions(-)
+ compiler/cinch/runtime-ir/array.cinch | 13 +++++++++----
+ compiler/cinch/runtime-ir/prim.cinch  | 10 ++++++++--
+ 2 files changed, 17 insertions(+), 6 deletions(-)
 
-diff --git a/compiler/cinch/runtime-ir/ownership.cinch b/compiler/cinch/runtime-ir/ownership.cinch
-index 6ab5149..2f02f0b 100644
---- a/compiler/cinch/runtime-ir/ownership.cinch
-+++ b/compiler/cinch/runtime-ir/ownership.cinch
-@@ -44,7 +44,7 @@ export ImportedBinary, ImportedConstant, ImportedLocal, ImportedNot, ImportedOpe
- export array-head-class, bool-at-slot, borrowed-local-word, builtin-arguments, builtin-borrow-mask, builtin-known, builtin-result-class, builtin-result-llvm, builtin-saved-tys, call-spine, case-scrutinee-only, clause-pattern-irrefutable, collect-string-arms, collect-tag-groups, compare-typed, compare-word, constructor-call-context, count-line
- export count-line-class, deferred-constructor, deferred-let, deferred-value, drop-bools, drop-if, drop-locals, drop-terms, emit-bubble-walk, emit-niche-encode, emit-niche-pack, emit-stack-borrow-mut, emit-yield-guard, erased-constructor-call, ev-label-hash, external-prim-isa-mask, extract-option-alts, fast-bytes-builtin
- export field-words, flat-field-types, foreign-abi-coherent, foreign-argument-types, foreign-c-parameter-types-for, foreign-c-result, foreign-c-type-for, foreign-marshal, foreign-marshal-one, foreign-null-message, foreign-symbol-plans, free-reuse-token, fval-field-ids, given-borrow-drops, imported-total-body, in-loop-locals, inline-abi-agrees, inline-arithmetic
--export inline-body-shape, inline-bytes-eq, inline-fused-num-cmp, inline-immediates-width-cond, inline-int-divrem, inline-known-binary-op, inline-known-unary, inline-known-unary-op, inline-linear, inline-nat-divrem, inline-nat-sub, inline-operation, inline-ordering, inline-runtime, inline-sort, inline-sorts, inline-string-cmp, is-bare-value-local
-+export inline-body-shape, inline-bytes-eq, inline-fused-num-cmp, inline-immediates-width-cond, inline-int-divrem, inline-known-binary-op, inline-known-unary, inline-known-unary-op, inline-linear, inline-nat-divrem, inline-nat-from-i64, inline-nat-sub, inline-operation, inline-ordering, inline-runtime, inline-sort, inline-sorts, inline-string-cmp, is-bare-value-local
- export is-immortal-borrow-arg, is-int-const, is-local-id, is-string-type, isa-mask-covers, knot-local, knot-pointer, knot-read, local-isa-scope, lookup-hints, matching-reuse-ctor, mvar-argument-classes, mvar-monomorphic, name-listed, nat-to-hex, native-classes, pad-word-args, primitive-immediate-arguments
- export program-imported-borrows, reader-run-action, reader-unbox, request-layout, request-tuple-shape, reset-partition-fields, resolve-array-op, resolve-foreign-target, runtime-source-let, single-direct-move-slot, split-atomic-args, stamp-reuse-header, store-reuse-words, switch-join, symbol-for-dictionary, tag-group-switch-entries, take-bools, take-terms
- export term-fields, term-has-val-auto-mut, term-types, typed-arguments, typed-call, typed-call-kind, typed-values, unwrap-let-var, val-refusal, wide-refusal, writer-capture-list-deep-unique, writer-type-is-deep-unique, writer-type-is-non-nullary-unique, apply-one-returning, emit-using-close, typed-self-tail-call
+diff --git a/compiler/cinch/runtime-ir/array.cinch b/compiler/cinch/runtime-ir/array.cinch
+index 9dd0895..2123593 100644
+--- a/compiler/cinch/runtime-ir/array.cinch
++++ b/compiler/cinch/runtime-ir/array.cinch
+@@ -51,7 +51,8 @@ import cinch/runtime-ir/plan (
+   global-parts, head, insn-parts, insn2, insn3, insn4, insn5, insn6, is-val-class, is-value-type,
+   join, knot-slot-type, line, line-label, list-is-singleton, list-non-empty, list-null, local,
+   named, pattern-type, program-arch, program-borrow-modes, program-ownership,
+-  program-returns-unique, program-wasm, program-wasm32, proof-stage-arities, refuse, runtime-givens,
++  program-returns-unique, program-wasm, program-wasm32, program-word-bits, proof-stage-arities,
++  refuse, runtime-givens,
+   runtime-parameters, runtime-source-call, runtime-source-set-trace, runtime-source-slots,
+   runtime-source-word-call, scheme-supported, source-scheme-classes, strict-value-field, symbol,
+   take-parameter-root, type-value-size-align, val-class-align, val-class-size, value-dependencies,
+@@ -94,7 +95,8 @@ export TrmcStep (..), all-clause-patterns-irrefutable, all-i64-types, allocate-k
+   external-param-types, factory-bindings, float-compare-word, foreign-null-declarations,
+   function-hints, function-is-multiversion, given-word, inline-admitted, inline-depth,
+   known-rec-locals, length-word, llvm-hint, load-typed-loop-args, memo-worker, merged-arguments,
+-  mvar-drop-arguments, mvar-runtime-mode, mvar-runtime-operation, niche-owner-ctor, pair-classes,
++  mvar-drop-arguments, mvar-runtime-mode, mvar-runtime-operation, nat-from-i64-fast,
++  niche-owner-ctor, pair-classes,
+   par-entry, par-prefix, parameter-locals, parameter-roots, parameter-value, pattern-types,
+   peel-arrows, physical-words, plain-demand, platform-arguments, platform-drops, pop-inline,
+   prelude-declared-intrinsic, prelude-declared-use, primitive-arguments, primitive-worker-isa,
+@@ -530,9 +532,12 @@ nat-to-i64-fast w word =
+   let (w3, fast-l) = fresh w2 "nfast" in let (w4, slow-l) = fresh w3 "nslow" in let (w5, done-l) = fresh w4 "ndone" in
+   let (w6, fast-v) = fresh w5 "%v" in let (w7, slow-v) = fresh w6 "%v" in let (w8, res) = fresh w7 "%v" in
+   ((insn-parts (line-label (insn2 (insn5 (line-label (insn2 (insn5 (line-label (insn-parts (insn5 (insn5 w8 "  " tag " = and i64 " word ", 1") "  " is-imm " = icmp ne i64 " tag ", 0") ["  br i1 ", is-imm, ", label %", fast-l, ", label %", slow-l, ", !prof !6"]) fast-l) "  " fast-v " = lshr i64 " word ", 1") "  br label %" done-l) slow-l) "  " slow-v " = call i64 @cinch_nat_to_len(i64 " word ") cold") "  br label %" done-l) done-l) ["  ", res, " = phi i64 [ ", fast-v, ", %", fast-l, " ], [ ", slow-v, ", %", slow-l, " ]"]), res)
+--- | Inline fast path for encoding a nonnegative i64 count as a tagged immediate Nat.
++-- | Inline fast path for encoding a nonnegative i64 count as a tagged immediate Nat. On a 64-bit
++-- target every non-negative `I64` is an immediate (the runtime's `NAT_IMMEDIATE_MAX` is `2^63 - 1`).
+ nat-from-i64-fast: Writer -> String -> Bool -> (Writer, String)
+ nat-from-i64-fast w value small-only =
++  let immediate-max =
++        if program-word-bits (writer-program w) == 64 then "9223372036854775807" else "4611686018427387903" in
+   if small-only then
+     let (w1, sh) = fresh w "%v" in let (w2, res) = fresh w1 "%v" in
+     ((insn5 (insn5 w2 "  " sh " = shl i64 " value ", 1") "  " res " = or i64 " sh ", 1"), res)
+@@ -541,7 +546,7 @@ nat-from-i64-fast w value small-only =
+     let (w3, slow-l) = fresh w2 "nfslow" in let (w4, done-l) = fresh w3 "nfdone" in
+     let (w5, sh) = fresh w4 "%v" in let (w6, fast-v) = fresh w5 "%v" in
+     let (w7, slow-v) = fresh w6 "%v" in let (w8, res) = fresh w7 "%v" in
+-    ((insn-parts (line-label (insn2 (insn5 (line-label (insn2 (insn5 (insn5 (line-label (insn-parts (insn5 w8 "  " fits " = icmp ule i64 " value ", 4611686018427387903") ["  br i1 ", fits, ", label %", fast-l, ", label %", slow-l, ", !prof !6"]) fast-l) "  " sh " = shl i64 " value ", 1") "  " fast-v " = or i64 " sh ", 1") "  br label %" done-l) slow-l) "  " slow-v " = call i64 @cinch_nat_from_i64(i64 " value ") cold") "  br label %" done-l) done-l) ["  ", res, " = phi i64 [ ", fast-v, ", %", fast-l, " ], [ ", slow-v, ", %", slow-l, " ]"]), res)
++    ((insn-parts (line-label (insn2 (insn5 (line-label (insn2 (insn5 (insn5 (line-label (insn-parts (insn5 w8 "  " fits " = icmp ule i64 " value ", " immediate-max) ["  br i1 ", fits, ", label %", fast-l, ", label %", slow-l, ", !prof !6"]) fast-l) "  " sh " = shl i64 " value ", 1") "  " fast-v " = or i64 " sh ", 1") "  br label %" done-l) slow-l) "  " slow-v " = call i64 @cinch_nat_from_i64(i64 " value ") cold") "  br label %" done-l) done-l) ["  ", res, " = phi i64 [ ", fast-v, ", %", fast-l, " ], [ ", slow-v, ", %", slow-l, " ]"]), res)
+ -- | Inline fast Bytes access with !invariant.load, !tbaa, !prof, cold slow-path + unreachable, and optional arg0 RC drop.
+ bytes-access-worker: Writer -> String -> (Writer, String)
+ bytes-access-worker w op = bytes-access-worker-ex w op True
 diff --git a/compiler/cinch/runtime-ir/prim.cinch b/compiler/cinch/runtime-ir/prim.cinch
-index d0f7d60..f130cd3 100644
+index d0f7d60..64ac79b 100644
 --- a/compiler/cinch/runtime-ir/prim.cinch
 +++ b/compiler/cinch/runtime-ir/prim.cinch
-@@ -62,7 +62,8 @@ import cinch/runtime-ir/ownership (
-   builtin-result-llvm, builtin-saved-tys, compare-typed, compare-word, count-line,
-   deferred-constructor, drop-if, drop-locals, drop-terms, emit-stack-borrow-mut,
-   erased-constructor-call, extract-option-alts, fast-bytes-builtin, foreign-c-parameter-types-for,
--  foreign-c-result, foreign-marshal-one, inline-arithmetic, inline-nat-sub, is-int-const,
-+  foreign-c-result, foreign-marshal-one, inline-arithmetic, inline-nat-from-i64, inline-nat-sub,
-+  is-int-const,
-   is-local-id, mvar-argument-classes, mvar-monomorphic, request-layout, request-tuple-shape,
-   resolve-array-op, take-terms, term-types, typed-arguments, typed-call, typed-values, val-refusal,
-   wide-refusal, writer-type-is-deep-unique, writer-type-is-non-nullary-unique
+@@ -36,7 +36,8 @@ import cinch/runtime-ir/array (
+   array-binder-field, array-drop-arguments, array-drop-classes, array-element-class, array-list-abi,
+   atomic-runtime-extern, builtin-inline-attr, builtin-result-attr, bytes-access-worker,
+   bytes-access-worker-ex, count-call, description-word, float-compare-word, length-word,
+-  mvar-drop-arguments, mvar-runtime-mode, mvar-runtime-operation, pair-classes, par-entry,
++  mvar-drop-arguments, mvar-runtime-mode, mvar-runtime-operation, nat-from-i64-fast,
++  pair-classes, par-entry,
+   pattern-types, platform-arguments, platform-drops, prelude-declared-intrinsic,
+   prelude-declared-use, primitive-arguments, primitive-worker-isa, result-binder-fields,
+   scalar-comparison-predicate, scalar-worker-operands, scalar-worker-to-u32, slot-lower,
 @@ -636,7 +637,12 @@ builtin-worker name w =
      else if name == "b.pollCancel" then call started "@cinch_task_poll_cancel" []
      else if name == "cinch.runtime.bytesNew" then (case allocation-length started of
        (converted, length) -> case call converted "@cinch_bytes_new" [length] of (done, result) -> (count-line False "%arg0" done, result))
 -    else if name == "cinch.runtime.natFromI64" then call started "@cinch_nat_from_i64" ["%arg0"]
-+    -- On a 64-bit target every non-negative `I64` is an immediate `Nat`, so the conversion is
-+    -- `(x << 1) | 1` in place, which the optimiser can fold into the comparisons around it; a
-+    -- negative value takes the runtime entry, which raises.
++    -- On a 64-bit target every non-negative `I64` is an immediate `Nat`, tagged in place, which the
++    -- optimiser can fold into the comparisons around it; a negative value takes the runtime entry,
++    -- which raises.
 +    else if name == "cinch.runtime.natFromI64" then
-+      (if program-word-bits (writer-program started) == 64 then inline-nat-from-i64 started "%arg0"
++      (if program-word-bits (writer-program started) == 64 then nat-from-i64-fast started "%arg0" False
 +       else call started "@cinch_nat_from_i64" ["%arg0"])
      else if name == "cinch.runtime.natToI64" then (case call started "@cinch_nat_to_i64" ["%arg0"] of (done, result) -> (count-op False (UCon "Nat" KType) "%arg0" done, result))
      else if name == "cinch.runtime.bytesLen" then bytes-access-worker started "len"
