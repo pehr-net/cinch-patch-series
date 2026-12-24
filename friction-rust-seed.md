@@ -245,6 +245,32 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
     `types.rs` `mentions_task`), not by the standard library's `Task` it means, so any
     module's `Task` is caught. *Change:* compare the resolved name, the standard library's
     `Task` alone. *Here:* renamed to `Job`.
+
+    Met again at `dd48b4847` (2026-12-24, cinch-flatbuffers' `flatbuffers/view`): the seed
+    names the type in full, "parameter of linear (%1) type `data/core.List
+    flatbuffers/view.Task` must be annotated", and Stage 3 builds the same module. By reading,
+    the test that catches it there is `type_mult_walk`'s fallback in `seed/src/check.rs` (line
+    15115), `info.name == "Task"`: `info.name` is the name as declared, while the builtin is
+    registered with the module `<builtin>` (`check_decls.rs`, `install_concurrency_api`), so
+    the patch asks for that module too. The other comparisons with `"Task"` in `check.rs`,
+    `types.rs` and `check_loans.rs` need the same look; some may see only the builtin's name.
+    The smallest example, cut down from that module and not yet run by itself; the seed should
+    refuse `count`'s signature, and take the program with `Task` spelled `Job`:
+
+    ```cinch
+    import data/core (Cons, List, Nil)
+
+    data Task
+      | Step Nat
+
+    count: List Task -> Nat
+    count ts = case ts of
+      Nil -> 0
+      Cons _ rest -> 1 + count rest
+
+    main: Int
+    main = if count [Step 1] == 1 then 0 else 1
+    ```
 26. **`%` is refused inside a proof over naturals.** Reference 08 says `omega` closes
     linear integer arithmetic, and remainder by a constant is within it, but
     `proof (used: Nat) -> (used + (4 - used % 4) % 4) % 4 == 0 = by omega` fails before the
