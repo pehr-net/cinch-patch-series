@@ -1,4 +1,5 @@
 """Which patches pr.py takes for an item: `python3 -m unittest test_pr` from this checkout."""
+import json
 import os
 import shutil
 import subprocess
@@ -6,6 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import pr
 
@@ -69,6 +71,40 @@ class Seed(unittest.TestCase):
     def test_a_runner_without_the_choice_seeds_from_the_lanes_own_tree(self):
         stage3 = SimpleNamespace(TREE='/w/cinch-stage3-lane')
         self.assertEqual(pr.seed(stage3, 'alpha', 'abc'), '/w/cinch-stage3-lane/build/bootstrap/stage3/cinch')
+
+
+class BaseCompiler(unittest.TestCase):
+    """Which plain Stage 3 at the item's base a check seeds from, when there is one."""
+    BASE = 'a' * 40
+
+    def pick(self, given=None, runner=None, code=0, head=BASE):
+        ssh = mock.Mock(return_value=SimpleNamespace(returncode=code, stdout=head + '\n'))
+        with mock.patch.object(pr, 'hosts', SimpleNamespace(ssh=ssh), create=True):
+            return pr.base_compiler(runner or SimpleNamespace(), 'm', self.BASE, given)
+
+    def test_the_tree_named_is_used_when_it_stands_at_the_base(self):
+        self.assertEqual(self.pick('/c/tree/'), '/c/tree')
+
+    def test_a_tree_elsewhere_unbuilt_or_oddly_named_is_refused(self):
+        for kw in ({'given': '/c/tree', 'head': 'b' * 40}, {'given': '/c/tree', 'code': 1}, {'given': 'c/tree'},
+                   {'given': '/c/tree; id'}):
+            with self.assertRaises(SystemExit):
+                self.pick(**kw)
+
+    def test_with_none_named_the_runner_may_choose_and_a_plain_one_gives_none(self):
+        self.assertIsNone(self.pick())
+        self.assertEqual(self.pick(runner=SimpleNamespace(base_compiler=lambda stack, base: f'/r/{base[:3]}')), '/r/aaa')
+
+    def test_the_named_tree_comes_before_the_runners(self):
+        self.assertEqual(self.pick('/c/tree', SimpleNamespace(base_compiler=lambda *_: '/r')), '/c/tree')
+
+    def test_a_check_records_what_it_used_beside_the_bundle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = pr.CHECK[pr.CHECK.index("printf '{{\"item\""):].format(BUNDLES=tmp, SEED='/c/tree/cinch')
+            subprocess.run(['bash', '-c', f'N=0071 BASE={self.BASE} PIN=p; g() {{ echo "$2" | tr -d "^{{}}"; }}; G=g\n{script}'], check=True)
+            got = json.loads(Path(tmp, '0071.json').read_text())
+        self.assertEqual((got['item'], got['base'], got['compiler']), ('0071', self.BASE, '/c/tree/cinch'))
+        self.assertEqual((got['commit'], got['compiler_commit']), ('pr/0071', 'pcommit'))
 
 
 class CheckLine(unittest.TestCase):
