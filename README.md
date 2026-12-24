@@ -158,6 +158,24 @@ if one is wanted, is in cinch-bindings' docs/cross-language.md, "The crates and 
 | `stage3/0038-*` | 45 | A git dependency is installed from a clean checkout at `<store>/git-packages/<sha256(url\nrev)[:32]>/`, the key reference 29 and the seed give, used without fetching when present, refused when it has local changes, and otherwise cloned beside the key and renamed into place; the store is found as the seed's `store_root` finds it. Before, every git source was cloned into a fresh `mktemp` directory and deleted | The patch's reproduction (a second install with the remote gone) fails on Stage 3 ("failed to clone git package") and installs with 0038. `test_stage3_pkg_git_cache.rs`: 0 of 3 without, 3 of 3 with. cinch-arrow's manifest, its dependency on cinch-flatbuffers v0.1.0 in the array form (proved at 3e429a8, which the history rewrite of cinch-flatbuffers made 6c542b5, the same tree), installs in the build sandbox with no network from an entry the private runner's `infra/gitcache.py` seeded (`pkgcache/work` 027944a) | Reference 29 and upstream's design/package-management.md both say git checkouts are cached in the store; without the cache no build without network can use a git dependency |
 | `stage3/0039-*` | 46 | `pkg install --locked` checks the lock before writing anything, as the seed's `check_lock` does: each dependency package.toml declares needs a lock entry naming the same source (compared before a git source is fetched), and a path or git source the content identity the lock records; then it installs. Before, it parsed `.cinchlock`, printed "locked lockfile OK" and installed nothing. Applies on 0038, whose `git-checkout` gives a git source's files | The patch's reproduction (a path dependency edited after locking) passes on Stage 3 (exit 0) and is refused with 0039 ("--locked: path dependency is dirty: ...", exit 2). `test_stage3_pkg_locked.rs`: 0 of 6 without, 6 of 6 with. Arrow on flatbuffers, offline: `--locked` installs and leaves the lock byte for byte; refused when package.toml names another rev or adds a dependency, and when the seeded checkout is edited or committed to. A vendored file edited after install is refused by `cinch pkg verify` and rewritten by `--locked` from the checked source, as the seed does | Reference 29 says `--locked` "refuses any lockfile modification" and the design says it "refuses drift"; on Stage 3 it refused nothing, so a CI step that relies on it checks nothing |
 
+`superseded/0050` moved Stage 3's library-provider pin from `00f57ec7a` (2026-12-18) to
+`afc1a8f94`, whose `seed/runtime` is the stage revision's byte for byte. A Stage 3 program links
+the provider's runtime, not the tree's, so on `e5cec2255` and `e90a92023` every program ran a
+runtime without `54af62faa`'s dispose fast path, `a0d48bfbd`'s disposal out of the scan loop,
+`28b1e787c`'s small-block free, `d5e048dbf`'s one-bit count skip, `e5c66edda` and `21e5bfaae`.
+It was never offered: main `d3653e9fb` (2026-12-23) re-pins the provider at `ca54f9440`, which
+holds all six, and its `seed/runtime` is main's at `078988572`. The pin was `afc1a8f94` rather
+than `e5cec2255` because profile training refused `e5cec2255`'s `text/lex.cinch` (line 2218, its
+SIMD scanner's bound not established); unpatched Stage 3 refuses it the same way. What it
+measured, callgrind on cincha, 2026-12-23, so the figures for the runtime main now links:
+- **A probe that builds and drops message-shaped lists and trees** (1.88 M blocks freed):
+  release_graph 190 to 162 instructions a freed block, the program 519.6 M to 467.9 M (-10%),
+  `drop_box_payload` 1.88 M calls to none.
+- **cinch-protobuf, per call:** a decoded read 1,676,396 to 1,564,051 instructions (-6.7%), a
+  view read 978,995 to 964,848 (-1.4%), encode 844,543 to 838,983 (-0.7%); release_graph
+  still 19.8% of the run.
+- **Arrow's gold files:** 91 of 91, as before.
+
 ## The least of the series that runs Arrow: 0003 and 0009
 
 Stage 3 at the pin, `e5cec2255`, with no patches does not build cinch-arrow. With `stage3/0003`
