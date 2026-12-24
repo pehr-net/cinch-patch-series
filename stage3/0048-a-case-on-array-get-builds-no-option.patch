@@ -1,12 +1,12 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 22:10:00 -0600
-Subject: [PATCH] A case on array-get reads the element without building an
+Subject: [PATCH] A case on array/get reads the element without building an
  Option
 
-`array-get` returns `Option a`, and its worker always allocates the
+`array/get` returns `Option a`, and its worker always allocates the
 `Some` box. A caller almost always takes it apart at once, with
-`case array-get a i of None -> n; Some x -> s`, and then frees the box.
+`case array/get a i of None -> n; Some x -> s`, and then frees the box.
 A unique box takes the slow release path, which also walks the payload,
 so each lookup pays for an allocation and a free that nothing needs.
 
@@ -17,7 +17,7 @@ self-recursive loop's case is lowered). It tests the bounds with
 `cinch_array_get` returns, counted once, as the worker would have stored
 it in the box. A local array is borrowed rather than counted. Only an
 element held in one word is lowered this way; any other use of
-`array-get` keeps the worker.
+`array/get` keeps the worker.
 
 A loop summing 1,000,000 lookups, compiled at --opt 2, before and after
 (callgrind instructions per lookup, the loop's own 16 taken off):
@@ -25,12 +25,12 @@ A loop summing 1,000,000 lookups, compiled at --opt 2, before and after
     data R = { ra: I64, rb: String }
 
     nat-of: I64 -> Nat
-    nat-of x = if 0 <= x then nat-from-i64 x else 0
+    nat-of x = if 0 <= x then nat/from-i64 x else 0
 
     #[decreases(k)]
     sum-recs: Array R -> Nat -> I64 -> I64 -> I64
     sum-recs a k j acc = if k == 0 then acc else
-      case array-get a (nat-of (bit-and-i64 j 3)) of
+      case array/get a (nat-of (bit-and-i64 j 3)) of
         None -> acc
         Some r -> sum-recs a (k - 1) (wrapping-add-i64 j 1) (wrapping-add-i64 acc r.ra)
 
@@ -38,17 +38,66 @@ A loop summing 1,000,000 lookups, compiled at --opt 2, before and after
     Array I64: 294 -> 71
 
 ---
+ M compiler/cinch/runtime-ir/ownership.cinch
+ M compiler/cinch/runtime-ir/prim.cinch
+ M compiler/cinch/runtime-ir/tail.cinch
+diff --git a/compiler/cinch/runtime-ir/ownership.cinch b/compiler/cinch/runtime-ir/ownership.cinch
+index 6ab514981..142b197e6 100644
+--- a/compiler/cinch/runtime-ir/ownership.cinch
++++ b/compiler/cinch/runtime-ir/ownership.cinch
+@@ -42,7 +42,7 @@ import cinch/runtime-ir/llvm (all-i64-llvms, apply-ret-needs-sret, builtin-class
+ 
+ export ImportedBinary, ImportedConstant, ImportedLocal, ImportedNot, ImportedOperations, SwitchJoin (..), alloc-last-type, alloc-unbox-handle, alternatives-llvm, any-borrowed-local, any-wide-term, apply-one, apply-word-batch, apply-words, arena-err-helper, arena-helper-symbol, arena-ok-helper, array-argument-classes
+ export array-head-class, bool-at-slot, borrowed-local-word, builtin-arguments, builtin-borrow-mask, builtin-known, builtin-result-class, builtin-result-llvm, builtin-saved-tys, call-spine, case-scrutinee-only, clause-pattern-irrefutable, collect-string-arms, collect-tag-groups, compare-typed, compare-word, constructor-call-context, count-line
+-export count-line-class, deferred-constructor, deferred-let, deferred-value, drop-bools, drop-if, drop-locals, drop-terms, emit-bubble-walk, emit-niche-encode, emit-niche-pack, emit-stack-borrow-mut, emit-yield-guard, erased-constructor-call, ev-label-hash, external-prim-isa-mask, extract-option-alts, fast-bytes-builtin
++export count-line-class, deferred-constructor, deferred-let, deferred-value, drop-bools, drop-if, drop-locals, drop-terms, emit-bubble-walk, emit-niche-encode, emit-niche-pack, emit-stack-borrow-mut, emit-yield-guard, erased-constructor-call, ev-label-hash, external-prim-isa-mask, extract-option-alts, option-some-binder, fast-bytes-builtin
+ export field-words, flat-field-types, foreign-abi-coherent, foreign-argument-types, foreign-c-parameter-types-for, foreign-c-result, foreign-c-type-for, foreign-marshal, foreign-marshal-one, foreign-null-message, foreign-symbol-plans, free-reuse-token, fval-field-ids, given-borrow-drops, imported-total-body, in-loop-locals, inline-abi-agrees, inline-arithmetic
+ export inline-body-shape, inline-bytes-eq, inline-fused-num-cmp, inline-immediates-width-cond, inline-int-divrem, inline-known-binary-op, inline-known-unary, inline-known-unary-op, inline-linear, inline-nat-divrem, inline-nat-sub, inline-operation, inline-ordering, inline-runtime, inline-sort, inline-sorts, inline-string-cmp, is-bare-value-local
+ export is-immortal-borrow-arg, is-int-const, is-local-id, is-string-type, isa-mask-covers, knot-local, knot-pointer, knot-read, local-isa-scope, lookup-hints, matching-reuse-ctor, mvar-argument-classes, mvar-monomorphic, name-listed, nat-to-hex, native-classes, pad-word-args, primitive-immediate-arguments
+@@ -540,7 +540,7 @@ resolve-array-op: Writer -> Nat -> CoreTerm -> Option (String, list/List CoreTer
+ resolve-array-op w depth term = case call-spine term [] of
+   None -> None
+   Some (name, actuals, args) ->
+-    if name == "cinch.runtime.arrayZipBinopF32" || name == "cinch.runtime.arrayZipBinopI32" || name == "cinch.runtime.arrayReduceF32" || name == "cinch.runtime.arrayReduceI32" then Some (name, args)
++    if name == "cinch.runtime.arrayZipBinopF32" || name == "cinch.runtime.arrayZipBinopI32" || name == "cinch.runtime.arrayReduceF32" || name == "cinch.runtime.arrayReduceI32" || name == "cinch.runtime.arrayGet" then Some (name, args)
+     else if depth == 0 then None
+     else case worker-definition name w of
+       None -> None
+@@ -560,6 +560,19 @@ option-alt-none: CorePattern -> Bool
+ option-alt-none pat = case pat of
+   CPConstructor sp ty name actuals owner (CPDone dsp) -> name == global-data-core-none
+   other -> False
++-- The type the Some alternative binds, in the alternatives extract-option-alts reads.
++option-some-binder: CoreTerm -> Option UType
++option-some-binder alts = case alts of
++  CAlternative sp1 p1 b1 (CAlternative sp2 p2 b2 (CAlternativesEnd sp3)) ->
++    (case option-binder-type p1 of
++      Some ty -> Some ty
++      None -> option-binder-type p2)
++  other -> None
++option-binder-type: CorePattern -> Option UType
++option-binder-type pat = case pat of
++  CPConstructor sp ty name actuals owner (CPField fsp (CPVar vsp vty id vname) (CPDone dsp)) ->
++    if name == global-data-core-some then Some vty else None
++  other -> None
+ extract-option-alts: CoreTerm -> Option (Nat, CoreTerm, CoreTerm)
+ extract-option-alts alts = case alts of
+   CAlternative sp1 p1 b1 (CAlternative sp2 p2 b2 (CAlternativesEnd sp3)) ->
+diff --git a/compiler/cinch/runtime-ir/prim.cinch b/compiler/cinch/runtime-ir/prim.cinch
+index d0f7d6031..e360de590 100644
 --- a/compiler/cinch/runtime-ir/prim.cinch
 +++ b/compiler/cinch/runtime-ir/prim.cinch
-@@ -1,6 +1,7 @@
- import cinch/runtime-ir/loop-captures (load-capture)
- import cinch/nominal (GlobalSymbol)
- import cinch/runtime-ir/cache
-+import cinch/runtime-ir/ownership (option-some-binder)
- import cinch/runtime-ir/discovery
- import cinch/elaboration (scalar-intrinsic-scheme)
- import cinch/body-contract (ForeignParameter, PrimUseContract, PrimitiveFragment, RuntimePrimVariant, InlinePrimitive)
-@@ -217,7 +218,7 @@
+@@ -63,7 +63,8 @@ import cinch/runtime-ir/ownership (
+   deferred-constructor, drop-if, drop-locals, drop-terms, emit-stack-borrow-mut,
+   erased-constructor-call, extract-option-alts, fast-bytes-builtin, foreign-c-parameter-types-for,
+   foreign-c-result, foreign-marshal-one, inline-arithmetic, inline-nat-sub, is-int-const,
+-  is-local-id, mvar-argument-classes, mvar-monomorphic, request-layout, request-tuple-shape,
++  is-local-id, mvar-argument-classes, mvar-monomorphic, option-some-binder, request-layout,
++  request-tuple-shape,
+   resolve-array-op, take-terms, term-types, typed-arguments, typed-call, typed-values, val-refusal,
+   wide-refusal, writer-type-is-deep-unique, writer-type-is-non-nullary-unique
+ )
+@@ -276,7 +277,7 @@ fuse-array-case hooks definitions locals w sp scrutinee alts = case extract-opti
    None -> None
    Some (some-id, some-body, none-body) -> case resolve-array-op w 4 scrutinee of
      None -> None
@@ -57,7 +106,7 @@ A loop summing 1,000,000 lookups, compiled at --opt 2, before and after
        None -> None
        Some (cons-name, cons-args) ->
          if prod-name == "cinch.runtime.arrayZipBinopF32" && cons-name == "cinch.runtime.arrayReduceF32" then
-@@ -235,6 +236,39 @@
+@@ -294,6 +295,39 @@ fuse-array-case hooks definitions locals w sp scrutinee alts = case extract-opti
                else None
              other -> None)
          else None
@@ -65,13 +114,13 @@ A loop summing 1,000,000 lookups, compiled at --opt 2, before and after
 +-- array holds it: the bounds test picks the arm, and the Some arm binds x to
 +-- the element, counted once by cinch_array_get, so no Option is built or
 +-- freed. Only for an element held in one word, the form the runtime returns.
-+fuse-array-get: ExprHooks -> List CoreDefinition -> List Local -> Writer -> CoreTerm -> List CoreTerm -> Nat -> CoreTerm -> CoreTerm -> Option (Writer, String)
++fuse-array-get: ExprHooks -> list/List CoreDefinition -> list/List Local -> Writer -> CoreTerm -> list/List CoreTerm -> Nat -> CoreTerm -> CoreTerm -> Option (Writer, String)
 +fuse-array-get hooks definitions locals w alts args some-id some-body none-body = case (args, option-some-binder alts) of
 +  ([arg-a, arg-i], Some element) ->
-+    if not (value-llvm (w.context) element == "i64") then None
++    if bool/not (value-llvm (w.context) element == "i64") then None
 +    else Some ((emit-array-get-case hooks) definitions locals w arg-a arg-i some-id element some-body none-body)
 +  other -> None
-+emit-array-get-case: ExprHooks -> List CoreDefinition -> List Local -> Writer -> CoreTerm -> CoreTerm -> Nat -> UType -> CoreTerm -> CoreTerm -> (Writer, String)
++emit-array-get-case: ExprHooks -> list/List CoreDefinition -> list/List Local -> Writer -> CoreTerm -> CoreTerm -> Nat -> UType -> CoreTerm -> CoreTerm -> (Writer, String)
 +emit-array-get-case hooks definitions locals w arg-a arg-i some-id element some-body none-body =
 +  case (borrowed-operand hooks) definitions locals w arg-a of
 +    (wa, va, drop-a) -> case (borrowed-operand hooks) definitions (if drop-a then (Discard (core-type arg-a) va) : locals else locals) wa arg-i of
@@ -94,60 +143,24 @@ A loop summing 1,000,000 lookups, compiled at --opt 2, before and after
 +                      let joined = line-label (insn2 second "  br label %" done) done in
 +                      let (ready, result) = fresh joined "%v" in
 +                      (insn-parts ready ["  ", result, " = phi ", value-llvm (ready.context) (core-type some-body), " [ ", left, ", %", left-pred, " ], [ ", right, ", %", right-pred, " ]"], result)
- emit-fused-dot-f32: ExprHooks -> List CoreDefinition -> List Local -> Writer -> CoreTerm -> CoreTerm -> CoreTerm -> CoreTerm -> (Writer, String)
+ emit-fused-dot-f32: ExprHooks -> list/List CoreDefinition -> list/List Local -> Writer -> CoreTerm -> CoreTerm -> CoreTerm -> CoreTerm -> (Writer, String)
  emit-fused-dot-f32 hooks definitions locals w arg-a arg-b mode-term none-body =
    let noted = line w "  ; cinch-array-fusion: fused arrayZipBinopF32(MUL) -> arrayReduceF32 into @cinch_array_dot_f32 (eliminated product Array F32)" in
---- a/compiler/cinch/runtime-ir/ownership.cinch
-+++ b/compiler/cinch/runtime-ir/ownership.cinch
-@@ -38,7 +38,7 @@
- 
- export ImportedBinary, ImportedConstant, ImportedLocal, ImportedNot, ImportedOperations, SwitchJoin (..), alloc-last-type, alloc-unbox-handle, alternatives-llvm, any-borrowed-local, any-wide-term, apply-one, apply-word-batch, apply-words, arena-err-helper, arena-helper-symbol, arena-ok-helper, array-argument-classes
- export array-head-class, bool-at-slot, borrowed-local-word, builtin-arguments, builtin-borrow-mask, builtin-known, builtin-result-class, builtin-result-llvm, builtin-saved-tys, call-spine, case-scrutinee-only, clause-pattern-irrefutable, collect-string-arms, collect-tag-groups, compare-typed, compare-word, constructor-call-context, count-line
--export count-line-class, deferred-constructor, deferred-let, deferred-value, drop-bools, drop-if, drop-locals, drop-terms, emit-bubble-walk, emit-niche-encode, emit-niche-pack, emit-stack-borrow-mut, emit-yield-guard, erased-constructor-call, ev-label-hash, external-prim-isa-mask, extract-option-alts, fast-bytes-builtin
-+export count-line-class, deferred-constructor, deferred-let, deferred-value, drop-bools, drop-if, drop-locals, drop-terms, emit-bubble-walk, emit-niche-encode, emit-niche-pack, emit-stack-borrow-mut, emit-yield-guard, erased-constructor-call, ev-label-hash, external-prim-isa-mask, extract-option-alts, option-some-binder, fast-bytes-builtin
- export field-words, flat-field-types, foreign-abi-coherent, foreign-argument-types, foreign-c-parameter-types-for, foreign-c-result, foreign-c-type-for, foreign-marshal, foreign-marshal-one, foreign-null-message, foreign-symbol-plans, free-reuse-token, fval-field-ids, given-borrow-drops, imported-total-body, in-loop-locals, inline-abi-agrees, inline-arithmetic
- export inline-body-shape, inline-bytes-eq, inline-fused-num-cmp, inline-immediates-width-cond, inline-int-divrem, inline-known-binary-op, inline-known-unary, inline-known-unary-op, inline-linear, inline-nat-divrem, inline-nat-sub, inline-operation, inline-ordering, inline-runtime, inline-sort, inline-sorts, inline-string-cmp, is-bare-value-local
- export is-immortal-borrow-arg, is-int-const, is-local-id, is-string-type, isa-mask-covers, knot-local, knot-pointer, knot-read, local-isa-scope, lookup-hints, matching-reuse-ctor, mvar-argument-classes, mvar-monomorphic, name-listed, nat-to-hex, native-classes, pad-word-args, primitive-immediate-arguments
-@@ -522,7 +522,7 @@
- resolve-array-op w depth term = case call-spine term [] of
-   None -> None
-   Some (name, actuals, args) ->
--    if name == "cinch.runtime.arrayZipBinopF32" || name == "cinch.runtime.arrayZipBinopI32" || name == "cinch.runtime.arrayReduceF32" || name == "cinch.runtime.arrayReduceI32" then Some (name, args)
-+    if name == "cinch.runtime.arrayZipBinopF32" || name == "cinch.runtime.arrayZipBinopI32" || name == "cinch.runtime.arrayReduceF32" || name == "cinch.runtime.arrayReduceI32" || name == "cinch.runtime.arrayGet" then Some (name, args)
-     else if depth == 0 then None
-     else case worker-definition name w of
-       None -> None
-@@ -542,6 +542,19 @@
- option-alt-none pat = case pat of
-   CPConstructor sp ty name actuals owner (CPDone dsp) -> name == global-data-core-none
-   other -> False
-+-- The type the Some alternative binds, in the alternatives extract-option-alts reads.
-+option-some-binder: CoreTerm -> Option UType
-+option-some-binder alts = case alts of
-+  CAlternative sp1 p1 b1 (CAlternative sp2 p2 b2 (CAlternativesEnd sp3)) ->
-+    (case option-binder-type p1 of
-+      Some ty -> Some ty
-+      None -> option-binder-type p2)
-+  other -> None
-+option-binder-type: CorePattern -> Option UType
-+option-binder-type pat = case pat of
-+  CPConstructor sp ty name actuals owner (CPField fsp (CPVar vsp vty id vname) (CPDone dsp)) ->
-+    if name == global-data-core-some then Some vty else None
-+  other -> None
- extract-option-alts: CoreTerm -> Option (Nat, CoreTerm, CoreTerm)
- extract-option-alts alts = case alts of
-   CAlternative sp1 p1 b1 (CAlternative sp2 p2 b2 (CAlternativesEnd sp3)) ->
+diff --git a/compiler/cinch/runtime-ir/tail.cinch b/compiler/cinch/runtime-ir/tail.cinch
+index b4372f485..af856b43e 100644
 --- a/compiler/cinch/runtime-ir/tail.cinch
 +++ b/compiler/cinch/runtime-ir/tail.cinch
-@@ -4,6 +4,7 @@
- import cinch/runtime-ir/effect-loop (loop-path, effect-loop-safe, plain, split-lets)
- import cinch/runtime-ir/cache
- import cinch/runtime-ir/discovery
-+import cinch/runtime-ir/ownership (extract-option-alts, option-some-binder, resolve-array-op)
- import cinch/partial-eval/closed-loop (remove-tail-alias)
- import cinch/core/syntax (CAlternative, CAlternativesEnd, CCase, CCast, CDischarge, CEArgumentsEnd, CEInstance, CForget, CGuard, CIf, CLet, CLocal, CPConstructor, CPTuple, CTuple, CPVar, CPWild, CProved, CQualifiedUse, CRefine, CRefineProof, CRequire, CUse, CWith, CoreData, CorePattern, CoreTerm, NicheNullary, NichePacked, UniformData, core-constructor-fields, core-data-constructors, core-data-layout, core-type, CoreGiven)
- import cinch/core/ops (CoreClause, CoreDefinition, opening-value-types)
-@@ -996,6 +997,33 @@
+@@ -69,7 +69,8 @@ import cinch/runtime-ir/match (
+ import cinch/runtime-ir/ownership (
+   borrowed-local-word, call-spine, collect-string-arms, collect-tag-groups,
+   constructor-call-context, drop-locals, emit-niche-encode, emit-niche-pack,
+-  erased-constructor-call, is-bare-value-local, is-string-type, reset-partition-fields,
++  erased-constructor-call, extract-option-alts, is-bare-value-local, is-string-type,
++  option-some-binder, reset-partition-fields, resolve-array-op,
+   stamp-reuse-header, store-reuse-words, tag-group-switch-entries, term-fields, term-types,
+   typed-arguments, typed-call, typed-call-kind, typed-self-tail-call, typed-values, wide-refusal,
+   writer-type-is-non-nullary-unique
+@@ -1074,6 +1075,33 @@ try-unboxed-acc-tail-worker definitions d classes prefix w arity loop =
          other -> None)
      other -> None
  
@@ -156,7 +169,7 @@ A loop summing 1,000,000 lookups, compiled at --opt 2, before and after
 +-- bounds test picks the arm, and the Some arm binds x to the element counted
 +-- once by cinch_array_get, so no Option is built or freed. Only for an element
 +-- held in one word.
-+tail-array-get-case: List CoreDefinition -> List Local -> List Local -> TailContext -> Writer -> String -> CoreTerm -> CoreTerm -> Option Writer
++tail-array-get-case: list/List CoreDefinition -> list/List Local -> list/List Local -> TailContext -> Writer -> String -> CoreTerm -> CoreTerm -> Option Writer
 +tail-array-get-case definitions locals roots context w failed value alternatives = case extract-option-alts alternatives of
 +  None -> None
 +  Some (some-id, some-body, none-body) -> case (resolve-array-op w 4 value, option-some-binder alternatives) of
@@ -181,7 +194,7 @@ A loop summing 1,000,000 lookups, compiled at --opt 2, before and after
  -- Move owned locals that are passed directly as a single-use argument to a
  -- CCase scrutinee call and never referenced in the case alternatives (e.g.
  -- `case array-set arr idx val of ...` so `cinch_array_set_inplace` sees rc=1).
-@@ -1008,7 +1036,9 @@
+@@ -1086,7 +1114,9 @@ tail-result definitions locals roots context w failed input = let term = remove-
        let selected = continue-if one condition otherwise
            first = tail-result definitions locals roots context selected failed yes
        in tail-result definitions locals roots context (line-label first otherwise) failed no

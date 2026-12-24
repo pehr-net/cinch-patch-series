@@ -8,5 +8,5 @@ Measured in cinch-protobuf's tree through the porting kit's `--sh` (they import
   array of records, each in a self-recursive loop.
 - `p3lib.cinch`: data/array's own walks (`foldl`, `foldr`, `all`, `any`, `find`,
   `map`, `to-list`), each over 1,000,000 elements.
-- `plain.patch`: cinch-protobuf's field walk written with `array-get` on the
+- `plain.patch`: cinch-protobuf's field walk written with `array/get` on the
   fields array, in place of the list the shipped code walks (`Message.mlist`).

@@ -1,11 +1,11 @@
---- a/protobuf/message.cinch	2026-12-23 19:30:02.972952249 -0600
-+++ b/protobuf/message.cinch	2026-12-23 19:53:47.481656893 -0600
+--- a/protobuf/message.cinch
++++ b/protobuf/message.cinch
 @@ -285,7 +285,7 @@
        Some m ->
          let w = msg.mhits in
          let s = in-order w (-1) in
 -        wrapping-add-i64 (fields-size pool m s w w (depth - 1) m.mlist 0 0) (unknown-size w 0)
-+        wrapping-add-i64 (fields-size pool m s w w (depth - 1) 0 (array-length m.mfields) 0) (unknown-size w 0)
++        wrapping-add-i64 (fields-size pool m s w w (depth - 1) 0 (array/length m.mfields) 0) (unknown-size w 0)
  
  -- | The unknown fields' bytes in `w`, added to `acc`.
  unknown-size: List Hit -> I64 -> I64
@@ -24,7 +24,7 @@
 +#[decreases(depth, k)]
 +fields-size: Pool -> Message -> Bool -> List Hit -> List Hit -> Nat -> I64 -> Nat -> I64 -> I64
 +fields-size pool m s hs w depth i k acc = if k == 0 then acc else
-+  case array-get m.mfields (nat-of i) of
++  case array/get m.mfields (nat-of i) of
 +    None -> acc
 +    Some f ->
 +      let r = if s then drop-below w i else w in
@@ -38,7 +38,7 @@
          let w = msg.mhits in
          let s = in-order w (-1) in
 -        let _ = fields-write pool m s w w out c (depth - 1) m.mlist 0 in
-+        let _ = fields-write pool m s w w out c (depth - 1) 0 (array-length m.mfields) in
++        let _ = fields-write pool m s w w out c (depth - 1) 0 (array/length m.mfields) in
          unknown-write w out c
  
  unknown-write: List Hit -> Bytes -> Bytes -> Unit
@@ -57,7 +57,7 @@
 +#[decreases(depth, k)]
 +fields-write: Pool -> Message -> Bool -> List Hit -> List Hit -> Bytes -> Bytes -> Nat -> I64 -> Nat -> Unit
 +fields-write pool m s hs w out c depth i k = if k == 0 then () else
-+  case array-get m.mfields (nat-of i) of
++  case array/get m.mfields (nat-of i) of
 +    None -> ()
 +    Some f ->
 +      let r = if s then drop-below w i else w in
