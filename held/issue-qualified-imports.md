@@ -1,71 +1,71 @@
 # Draft issue: whole-module imports after the qualified library names
 
-A draft for upstream, not sent; Pehr decides whether and when it goes.
+A draft for upstream, not sent; Pehr decides whether and when it goes, item by item. The text
+between the rules is the issue as it would be posted. The figures under "Sources" stay here.
 
-**Correction before any use (2026-12-24):** option a already exists. `import X as x` with no
-selection list opens no bare names (compiler/cinch/resolve/scope.cinch, `bare-imports`:
-"Qualified-only aliases add no bare names"), and crypto/ml-dsa uses it beside its hiding
-lists. Arrow cleared every clash with it. The Sources line below saying an alias still opens
-the names bare is wrong; the issue, if it goes at all, would ask only about option b or about
-which form upstream means programs to use. The text between the rules
-is the issue as it would be posted. The figures under "Sources" stay here.
+An earlier version asked for an import form that opens no bare names. That form already exists:
+`import X as x`, with no selection list, is qualified-only on both compilers and in the
+reference, and never meets the duplicate-name rule (probe in
+held/0073-evidence-whole-module-imports.md, r1). So there is no language change to ask for. What
+is left is a question about intent, and a small disagreement between the two compilers, which
+would go as a separate issue or as a one-cause fix.
 
 ---
 
-**Title:** Whole-module imports and the duplicate-name refusal after the qualified names
+**Title:** Whole-module imports plus `hiding`, or `import X as x`: which does the library intend?
 
 Since #349 and #352 gave the library short names under a module qualifier (`bytes/len`,
-`string/concat`), two modules imported whole often export the same short name. Under D108 and
-D145 that is a compile error at the import, even where the file uses each name only qualified,
-or not at all:
+`string/concat`), two modules imported whole often export the same short name, and D145
+refuses that at the import. There are two ways out, and the library now uses both:
 
 ```cinch
-import data/bytes
-import data/bytes-builder
-import data/nat
-import data/string
-
-lent-bytes p len = if len < 0 then bytes/new 0
-  else bytes-builder/finish (push-lent p (nat/from-i64 len) 0 (bytes-builder/with-capacity len))
+import data/bytes hiding (set)   -- whole, minus the clash
+import data/bytes as bytes       -- qualified only
 ```
 
+`design/coding-style.md` (section 2) asks callers to import qualified, `import data/hash-map as
+hash-map`, and the reference offers `import b as b` as a way out of a clash. But the library's
+own move to the short names went the other way: at 078988572, `packages/stdlib` has 1,083
+`hiding` imports in 346 files, against 6 at e5cec2255. A hiding list hides a median of 2 names so
+that the file can use a median of 1 name of that module bare, and its contents depend on what the
+file's other whole imports export, so a module that adds a name can break files that never
+mention it.
+
+Is whole-import-plus-`hiding` the intended style for library code, or a step on the way to the
+qualified style the guide describes? We are converting downstream code and would like to follow
+whichever you mean.
+
+---
+
+**Title (separate, smaller):** Under `import X as Y`, the seed refuses `X`'s full path as a qualifier and Stage 3 accepts it
+
+```cinch
+import data/bytes as bytes
+
+main: Int
+main = if data/bytes/len-i64 (data/bytes/new 3) == 3 then 0 else 1
 ```
-the name `len` is imported from both data/bytes and data/bytes-builder: rename one ... or leave one out (`import data/bytes-builder hiding (len)`)
-the name `compare` is imported from both data/bytes and data/string: ...
-the name `from-i64` is imported from both data/nat and data/string: ...
-```
 
-D423's `hiding` is the remedy, and it works. But the library now needs it widely itself: at
-078988572, 346 files under packages/stdlib carry 1,083 `hiding` imports, 555 of them on
-`data/string`, against 6 at e5cec2255. Two downstream codebases moved to the new names within
-a day of their landing, and both met the refusal on the first build. One file needed eleven names
-hidden across four pairs of modules (`data/bytes` with `data/bytes-builder`, and `data/string`
-with `data/bytes`, `data/bytes-builder` and `data/nat`); the other stopped on five at its first
-file.
-
-D423 says two modules imported whole that export one name must not force a selection list. It
-looks as though, with qualified names everywhere, they now force a hiding list instead, whose
-contents depend on what the other imports happen to export. Would you take either of these?
-
-- a. An import form that opens none of a module's names bare, so the file reaches them only
-  under the qualifier.
-- b. Ambiguity reported where a bare name is used and two imports supply it, rather than at
-  the imports.
-
-Or is `hiding` the intended steady state? We'd follow either way, and would like to know which
-before converting more code.
+At 078988572 the seed (stage0) says "unknown name data/bytes/len-i64"; Stage 3 builds it and it
+exits 0. The reference describes `import mod as m` as "for qualified access only (`m/a`)", which
+reads as the seed's behaviour. The seed's `view_matches_qual` matches the target path only when
+the import is not alias-only; Stage 3's `qualified-imports` adds both the alias and the path.
+Which one is intended?
 
 ---
 
 ## Sources
 
 - D108, D144, D145 and D423: compiler/CONFORMANCE.md and specifications/surface-grammar-local-
-  amendments.md section 11, at 078988572. `import X as Y` renames the qualifier and still
-  opens the names bare; crypto/ml-dsa pairs it with `hiding` on the same module.
-- `hiding` counts: `git grep -c '^import [a-z0-9/-]+ hiding'` over `*.cinch` under
-  packages/stdlib, at 078988572 and at e5cec2255.
-- The first codebase is cinch-postgres's kernels (chatg, 2026-12-24): eleven names, fixed with
-  two `hiding` lists, then 13 of 13 pgrx tests and the demo pass. The second is cinch-arrow's
-  integration driver at its first module. Recorded in friction.md, entry 88.
-- Upstream's own examples of the same lists: packages/stdlib/crypto/ml-dsa.cinch,
-  compiler/cinch/parse/retired.cinch.
+  amendments.md section 11, at 078988572. D144's "a rename is the name everywhere" is about a
+  selected member (`import X (a as b)`), not the module alias.
+- The qualified-only alias: reference/07-modules-and-packages.md, "Import forms"; seed
+  `ImportView.alias_only` (seed/src/check.rs); Stage 3 `bare-imports` in
+  compiler/cinch/resolve/scope.cinch ("Qualified-only aliases add no bare names").
+- The probe, both compilers on 078988572, chatg, 2026-12-24: the evidence note, r1.
+- `hiding` counts: `git grep -E -c '^import [a-z0-9/-]+ hiding'` over `*.cinch` under
+  packages/stdlib, at 078988572 and at e5cec2255. By module: `data/string` 232, `data/option`
+  217, `data/result` 209. (An earlier figure of 555 for `data/string` did not reproduce.)
+- Medians of names hidden and used: the evidence note, r3b.
+- Downstream: cinch-postgres's kernels met eleven clashes (friction.md, entry 88), and
+  cinch-arrow cleared all of its own in 13 files with `as`.
