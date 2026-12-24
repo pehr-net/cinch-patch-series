@@ -39,7 +39,8 @@ the hub for the next one rather than taking a gap.
 - t. 91: an imported indexed type alias (`InRange`) is unknown to Stage 3 (workspace imports).
 - u. 94: a store into a Bytes in a loop re-checks the object's header each pass (compression's
   inflate).
-- v. 95 onward: free; the hub gives the next.
+- v. 98: a type and a constructor cannot share a name (ML-DSA).
+- w. The rest from 95: free; the hub gives the next.
 
 1. **`process/args` documents a call shape its type refuses.** Its doc comment in
     `packages/stdlib/effect/process.cinch` and the generated library page say "call it
@@ -1190,6 +1191,46 @@ the hub for the next one rather than taking a gap.
     objects (cincha, 2026-12-24). *Change:* gate both sites on `program-word-bits` as 0074 gates
     its own `natFromI64` worker, or bound them at `2^31 - 1` on 32-bit; with a 32-bit case
     converting values above `2^30` and `2^31` once a reproducer can be built.
+
+98. **A type and another type's constructor cannot share a name, and a program's own
+    constructor captures an imported type of that name.** Stage 3 looks both up as one name. At
+    `078988572` this program is refused with "bootstrap.check:1:1: ambiguous Source declaration
+    owner: m.Main.Hash", printed twice, at line 1 whatever line the clash is on:
+
+    ```
+    data Hash
+      | Sha: Hash
+    data Mode
+      | Hash: Int -> Mode
+    pick: Hash -> Int
+    pick h = 0
+    main: Int
+    main = pick Sha
+    ```
+
+    With the constructor renamed `Hashed` it exits 0. A constructor may have its own type's name
+    (`data Box | Box: Int -> Box` runs). When the type is imported, nothing reports the clash: the
+    program's constructor takes the name, and the type's bare use is refused with "promoted
+    constructor requires arguments: PreHash", which names neither the import nor the
+    constructor's declaration. The guide's chapter 8 says "Import order never silently shadows a
+    name". Run with 0040, whose `crypto/ml-dsa` exports a type `PreHash`, beside a program's own
+    constructor `PreHash`:
+
+    | The program | Result |
+    |---|---|
+    | imports the whole module and never names the type | exits 0 |
+    | imports the whole module and names the type bare | refused |
+    | selects the type and names it bare | refused |
+    | imports the module `as ml-dsa` and writes `ml-dsa/PreHash` | exits 0 |
+
+    So importing by selection does not prevent it; naming the type only qualified does. Stage 3
+    built with 0040 and 0043, which change only the library, on chatg, 2026-12-24
+    (tests/friction/98); the Rust seed was not tried. cinch-ml-dsa met it when 0040 named the
+    type `PreHash`.
+    *Workaround:* rename the constructor, or leave the type out of the selection and qualify it.
+    *Change:* keep types and constructors apart, so that a name in a type position is a type
+    where one is in scope and a promoted constructor otherwise. Failing that, report the clash at
+    the constructor's declaration, naming the type and, when it is imported, its import.
 
 99. **A selection also binds its names under the module's last segment, so it can collide
     with another module's alias.** At `078988572`, with modules `m/x` (exporting `f` and `h`) and

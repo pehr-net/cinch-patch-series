@@ -1,0 +1,10 @@
+-- expect: run 0
+-- A type and another type's constructor share the name Hash.
+data Hash
+  | Sha: Hash
+data Mode
+  | Hash: Int -> Mode
+pick: Hash -> Int
+pick h = 0
+main: Int
+main = pick Sha
