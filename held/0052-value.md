@@ -52,6 +52,6 @@ picks among these.
 The seed's check compares obligations (the `=>` guards) only, so it leaves the value range alone
 in the same way, and the two compilers agree.
 
-## Where the two compilers differ on `nat/to-i64`
+## d. Where the two compilers differ on `nat/to-i64`
 
 Stage 3 compares `natToI64`'s whole result, `{ x: I64 | x == n }`, exactly. The seed only asks that a redeclaration promise some result (`promised.is_some()`), so a declaration promising a different but true result, for example `{ x: I64 | 0 <= x }`, is accepted by the seed and refused by Stage 3. Nothing unsound follows: the seed accepts no declaration whose result is false, and Stage 3 is the stricter of the two. It matters only when a maintainer asks how far the two compilers agree.
