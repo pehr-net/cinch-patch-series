@@ -41,4 +41,4 @@ main =
     a = check MlDsa44 "beb4f5e41238a59489bd3a387a7a368d4de4a31be633ad58ad47a09766692672" 1
     b = check MlDsa65 "d50dd316a508ec9d66cec9718d1205aa94e898e336d3432d19a9a77f7a1e2071" 2
     c = check MlDsa87 "b44f276d5645c13392ec687e7d6d80eba7035511586f8ea3ffa695deee3836fc" 3
-  in if a != 0 then a else if b != 0 then b else c
+  in if a == 0 then (if b == 0 then c else b) else a
