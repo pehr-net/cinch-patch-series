@@ -29,7 +29,8 @@ the hub for the next one rather than taking a gap.
   audit).
 - l. 82 and 83: the cinch-ports kit's effects check (the interface it reads).
 - m. 86: upstream's codemod outside upstream's tree (cinch-parquet).
-- n. 87 onward: free; the hub gives the next.
+- n. 87: a `prim`'s row does not cover its `uses` rows (the effects audit).
+- o. 88 onward: free; the hub gives the next.
 
 1. **`process/args` documents a call shape its type refuses.** Its doc comment in
     `packages/stdlib/effect/process.cinch` and the generated library page say "call it
@@ -871,6 +872,18 @@ the hub for the next one rather than taking a gap.
     `check-proof` (`proof.cinch`) and `check-goal` (`bit-vector-proof.cinch`) are not.
     *Change:* the same forged-certificate tests, run against Stage 3.
     *On 078988572, 2026-12-23:* open, partly present upstream: `check-proof` and `check-equality` have forged-certificate tests; `check-goal` and the CI wiring do not.
+81. **A redeclared runtime intrinsic does I/O with no effect in any type.** A `foreign
+    import` of a `cinch.runtime.*` symbol is matched against the intrinsic's canonical contract
+    rather than by the rule that a foreign import declares its effects, any module may declare
+    one, and the contracts of the 64 intrinsics that reach the operating system (environment,
+    files, sockets, processes, terminals, signals, entropy) were pure. Built on both compilers:
+    all 64 redeclare pure, and on Stage 3 `main: Int` reads `PATH`, opens `/etc/hostname` and
+    draws random bytes. The manifest lists a declared intrinsic as `kind: "intrinsic"`, not in
+    `assumptions.foreign`. *Change:* patch 0066, `[IO]` on the 64 contracts and one refusal
+    in both compilers' words; held/effects-soundness.md, section c2.
+    *On 078988572, 2026-12-24:* open; built on both compilers. 0066 is written in main form and
+    waits for upstream's next stage0 bump, since the pinned stage0 seed refuses the compiler's
+    own `[IO]` declarations at stage 1.
 82. **Stage 3's command line has no `iface dump`, which the reference documents.** Chapter 18
     and chapter 01's table give `cinch iface dump --json build/main.cpk` for reading a
     `.cpk` interface as JSON, but Stage 3's `cinch` answers "invalid arguments" and its help
