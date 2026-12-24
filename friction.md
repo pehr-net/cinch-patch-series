@@ -673,7 +673,7 @@ this one only once they reproduce on Stage 3.
     cinch-flatbuffers' verifier rewrite, Stage 3 at e5cec2255 with the series. *Change:* a
     total `nat-to-i64-saturating` in the stdlib, or a refinement that a `Nat` obtained from
     a list index or length is below 2^63.
-65. **Stage 3's driver finds no module in `vendor/`.** After `cinch pkg install` vendors
+68. **Stage 3's driver finds no module in `vendor/`.** After `cinch pkg install` vendors
     cinch-flatbuffers 0.1.0 into `vendor/pehr-net/cinch-flatbuffers/0.1.0/` (its manifest naming
     `flatbuffers/error.cinch` and three more), a program at the tree root importing
     `flatbuffers/error` and built with `cinch-project --root .` stops with "missing source
@@ -684,15 +684,15 @@ this one only once they reproduce on Stage 3.
     vendored `.cinch` files to the tree's root after `pkg install --locked`. *Change:* the
     driver (or Stage 3's project resolution) adds each locked package's `source_dir` to the
     module search.
-66. **The seed refuses a `.cinchlock` Stage 3 wrote, once `vendor/` is there.** With the same
-    tree as 65, the seed with the series (`cinch check probe.cinch`, `cinch run`) stops with
+69. **The seed refuses a `.cinchlock` Stage 3 wrote, once `vendor/` is there.** With the same
+    tree as 68, the seed with the series (`cinch check probe.cinch`, `cinch run`) stops with
     "pehr-net/cinch-flatbuffers: installed package disagrees with .cinchlock". The seed treats
     a vendored package as a compiled one: its lock row must name an `object` (`package.o` in
     the package's directory) besides `version` and `source_dir` (`seed/src/driver.rs`, where
     it reads `.cinchlock` for each vendored package). Stage 3's `pkg install` vendors source
     and writes no `object`, so the two compilers do not share one install. Set aside
     `vendor/`, the lock is not read and the module is simply missing. Same date and machine as
-    65. cinch-arrow sets `vendor/` aside after copying its modules out. *Change:* one install
+    68. cinch-arrow sets `vendor/` aside after copying its modules out. *Change:* one install
     model for both: the seed accepting a source-only vendored package, or Stage 3 writing the
     object the seed expects.
 
