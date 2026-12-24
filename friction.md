@@ -443,7 +443,15 @@ this one only once they reproduce on Stage 3.
     `scratch/friction/rc.cinch`, 30 lines. The same shape as item 36, which fails to compile
     where this one runs slowly: a recursive call whose argument nests a load. *Change:* lower
     a saturated primitive in a tail call's arguments to a direct call, as the let-bound form
-    already is.
+    already is. *Patch:* `stage3/0041`. The cause was not the tail call. The load's witness
+    lets make the checker bind `direct b (wrapping-add-i64 j 4)` and `wrapping-add-i64 acc` as
+    `#argument-function` aliases. Lambda-set specialization then turned each application into
+    a direct call reading the captured arguments out of the alias's closure, so both closures
+    were built every pass. Its prefix fusion only took an imported partial applied at the head
+    of the next call. With 0041 it also takes the checker's alias of a function of the same
+    program, and finds the one application inside a strict argument. The probe's `direct`
+    went from 878.0 M to 22.4 M; every nested form (the load first, last, under `I64` or
+    `Nat` fuel, in a call to another function) costs what the let-bound form costs.
 42. **The standard library's decompressors are many times slower than the Rust crates'.**
     Decompressing every page of cinch-parquet's bench file (about 40 MB out) with Cinch's
     `Text.*` codecs, against the `parquet` crate 60.2.0 in the same process, median time
@@ -472,7 +480,14 @@ this one only once they reproduce on Stage 3.
     every hot store as the primitive with its own bound took one read from 3.454 G to 2.502 G
     instructions (a502218). The inline form is refused for a constant index (`set-le64 st 0
     ...`) and for a field projection used twice as the destination (`acc.aoffs`), which keep
-    the helpers. The hand-inlined form stays only until this is patched.
+    the helpers. The hand-inlined form stays only until this is patched. *Patch:*
+    `stage3/0042`. Borrow inference's list of builtins that consume no argument named the
+    `Bytes` reads and none of the writes, though code generation already lowers every write
+    through a borrow of the buffer. With the writes listed, the imported store helper's copy
+    loop went from 71.6 M to 37.0 M, with no reference-count calls. cinch-parquet's reader at
+    905a762, with its helpers, went from 3.454 G to 2.357 G per read (the same answer), below
+    the hand-inlined a502218's 2.502 G, which 0042 takes to 2.359 G. So the helpers can come
+    back.
 
 44. **`cinch pkg` ignores the documented `[[dependencies]]` array form without a word.**
     Upstream's reference 29 documents `[[dependencies]]`, but Stage 3's manifest parser (pinned

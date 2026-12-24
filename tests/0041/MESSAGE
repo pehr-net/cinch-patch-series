@@ -1,0 +1,5 @@
+tests: a partial call nested in a tail call's argument
+
+A self tail call whose argument nests a bounds-checked load, so that the
+checker binds both calls' functions as aliases, returns the same sum as
+the loop that binds the load first, on the seed and on Stage 3.
