@@ -65,7 +65,7 @@ are affected; the lexer makes a keyword token only of a reserved word.
          (renamed, failures) -> ((DFun s name renamed) : more, failures <> errors)
        None -> ((DFun s name clauses) : more, fail s (cat ["`", name, "` is not a method of ", owner]) <> errors)
 +  (DUnmodeled s text) : rest -> case rename-class-members-with home owner visible locals all rest of
-+    (more, errors) -> ((DUnmodeled s text) : more, fail s (string-concat "the parser cannot model this member: " text) <> errors)
++    (more, errors) -> ((DUnmodeled s text) : more, fail s (string/concat "the parser cannot model this member: " text) <> errors)
    other : rest -> case rename-class-members-with home owner visible locals all rest of
      (more, errors) -> (other : more, fail (decl-span other) "source signature member needs checked default or declaration elaboration" <> errors)
  
