@@ -1132,10 +1132,12 @@ the hub for the next one rather than taking a gap.
       `TxKernelPod = U32`, bare or qualified, passes the check. It then stops at
       "bootstrap.object: source and provider symbols collide" while compiling
       `data/sql/kernel`, and a program that imports the module without naming the alias
-      stops there too. That is a separate fault, not this one, and probably entry 12's,
+      stops there too. That is a separate fault, not this one: entry 12's,
       which `stage3/0002` fixes: the module's `by bv_decide` proofs name `gt-u8`, `ne-u8` and
-      `ge-u64`, functions it imports from `data/machine`. Not yet run on a
-      tree carrying 0002.
+      `ge-u64`, functions it imports from `data/machine`. On a Stage 3 with 0002 (chatg's
+      `-up`, 2026-12-24), the collision is gone, and the program stops at a third fault while
+      compiling `data/sql/kernel`: "packed module layer must contain only its own contract",
+      not yet reduced.
     - c. The library's `NonZero a` (the same module, no `Int` parameters) resolves as a type.
       `three: Int -> NonZero I64` is refused later, at `==`, with "no instance for Eq refine
       (r :: I64) with NonZero integer-index r". `Within` from the program passes the same
@@ -1188,6 +1190,32 @@ the hub for the next one rather than taking a gap.
     objects (cincha, 2026-12-24). *Change:* gate both sites on `program-word-bits` as 0074 gates
     its own `natFromI64` worker, or bound them at `2^31 - 1` on 32-bit; with a 32-bit case
     converting values above `2^30` and `2^31` once a reproducer can be built.
+
+99. **A selection also binds its names under the module's last segment, so it can collide
+    with another module's alias.** At `078988572`, with modules `m/x` (exporting `f` and `h`) and
+    `n/x` (exporting `f` and `g`), this program is refused by Stage 3 with "bootstrap.resolve:2:1:
+    ambiguous qualified import: x/f", though it never writes `x/f`:
+
+    ```
+    import m/x as x
+    import n/x (f)
+
+    main: Int
+    main = if f 1 == 11 && x/h 1 == 3 then 0 else 1
+    ```
+
+    Both seeds (stage0 and the Rust seed) run it and exit 0. The cause shows in a program with
+    only `import n/x (g)`: it may write `x/g`, a qualified name no import spells, and it builds
+    and runs on both compilers. With `m/x` under an alias that is not `x`, the first program
+    builds and runs on Stage 3. The same results come from Stage 3 bare and with the series, on
+    chatg, 2026-12-24 (tests/friction/99). A port meets it when it aliases `data/bytes` as `bytes`
+    and selects from a module of its own whose last segment is also `bytes`: cinch-parquet's
+    `parquet/rle` and `parquet/assemble`, which select `set-u8`, a name both modules export.
+    *Workaround:* give the aliased module an alias no other import's last segment takes.
+    *Change:* a selection binds only the names it lists, bare, and an alias is the only way to
+    get a qualifier. Failing that, the import rule says it plainly: a module imported by selection
+    also lends its last segment as a qualifier, so no alias may reuse another imported module's
+    last segment, and Stage 3 reports the clash at the alias, naming both modules.
 
 ## To recheck on Stage 3
 

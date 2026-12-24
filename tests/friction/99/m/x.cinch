@@ -1,0 +1,7 @@
+export f, h
+
+f: Int -> Int
+f x = x + 1
+
+h: Int -> Int
+h x = x + 2
