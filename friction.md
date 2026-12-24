@@ -651,6 +651,35 @@ the hub for the next one rather than taking a gap.
     `bench/gather-unproved.cinch`). The proofs pilot's held/0044, which lowers byte accesses
     without that test, refuses such a declaration in its own build.
 
+61. **A buffer replaced part way through a decoder's loop is never freed.** cinch-compression's
+    inflate grows its output when it fills: `run-codes` builds `grow st.out op 258 limit` (a
+    new `Bytes`, the old one copied in) and recurses with a rebuilt `St { br, out, op }`; the
+    block loop continues with the `St` it returns, and `inflate-at` copies the final buffer
+    out. Every growth loses exactly two objects, the replaced buffer among them. Twenty calls
+    in one process, CINCH_LEAK_CHECK=1 (cinch-compression `run.py leak`):
+
+    ```
+    Silesia xml.deflate, 5,345,280 bytes out    runtime 00f57ec7a   runtime e5cec2255
+      no growth (exact size given)              0 leaked, 14 MB     0 leaked, 14 MB
+      three growths a call (1 MB start)         120 leaked, 237 MB  120 leaked, 237 MB
+    generated text, 5,988,890 bytes out (00f57ec7a, after the proof set's measures)
+      one growth a call                         40 leaked
+      three growths a call                      120 leaked, 250 MB
+    ```
+
+    The same on both runtimes, so it is the compiler's ownership lowering. Ten reductions of
+    the shape free everything: a record carried down a recursion with its `Bytes` swapped;
+    a case on a call given the buffer that grows on one arm, the call let-bound or not; a
+    nested reader record, a `Result` around the state and a non-tail block loop; a grow
+    function returning its argument or a copy; the loop writing into the lent buffer; the
+    block loop's let-bound conditional rebuilding the state from `st.out` in each branch
+    (`deflate/leak.cinch`, modes `carry` to `blocks-shape`). What inflate has beyond them is
+    not known, so the case is inflate itself: cinch-compression comp/work 0b77a33,
+    `run.py leak -- FILE.deflate hint-1m,inflate-hint STAGE3...`. Stage 3 at afc1a8f94 with
+    the series, `--opt 2`, cincha and chatg, 2026-12-23. A caller that knows the output size
+    passes it and nothing grows (`zlib-decompress-sized`, gzip's ISIZE); conformance runs in
+    batches of 32 MB. *Change:* release the replaced value where the rebuilt record drops
+    its last use; the rc session owns borrow inference and stores.
 62. **The stdlib's range UTF-8 validator is not exported.** `data/bytes/utf8`'s `invalid-from
     bs end at` validates a range in place, with 16-byte SIMD ASCII blocks, but the module
     exports only `utf8-valid` (a whole `Bytes`) and `utf8-first-invalid` (from 0), and
