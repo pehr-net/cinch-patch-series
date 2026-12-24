@@ -267,9 +267,18 @@ once() {{
   flock -n $lock || {{ echo "waiting for another check making $1" >&2; flock $lock; }}
   [ -f $1 ]
 }}
-# base_tree: the base's worktree, made once.
+# base_tree: the base's worktree, holding a copy of the pinned library its compiler was built with.
+# Upstream keeps that library under a key of all its inputs and uses one only when its files match
+# their recorded hashes, so a copy that does not fit is passed over and built as before.
 base_tree() {{
-  [ -d {TREE}-base ] || $G worktree add -q --detach {TREE}-base $BASE
+  local d to
+  [ -d {TREE}-base ] && return 0
+  $G worktree add -q --detach {TREE}-base $BASE || return 1
+  for d in $(dirname $(dirname {SEED}))/library-provider/*; do
+    [ -f $d/provider.json ] || continue
+    to={TREE}-base/build/bootstrap/library-provider/$(basename $d)
+    mkdir -p $to && cp -r $d/. $to/ && rm -f $to/.build.lock || rm -rf $to
+  done
 }}
 base_run_seed() {{
   CARGO_TARGET_DIR={TREE}-base-target cargo test --offline --manifest-path {TREE}-base/seed/Cargo.toml --test $1 > $2 2>&1 || true

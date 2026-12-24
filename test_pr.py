@@ -360,6 +360,17 @@ class SuitesAgainstTheBase(unittest.TestCase):
         self.assertIn('waiting for another check', done.stderr)
         self.assertEqual(self.base_runs(), 0)
 
+    def test_the_base_tree_gets_a_copy_of_its_compilers_library(self):
+        boot = self.tree.parent / 'plain' / 'bootstrap'
+        for name, whole in (('key', True), ('half', False)):
+            (boot / 'library-provider' / name).mkdir(parents=True)
+            (boot / 'library-provider' / name / '.build.lock').write_text('')
+            if whole:
+                (boot / 'library-provider' / name / 'provider.json').write_text('{}')
+        self.assertEqual(self.run_suites('', '', step='base_tree', seed=boot / 'stage3' / 'cinch').returncode, 0)
+        got = self.tree.parent / 'tree-base' / 'build/bootstrap/library-provider'
+        self.assertEqual([str(p.relative_to(got)) for p in got.rglob('*')], ['key', 'key/provider.json'])
+
     def test_the_base_runs_once_per_revision(self):
         self.run_suites('ffi', results(a=False), results(a=False))
         done = self.run_suites('ffi', results(a=False), results(a=True))
