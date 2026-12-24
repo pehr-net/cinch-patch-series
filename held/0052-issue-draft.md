@@ -35,6 +35,9 @@ Run on cincha, 2026-12-24, 0052 on `dd48b4847`, the same on both compilers unles
 - d. No evidence from `bootstrap_byte_observations` either: it stops at an unknown name in
   the compiler's test program before it reaches its fixture.
 
+The item's own nine cases pass on both compilers. Five of them fail on plain `dd48b4847` on both, and
+four pass there for the reasons they state.
+
 So two suites are seen to break. For the others, that their fixtures declare the accesses unguarded
 is from reading only. The kit's plain Stage 3 results were not ready.
 
