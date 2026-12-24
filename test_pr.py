@@ -770,6 +770,86 @@ class LibraryArtifact(unittest.TestCase):
                     self.assertIn('${{LIBART:+--library-artifact $LIBART}}', line)
 
 
+class MergeGate(unittest.TestCase):
+    """The merge gate on a throwaway repository: an item on an old base, a main that moved on, and
+    upstream's ci/run.sh standing in for every quick step (cargo is a stub that passes)."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / 'logs').mkdir()
+        (self.root / 'bin').mkdir()
+        cargo = self.root / 'bin' / 'cargo'
+        cargo.write_text('#!/bin/sh\nexit 0\n')
+        cargo.chmod(0o755)
+        self.watch = self.root / 'watch'
+        self.watch.mkdir()
+        self.git(self.watch, 'init', '-q', '-b', 'main')
+        # The layout step refuses a compiler file over four lines.
+        self.commit(self.watch, {'ci/run.sh': '[ $1 != layout ] || [ $(wc -l < f) -le 4 ] || { echo "f: too long"; exit 1; }\n',
+                                 'f': 'a\nb\nc\n', 'g': 'g\n'})
+        self.git(self.root, 'clone', '-q', str(self.watch), 'item')
+        self.item = self.root / 'item'
+        self.git(self.item, 'checkout', '-q', '-b', 'pr/0001')
+
+    def git(self, where, *args):
+        return subprocess.run(['git', '-C', str(where), '-c', 'user.name=t', '-c', 'user.email=t@t', *args],
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, where, files):
+        for name, text in files.items():
+            (where / name).parent.mkdir(exist_ok=True)
+            (where / name).write_text(text)
+        self.git(where, 'add', '-A')
+        self.git(where, 'commit', '-q', '-m', 'c')
+        return self.git(where, 'rev-parse', 'HEAD')
+
+    def run_gate(self, newest=''):
+        script = (f'G=git; N=0001; BASE_MAIN=main; NEWEST={newest}\n'
+                  + pr.MERGE_GATE.format(TREE=self.item, WATCH=self.watch, LOGS=self.root / 'logs') + 'merged\n')
+        env = {**os.environ, 'PATH': f'{self.root / "bin"}:{os.environ["PATH"]}', 'GIT_COMMITTER_NAME': 't',
+               'GIT_COMMITTER_EMAIL': 't@t', 'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t'}
+        return subprocess.run(['bash', '-c', script], capture_output=True, text=True, env=env, check=False)
+
+    def test_a_file_too_long_only_once_merged_fails_and_main_alone_passes(self):
+        self.commit(self.item, {'f': '1\na\nb\nc\n'})
+        self.assertEqual(self.run_gate().returncode, 0)
+        self.commit(self.watch, {'f': 'a\nb\nc\nd\n'})
+        done = self.run_gate()
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn('FAILED layout', done.stdout)
+        self.assertIn('f: too long', done.stdout)
+        self.assertIn('layout passes on upstream main alone', done.stdout)
+
+    def test_a_step_main_fails_by_itself_is_named_so(self):
+        self.commit(self.item, {'g': 'h\n'})
+        self.commit(self.watch, {'f': 'a\nb\nc\nd\ne\n'})
+        done = self.run_gate()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('layout FAILS on upstream main alone too', done.stdout)
+
+    def test_a_conflict_fails_and_names_the_file(self):
+        self.commit(self.item, {'f': 'x\n'})
+        self.commit(self.watch, {'f': 'y\n'})
+        done = self.run_gate()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('CONFLICT with upstream main in:\nf', done.stdout)
+
+    def test_a_newer_main_the_vm_lacks_fails_and_one_it_holds_is_used(self):
+        self.commit(self.item, {'g': 'h\n'})
+        done = self.run_gate('1' * 40)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('lacks upstream main', done.stdout)
+        self.git(self.watch, 'checkout', '-q', '-b', 'later')
+        newer = self.commit(self.watch, {'f': 'later\n'})
+        self.assertIn(newer[:7], self.run_gate(newer).stdout)
+
+    def test_the_check_runs_it_before_it_builds_and_the_merge_step_stops_there(self):
+        order = [pr.CHECK.index(x) for x in ('gate merge merged', 'if [ "$PHASE" = merge ]; then exit 0', '@TAKE@', 'gate bootstrap-check')]
+        self.assertEqual(order, sorted(order))
+
+
 class CacheWiring(unittest.TestCase):
     """Where a check takes the shared cache and sweeps it. The take and the sweep are the
     runner's (sandbox.CACHE_TAKE, CACHE_SWEEP, tested there under real flock); stand-ins here
@@ -796,7 +876,7 @@ class CacheWiring(unittest.TestCase):
 
     def test_a_failed_check_still_sweeps_before_its_outputs_go(self):
         head = self.rendered().split('BASE=', 1)[0]
-        script = head.format(TREE=self.tree, CACHE=self.root / 'cache', CACHE_GB=6) + 'false\n'
+        script = head.format(TREE=self.tree, INPUT=self.root / 'input', CACHE=self.root / 'cache', CACHE_GB=6) + 'false\n'
         done = subprocess.run(['bash', '-c', script], capture_output=True, text=True, check=False)
         self.assertEqual(done.returncode, 1)
         self.assertIn(f'sweep {self.root}/cache cap 6', done.stdout)
