@@ -194,6 +194,8 @@ add the line here when it is given. Each line names the change and the workspace
 - w. 0068: a self tail call in CPR (the effects session).
 - x. 0069: `Nat` as machine words.
 - y. 0070: `release_graph`'s walk.
+- z. 0073: an import form opening no bare names; dropped, since `import X as x` already is one
+  (workspace imports, held/0073-evidence-whole-module-imports.md).
 
 0071 is the next free number.
 
