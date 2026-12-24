@@ -175,7 +175,7 @@ base_run_seed() {{
 base_run_stage3() {{
   out={TREE}-base/build/stage-targets
   rm -rf $out
-  (cd {TREE}-base && tooling/run-stage-targets.sh --stage 3 --out $out --jobs 3 --compiler {SEED} --cargo-target {TREE}/seed/target $1) > $2.runner 2>&1 || true
+  (cd {TREE}-base && tooling/run-stage-targets.sh --allow-dirty --stage 3 --out $out --jobs 3 --compiler {SEED} --cargo-target {TREE}/seed/target $1) > $2.runner 2>&1 || true
   if [ -f $out/$1.log ]; then cp $out/$1.log $2; else cp $2.runner $2; fi
   rm -f $2.runner
 }}
@@ -253,6 +253,7 @@ NEW_TESTS_GATE = """new_rust() {{
     {{ t = 0; r = "" }}'
 }}
 base_with_tests() {{
+  local f
   [ -d {TREE}-base ] || $G worktree add -q --detach {TREE}-base $BASE
   $G -C {TREE}-base reset -q --hard && $G -C {TREE}-base clean -fdq -- seed/tests
   for f in $($G diff --name-only --diff-filter=AM $BASE -- seed/tests); do
@@ -260,6 +261,7 @@ base_with_tests() {{
   done
 }}
 case_on_base() {{
+  local f out v
   f=$BASES/$BASE/new-$1-$(sha256sum $2 | cut -c1-16)
   if [ ! -f $f ]; then
     mkdir -p $BASES/$BASE
@@ -283,6 +285,7 @@ case_on_base() {{
   cat $f
 }}
 suite_on_base() {{
+  local f
   f=$BASES/$BASE/new-$1-$2-$($G diff $BASE -- seed/tests | sha256sum | cut -c1-16)
   if [ ! -f $f ]; then
     mkdir -p $BASES/$BASE
@@ -295,7 +298,7 @@ suite_on_base() {{
 }}
 # verdict NAME SEED STAGE3 REASON: SEED and STAGE3 are fail or pass on the base.
 verdict() {{
-  where=""
+  local where=""
   [ "$2" = fail ] && where="seed"
   [ "$3" = fail ] && where="${{where:+$where and }}stage3"
   if [ -n "$where" ]; then echo "new test $1: fails on the base on $where"; return 0; fi
@@ -303,25 +306,25 @@ verdict() {{
   echo "new test $1: passes on the base on both compilers, so it does not test the item"; return 1
 }}
 new_tests() {{
+  local bad=0 c on_seed on_stage3 suite names key name reason k r v_seed v_stage3
   base_with_tests
-  bad=0
   for c in $CASES; do
-    s=$(case_on_base seed $c) || return 1
-    t=$(case_on_base stage3 $c) || return 1
-    verdict $c $s $t "$(grep -m1 '^-- passes on base:' $c | sed 's/^-- passes on base:[ ]*//')" || bad=1
+    on_seed=$(case_on_base seed $c) || return 1
+    on_stage3=$(case_on_base stage3 $c) || return 1
+    verdict $c $on_seed $on_stage3 "$(grep -m1 '^-- passes on base:' $c | sed 's/^-- passes on base:[ ]*//')" || bad=1
   done
-  for t in $SUITES; do
-    names=$(new_rust $t)
+  for suite in $SUITES; do
+    names=$(new_rust $suite)
     [ -n "$names" ] || continue
-    suite_on_base seed $t || return 1
-    suite_on_base stage3 $t || return 1
+    suite_on_base seed $suite || return 1
+    suite_on_base stage3 $suite || return 1
     key=$($G diff $BASE -- seed/tests | sha256sum | cut -c1-16)
     while IFS="$(printf '\\t')" read -r name reason; do
       for k in seed stage3; do
-        r=$BASES/$BASE/new-$k-$t-$key
+        r=$BASES/$BASE/new-$k-$suite-$key
         if grep -qx unbuilt $r || grep -qE "(^|::)$name\\$" $r; then eval v_$k=fail; else eval v_$k=pass; fi
       done
-      verdict $t::$name $v_seed $v_stage3 "$reason" || bad=1
+      verdict $suite::$name $v_seed $v_stage3 "$reason" || bad=1
     done <<EOF_NAMES
 $names
 EOF_NAMES

@@ -367,6 +367,8 @@ esac
 """
 NEW_RUNNER = """#!/bin/sh
 echo "stage3 $*" >> "$FAKE_CALLS"
+case " $* " in *" --allow-dirty "*) ;; *)
+  [ -z "$(git status --porcelain)" ] || { echo "refusing to measure a dirty tree"; exit 2; };; esac
 out=; for a in "$@"; do [ "$prev" = --out ] && out=$a; prev=$a; done
 for t in "$@"; do :; done
 mkdir -p "$out"
@@ -523,6 +525,11 @@ class NewTestsFailOnTheBase(unittest.TestCase):
         base = Path(f'{self.tree}-base')
         self.assertEqual((base / 'seed/tests/ffi.rs').read_text(), BASE_SUITE)
         self.assertFalse((base / 'seed/tests/cinch/attrs.cinch').exists())
+
+    def test_the_gate_leaves_the_callers_variables_alone(self):
+        done = self.run_gate(s3_fail='attrs.cinch', seed_suite=results(reads_attributes=False, slow_one=False),
+                             s3_suite=results(), step='name=mine; s=7; new_tests; echo "after: $name $s"')
+        self.assertIn('after: mine 7', done.stdout)
 
     def test_the_gate_runs_in_the_check_after_the_suites(self):
         text = pr.CHECK
