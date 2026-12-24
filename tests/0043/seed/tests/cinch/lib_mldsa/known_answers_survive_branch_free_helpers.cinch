@@ -1,0 +1,44 @@
+-- expect: run 0
+-- Keys and signatures are unchanged by the branch-free modular helpers: for each
+-- parameter set, SHA3-256 of pk || sk || deterministic signature || hedged signature
+-- (randomness SHA3-256 of "rnd") for the key from the zero seed equals the digest the
+-- stdlib gave before them, whose deterministic signatures equal RustCrypto's ml-dsa
+-- 0.1.3 byte for byte. Key generation runs Power2Round, ExpandS and key packing;
+-- signing runs MakeHint, the LowBits and z norm checks and signature packing.
+import crypto/ml-dsa
+import data/bytes
+import data/bytes/build
+import data/core
+import data/result
+import data/string hiding (
+  clone, compare, concat, find-byte-from, find-substring-from, get-u8-at, join, load-le64-at,
+  load-u128-at, repeat
+)
+import text/hex hiding (Error)
+import text/sha3
+
+digest: ml-dsa/Parameters -> Bytes
+digest p = case mldsa-key-from-seed p (bytes/new 32) of
+  Err _ -> bytes/new 0
+  Ok sk ->
+    let
+      msg = string/to-bytes "patch 0043 known answers"
+      ctx = string/to-bytes "ctx"
+      det = case mldsa-sign-deterministic sk msg ctx of
+        Ok s -> s
+        Err _ -> bytes/new 0
+      hedged = case mldsa-sign-with sk msg ctx (sha3/sum256 (string/to-bytes "rnd")) of
+        Ok s -> s
+        Err _ -> bytes/new 0
+    in sha3/sum256 (build/concat [mldsa-public-key-bytes (mldsa-public-key-of sk), mldsa-private-key-bytes sk, det, hedged])
+
+check: ml-dsa/Parameters -> String -> Int -> Int
+check p want code = if string-eq (hex/encode (digest p)) want then 0 else code
+
+main: [IO] Int
+main =
+  let
+    a = check MlDsa44 "beb4f5e41238a59489bd3a387a7a368d4de4a31be633ad58ad47a09766692672" 1
+    b = check MlDsa65 "d50dd316a508ec9d66cec9718d1205aa94e898e336d3432d19a9a77f7a1e2071" 2
+    c = check MlDsa87 "b44f276d5645c13392ec687e7d6d80eba7035511586f8ea3ffa695deee3836fc" 3
+  in if a != 0 then a else if b != 0 then b else c

@@ -32,7 +32,10 @@ the hub for the next one rather than taking a gap.
 - n. 87: a `prim`'s row does not cover its `uses` rows (the effects audit).
 - o. 88: two imports exporting one short name, refused at the import line (cinch-postgres).
 - p. 89: no tactic proves a three-term wrapping-add identity (compression's checksum lemmas).
-- q. 90 onward: free; the hub gives the next.
+- q. 90: under `import X as Y`, the seed refuses X's full path as a qualifier and Stage 3
+  accepts it (workspace imports).
+- r. 91: an imported indexed type alias (`InRange`) is unknown to Stage 3 (workspace imports).
+- s. 92 onward: free; the hub gives the next.
 
 1. **`process/args` documents a call shape its type refuses.** Its doc comment in
     `packages/stdlib/effect/process.cinch` and the generated library page say "call it
@@ -1026,6 +1029,41 @@ the hub for the next one rather than taking a gap.
     assumptions, labelled so, and conformance tests them on every zlib and gzip stream.
     *Change:* `ring` over `wrapping-add-i64` and `wrapping-mul-i64` as the ring Z/2^64, or a
     `bv_decide` whose certificate covers a few dozen additions.
+
+90. **Under `import X as Y`, the seed refuses X's full path as a qualifier, and Stage 3
+    accepts it.** With `import data/bytes as bytes`, writing `data/bytes/len-i64 (data/bytes/new
+    3)`: at `078988572` the seed (stage0 of the bootstrap) says "cinch: 4:11: unknown name
+    data/bytes/len-i64", and Stage 3 builds it, and the program exits 0 (chatg, 2026-12-24,
+    held/0073-evidence-whole-module-imports.md, r1). The seed matches the target path only for
+    an import that is not alias-only (`view_matches_qual` in seed/src/check.rs); Stage 3's
+    `qualified-imports` (compiler/cinch/resolve/scope.cinch) adds both the alias and the path.
+    The reference says `import mod as m` is "for qualified access only (`m/a`)", which reads as
+    the seed's behaviour. So code that one compiler accepts, the other refuses. *Change:* one
+    rule on both compilers, after upstream says which is meant.
+
+91. **Stage 3 does not know a type alias imported from the library: `InRange` is an unknown
+    type.** At `078988572`, this program is refused by Stage 3 with "bootstrap.check:3:15:
+    unknown type i.algebra$2farithmetic$2eInRange (unknown type constructor or unbound type
+    variable: ...)" and run to exit 0 by the seed (stage0), chatg, 2026-12-24:
+
+    ```cinch
+    import algebra/arithmetic
+
+    three: Int -> InRange 0 6 I64
+    three x = 3
+
+    main: Int
+    main = if three 0 == 3 then 0 else 1
+    ```
+
+    Written qualified (`import algebra/arithmetic as arithmetic`, `arithmetic/InRange`) it is
+    refused the same way. The same alias declared in the program (`type Within (lo: Int) (hi:
+    Int) a = { x: a | lo <= x && x <= hi }`) builds on both. So every library module that
+    states a result with `InRange` cannot be compiled from source by Stage 3:
+    `data/time/weekday` (reached through `text/time/duration`) stops at its line 72. Not yet
+    known: whether a plain imported alias (`data/sql/kernel`'s `TxKernelPod = U32`) or an alias
+    exported by a module of the program fails too. *Change:* Stage 3 resolves an imported
+    type alias as the seed does.
 
 ## To recheck on Stage 3
 

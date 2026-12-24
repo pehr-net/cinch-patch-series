@@ -1,0 +1,127 @@
+From e8c3c8ec05a48cf123705a7aced198dc3ad9a4ad Mon Sep 17 00:00:00 2001
+From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 22:02:32 -0600
+Subject: [PATCH 2/2] crypto/ml-dsa: modular helpers and MakeHint without
+ secret-dependent branches
+
+add-q, sub-q, from-signed-q, center-q, abs-q and abs-i64 run on secret coefficients: t0 in
+Power2Round and its packing, s1 and s2 in ExpandS and key packing, ct0 and w - cs2 + ct0 in
+MakeHint, r0 in the LowBits check, and z in its norm check. Each was an `if` on the value,
+which an optimised build keeps as a conditional jump (`test; jns` on Power2Round's low bits,
+`cmp $0x7fe001; jl` in MakeHint), so its timing depended on the secret. Each is now mask
+arithmetic, as high-bits-coeff and low-bits-coeff already are: `sign-mask x`, the arithmetic
+shift right by 63, is all ones for a negative x. A hint bit is the sign of -(r1 xor v1), and
+the count adds the bit rather than testing it. The helpers use the named machine operations
+(wrapping-add-i64, bit-and-i64, wrapping-shr-i64), which compile to single instructions.
+
+Results are unchanged for every input in each helper's range (checked exhaustively over the
+field, and over [-600000, 600000) for abs-i64), and keys and signatures are byte for byte
+the same (tests/cinch/lib_mldsa/known_answers_survive_branch_free_helpers). Every ML-DSA case
+of NIST's ACVP-Server v1.1.0.44 passes, 1335 of 1335. In a program built at --opt 2, the
+conditional jumps on a secret coefficient's sign or on a comparison with q in key
+generation and signing go from 30 to 0, and at --opt 0 the helpers have none; what remains
+is the norm check's rejection test, whose outcome FIPS 204 lets leak, and code over public
+values (the signature, t1, the matrix A, verification).
+---
+ packages/stdlib/crypto/ml-dsa.cinch | 43 +++++++++++++++++------------
+ 1 file changed, 26 insertions(+), 17 deletions(-)
+
+diff --git a/packages/stdlib/crypto/ml-dsa.cinch b/packages/stdlib/crypto/ml-dsa.cinch
+index 5a1210a..15e944b 100644
+--- a/packages/stdlib/crypto/ml-dsa.cinch
++++ b/packages/stdlib/crypto/ml-dsa.cinch
+@@ -582,36 +582,44 @@ verify-from-mu pk mu sig = with (sub = WrappingSubI64) in case pk of
+         else False
+ 
+ -- ---------------------------------------------------------------------
+--- Modular arithmetic modulo q = 8380417.
++-- Modular arithmetic modulo q = 8380417. Branch-free: these run on secret coefficients, so a
++-- condition becomes a mask, `sign-mask x` being all ones when x is negative and zero otherwise.
++-- Written with the named machine operations, which compile to single instructions.
+ -- ---------------------------------------------------------------------
+ 
++-- | All ones when x is negative, zero otherwise: the arithmetic shift right by 63.
++sign-mask: I64 -> I64
++sign-mask x = wrapping-shr-i64 x 63
++
+ -- | Add two field elements in [0, q - 1] modulo q = 8380417.
+ add-q: I64 -> I64 -> I64
+-add-q a b = with (add = WrappingAddI64) in with (sub = WrappingSubI64) in
+-  let s = a + b in
+-  if s >= 8380417 then s - 8380417 else s
++add-q a b =
++  let s = wrapping-sub-i64 (wrapping-add-i64 a b) 8380417 in
++  wrapping-add-i64 s (bit-and-i64 (sign-mask s) 8380417)
+ 
+ -- | Subtract two field elements in [0, q - 1] modulo q = 8380417.
+ sub-q: I64 -> I64 -> I64
+-sub-q a b = with (add = WrappingAddI64) in with (sub = WrappingSubI64) in
+-  let d = a - b in
+-  if d < 0 then d + 8380417 else d
++sub-q a b =
++  let d = wrapping-sub-i64 a b in
++  wrapping-add-i64 d (bit-and-i64 (sign-mask d) 8380417)
+ 
+ -- | Map a signed residue in [-(q - 1), q - 1] into [0, q - 1].
+ from-signed-q: I64 -> I64
+-from-signed-q x = with (add = WrappingAddI64) in if x < 0 then x + 8380417 else x
++from-signed-q x = wrapping-add-i64 x (bit-and-i64 (sign-mask x) 8380417)
+ 
+ -- | Centered representative mod+- q in [-(q - 1)/2, (q - 1)/2].
+ center-q: I64 -> I64
+-center-q x = with (sub = WrappingSubI64) in if x > 4190208 then x - 8380417 else x
++center-q x = wrapping-sub-i64 x (bit-and-i64 (sign-mask (wrapping-sub-i64 4190208 x)) 8380417)
+ 
+ -- | Infinity norm |x mod+- q| for x in [0, q - 1].
+ abs-q: I64 -> I64
+-abs-q x = with (sub = WrappingSubI64) in if x > 4190208 then 8380417 - x else x
++abs-q x = bit-xor-i64 x (bit-and-i64 (bit-xor-i64 x (wrapping-sub-i64 8380417 x)) (sign-mask (wrapping-sub-i64 4190208 x)))
+ 
+ -- | Absolute value of a small signed machine integer.
+ abs-i64: I64 -> I64
+-abs-i64 x = with (sub = WrappingSubI64) in if x < 0 then 0 - x else x
++abs-i64 x =
++  let m = sign-mask x in
++  wrapping-sub-i64 (bit-xor-i64 x m) m
+ 
+ -- ---------------------------------------------------------------------
+ -- Rounding, decomposition, and hints (FIPS 204 Algorithms 35-40).
+@@ -650,7 +658,7 @@ make-hint-coeff z r gamma2 =
+   let
+     r1 = high-bits-coeff r gamma2
+     v1 = high-bits-coeff (add-q r z) gamma2
+-  in if r1 == v1 then 0 else 1
++  in bit-and-i64 (sign-mask (wrapping-neg-i64 (bit-xor-i64 r1 v1))) 1
+ 
+ -- | Branch-free UseHint(h, r) from FIPS 204 Algorithm 40.
+ use-hint-coeff: I64 -> I64 -> I64 -> I64
+@@ -884,11 +892,13 @@ make-hint-vec-into: I64 -> Bytes -> Bytes -> Bytes -> Nat -> Nat -> Nat -> Nat
+ make-hint-vec-into gamma2 ct0 w-cs2 out k i weight =
+   if i >= k then weight
+   else
+-    let hw = make-hint-loop-at gamma2 ct0 w-cs2 out (small (1024 * i)) 0 0 in
++    -- The count is public: it is encoded in the signature and checked against omega.
++    let n = make-hint-loop-at gamma2 ct0 w-cs2 out (small (1024 * i)) 0 0 in
++    let hw = if 0 <= n then from-i64 n else 0 in
+     make-hint-vec-into gamma2 ct0 w-cs2 out k (i + 1) (weight + hw)
+ 
+--- | Tail loop computing hints for one polynomial at byte offset `base`.
+-make-hint-loop-at: I64 -> Bytes -> Bytes -> Bytes -> I64 -> I64 -> Nat -> Nat
++-- | Tail loop computing hints for one polynomial at byte offset `base`, returning their count.
++make-hint-loop-at: I64 -> Bytes -> Bytes -> Bytes -> I64 -> I64 -> I64 -> I64
+ make-hint-loop-at gamma2 ct0 w-cs2 out base j weight = with (add = WrappingAddI64) in
+   if j < 256 then
+     let
+@@ -896,8 +906,7 @@ make-hint-loop-at gamma2 ct0 w-cs2 out base j weight = with (add = WrappingAddI6
+       b = poly-get-at w-cs2 base j
+       bit = make-hint-coeff (sub-q 0 a) (add-q b a) gamma2
+       _ = poly-set-at out base j bit
+-      next-w = if bit == 1 then weight + 1 else weight
+-    in make-hint-loop-at gamma2 ct0 w-cs2 out base (j + 1) next-w
++    in make-hint-loop-at gamma2 ct0 w-cs2 out base (j + 1) (weight + bit)
+   else weight
+ 
+ -- | Multiply contiguous NTT-domain matrix `a-hat` (`k * l * 1024` B) by vector `vec` (`l * 1024` B) into zeroed `out` (`k * 1024` B).
+-- 
+2.53.0
+
