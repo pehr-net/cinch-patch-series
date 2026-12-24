@@ -1,1 +1,1 @@
-tests: from-i64 guards at their edges, and one without its fact
+tests: from-i64 guards at their edges, one without its fact, and the wrapper tagging in place

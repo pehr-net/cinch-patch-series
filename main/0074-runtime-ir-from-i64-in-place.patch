@@ -1,33 +1,37 @@
-From c8f125d8180a6a9cd3eff25ddc475c11de67f983 Mon Sep 17 00:00:00 2001
+From 060e9fdee0b197429b9f8622383f95590bbcf1b9 Mon Sep 17 00:00:00 2001
 From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 03:55:40 -0600
 Subject: [PATCH] runtime-ir: tag a non-negative I64 as an immediate Nat in
  place on 64-bit targets
 
-`from-i64` reached the optimiser as a call to `cinch_nat_from_i64`,
-which it cannot see into, so a guard written in the library's form,
-`from-i64 j <= from-i64 n - 4` under `0 <= j && 4 <= n`, kept both
-calls and its Nat subtraction and comparison, tag tests and all, in
-every pass of a loop.
+A direct `data/nat.from-i64` application is already inlined by
+`inline-known-unary`, but a call through the runtime intrinsic's
+worker, which is the path the library's guard form takes, reached the
+optimiser as a call to `cinch_nat_from_i64`. The optimiser cannot see
+into it, so a guard like `from-i64 j <= from-i64 n - 4` under
+`0 <= j && 4 <= n` kept both calls and its Nat subtraction and
+comparison, tag tests and all, in every pass of a loop.
 
 On a 64-bit target the runtime makes every non-negative I64 an
 immediate Nat (`NAT_IMMEDIATE_MAX` is `2^63 - 1`): `cinch_nat_from_i64`
 returns `(x << 1) | 1` for it and raises for a negative `x`. The
 `natFromI64` worker now writes `nat-from-i64-fast`, which tags in place
 and calls the same entry otherwise, so it decides exactly what the call
-did. That helper, which the bytes workers also use for a length, took
-the inline path only up to `2^62 - 1`; on a 64-bit target its bound is
-now `NAT_IMMEDIATE_MAX`, so it is the test `x >= 0`, and a guard's
-`0 <= j` decides it. With the words visible, the guard's facts fold the
-tag tests and the Nat arithmetic down to I64 compares. A 32-bit target
-keeps the call and the narrower bound.
+did; the seed's `nat_from_i64_word` lowers it the same way. That helper,
+which the bytes workers also use for a length, took the inline path
+only up to `2^62 - 1`. On a 64-bit target its bound is now
+`NAT_IMMEDIATE_MAX`, so its test is `x >= 0` and a guard's `0 <= j`
+decides it. That is exact: the word is unsigned and read back with
+`lshr`, and the shift carries no wrap flag. With the words visible, the
+guard's facts fold the tag tests and the Nat arithmetic down to I64
+compares. A 32-bit target is unchanged.
 ---
- compiler/cinch/runtime-ir/array.cinch | 13 +++++++++----
+ compiler/cinch/runtime-ir/array.cinch | 15 +++++++++++----
  compiler/cinch/runtime-ir/prim.cinch  | 10 ++++++++--
- 2 files changed, 17 insertions(+), 6 deletions(-)
+ 2 files changed, 19 insertions(+), 6 deletions(-)
 
 diff --git a/compiler/cinch/runtime-ir/array.cinch b/compiler/cinch/runtime-ir/array.cinch
-index 9dd0895..c83a616 100644
+index 9dd0895..88b510e 100644
 --- a/compiler/cinch/runtime-ir/array.cinch
 +++ b/compiler/cinch/runtime-ir/array.cinch
 @@ -51,7 +51,8 @@ import cinch/runtime-ir/plan (
@@ -50,13 +54,15 @@ index 9dd0895..c83a616 100644
    par-entry, par-prefix, parameter-locals, parameter-roots, parameter-value, pattern-types,
    peel-arrows, physical-words, plain-demand, platform-arguments, platform-drops, pop-inline,
    prelude-declared-intrinsic, prelude-declared-use, primitive-arguments, primitive-worker-isa,
-@@ -530,9 +532,12 @@ nat-to-i64-fast w word =
+@@ -530,9 +532,14 @@ nat-to-i64-fast w word =
    let (w3, fast-l) = fresh w2 "nfast" in let (w4, slow-l) = fresh w3 "nslow" in let (w5, done-l) = fresh w4 "ndone" in
    let (w6, fast-v) = fresh w5 "%v" in let (w7, slow-v) = fresh w6 "%v" in let (w8, res) = fresh w7 "%v" in
    ((insn-parts (line-label (insn2 (insn5 (line-label (insn2 (insn5 (line-label (insn-parts (insn5 (insn5 w8 "  " tag " = and i64 " word ", 1") "  " is-imm " = icmp ne i64 " tag ", 0") ["  br i1 ", is-imm, ", label %", fast-l, ", label %", slow-l, ", !prof !6"]) fast-l) "  " fast-v " = lshr i64 " word ", 1") "  br label %" done-l) slow-l) "  " slow-v " = call i64 @cinch_nat_to_len(i64 " word ") cold") "  br label %" done-l) done-l) ["  ", res, " = phi i64 [ ", fast-v, ", %", fast-l, " ], [ ", slow-v, ", %", slow-l, " ]"]), res)
 --- | Inline fast path for encoding a nonnegative i64 count as a tagged immediate Nat.
 +-- | Inline fast path for encoding a nonnegative i64 count as a tagged immediate Nat. On a 64-bit
-+-- target every non-negative `I64` is an immediate (the runtime's `NAT_IMMEDIATE_MAX` is `2^63 - 1`).
++-- target every non-negative `I64` is an immediate (the runtime's `NAT_IMMEDIATE_MAX` is `2^63 - 1`):
++-- the word is unsigned and read back with `lshr`, so the shift carries no wrap flag, and a value at
++-- or above `2^62` stays defined.
  nat-from-i64-fast: Writer -> String -> Bool -> (Writer, String)
  nat-from-i64-fast w value small-only =
 +  let immediate-max =
@@ -64,7 +70,7 @@ index 9dd0895..c83a616 100644
    if small-only then
      let (w1, sh) = fresh w "%v" in let (w2, res) = fresh w1 "%v" in
      ((insn5 (insn5 w2 "  " sh " = shl i64 " value ", 1") "  " res " = or i64 " sh ", 1"), res)
-@@ -541,7 +546,7 @@ nat-from-i64-fast w value small-only =
+@@ -541,7 +548,7 @@ nat-from-i64-fast w value small-only =
      let (w3, slow-l) = fresh w2 "nfslow" in let (w4, done-l) = fresh w3 "nfdone" in
      let (w5, sh) = fresh w4 "%v" in let (w6, fast-v) = fresh w5 "%v" in
      let (w7, slow-v) = fresh w6 "%v" in let (w8, res) = fresh w7 "%v" in
