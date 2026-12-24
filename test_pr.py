@@ -1009,7 +1009,10 @@ class Take(unittest.TestCase):
         self.assertIn('left out 2 reason lines', said)
 
     def test_an_item_without_them_is_taken_as_checked(self):
-        checked = self.commit('fix', {'src.rs': 'fn a() { b() }\n'})
+        # A message git commit-tree would not write back byte for byte.
+        self.commit('one', {'src.rs': 'fn a() { c() }\n'})
+        self.git('commit', '-q', '--amend', '--cleanup=verbatim', '-m', 'fix\n\n\n')
+        checked = self.git('rev-parse', 'HEAD')
         taken, said = self.take(checked)
         self.assertEqual(taken, checked)
         self.assertIn('the same tree as checked', said)

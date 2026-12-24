@@ -801,7 +801,7 @@ def without_reasons(repo, checked, base):
         return git(*args, **kw).decode().strip()
     def files(a, b):
         return [f.decode() for f in git('diff', '--name-only', '-z', '--no-renames', '--diff-filter=AM', a, b).split(b'\0') if f]
-    tip = base
+    tip, left_out = base, False
     with tempfile.TemporaryDirectory() as tmp:
         index = {'GIT_INDEX_FILE': f'{tmp}/index'}
         for commit in text('rev-list', '--reverse', f'{base}..{checked}').split():
@@ -809,6 +809,7 @@ def without_reasons(repo, checked, base):
             for path in files(base, commit):
                 body = git('cat-file', 'blob', f'{commit}:{path}')
                 if REASON.search(body):
+                    left_out = True
                     mode = text('ls-tree', commit, '--', path).split()[0]
                     blob = text('hash-object', '-w', '--stdin', data=REASON.sub(b'', body))
                     git('update-index', '--cacheinfo', f'{mode},{blob},{path}', env=index)
@@ -816,6 +817,8 @@ def without_reasons(repo, checked, base):
             keys = [f'GIT_{r}_{k}' for r in ('AUTHOR', 'COMMITTER') for k in ('NAME', 'EMAIL', 'DATE')]
             tip = text('commit-tree', text('write-tree', env=index), '-p', tip, data=git('log', '-1', '--format=%B', commit).rstrip(b'\n') + b'\n',
                        env=dict(zip(keys, who, strict=True)))
+    # With nothing to leave out, the branch is the checked commit itself.
+    tip = tip if left_out else checked
     only_reasons_differ(repo, checked, tip)
     return tip
 
