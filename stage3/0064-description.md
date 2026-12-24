@@ -20,14 +20,17 @@ Built: Stage 3 with 0036 to 0039 and 0062 to 0064 builds itself through stage 3 
 `078988572` (chatg, 2026-12-24; stages 1 to 3 in 428 s, 179 s and 163 s). The seed half's tests
 pass on the same base.
 
-Still to run, because the routes stop before `routes/exports`: `routes/calls.cinch` imports
-cinch-arrow, whose `arrow/buf` `078988572` refuses at line 491 (an `I64` index in a proof
-contract read as `Int`), which the combined run is fixing:
-- a. cinch-bindings' routes/exports, built with Stage 3 through cinch-project: `reversed`
-  returns `Bytes` and is called from Python (as `bytes`) and from Rust (as `Vec<u8>`), including
-  50 calls of 100 KB each, both under `CINCH_LEAK_CHECK=1`, with `leaked=0`;
-- b. cinch-bindings' routes/refused: a `String` export result and a `Bytes` import result,
-  each refused with this message.
+Checked with `infra/stage3.py exports` on the same tree (chatg, 2026-12-24): cinch-bindings'
+`routes/exports` built by cinch-project and called from Rust and from Python under
+`CINCH_LEAK_CHECK=1`. Both sides end `cinch-leak: live=0 immortal=0 leaked=0`, and they agree on
+33 answers, Python alone checking 16 more. It covers:
+- a. `reversed` returning `Bytes`, called from Python (as `bytes`) and from Rust (as `Vec<u8>`),
+  including 50 calls of 100 KB each.
+
+Still to run: cinch-bindings' routes/refused, a `String` export result and a `Bytes` import
+result, each refused with this message. The routes step reaches them only after
+`routes/calls.cinch`, which imports cinch-arrow, whose `arrow/buf` `078988572` refuses at line
+491 (an `I64` index in a proof contract read as `Int`); the combined run is fixing it.
 
 Two questions for review:
 
