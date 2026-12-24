@@ -1,0 +1,517 @@
+From 45a93018e4faff3235abd327ca84a4d7975146da Mon Sep 17 00:00:00 2001
+From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 02:02:45 -0600
+Subject: [PATCH] Copy an export's Bytes parameter in from C's pointer and
+ length
+
+A `foreign export` with a `Bytes` parameter was refused: "Bytes has no C
+representation at the foreign boundary". A library called from C, Rust
+or Python then has to take its input as a `RawPtr U8` and a length and
+read it through an `[IO]` prim, so even a pure function's export is
+effectful and C's pointer reaches Cinch code.
+
+An export's `Bytes` parameter now crosses as C's pointer and length
+(`const uint8_t *`, `int64_t`). The export's bridge copies them into a
+fresh `Bytes` with the runtime's `cinch_bytes_from_data` and hands it to
+the export's worker, which owns and consumes it. C keeps its buffer; the
+parameter is classified as a pointer whose role is `copied`, in both
+compilers. An import's `Bytes` arguments keep the refusal. learn/20 says
+what a C caller passes.
+
+A pointer and length that describe no bytes (a negative length, or a
+null pointer with a positive length) come from the caller, so the bridge
+checks them before the copy and faults as a broken boundary contract
+(exit 71): "a foreign boundary contract was violated: a Bytes length is
+negative, or its pointer is null with a positive length", beside the
+existing null-pointer contract fault. The runtime copy's own trap stays
+what it was, a compiler-bug fault for generated code's constant data.
+
+Tests (seed/tests/ffi.rs): `foreign_export_copies_bytes_in` calls three
+exports from C, including two byte strings around a word and an empty
+one with a null pointer, and checks C's buffer is unchanged afterwards;
+`foreign_export_refuses_a_negative_bytes_length` and
+`foreign_export_refuses_a_null_pointer_with_a_length` expect the
+contract fault, through `expect_source_object_fault`, since a fault
+exits before the runtime's leak report.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ compiler/cinch/foreign.cinch                  | 12 ++-
+ compiler/cinch/runtime-ir/alloc.cinch         | 15 +++-
+ compiler/cinch/runtime-ir/array.cinch         |  7 +-
+ compiler/cinch/runtime-ir/ownership.cinch     |  6 +-
+ compiler/cinch/runtime-ir/post-pass.cinch     | 27 ++++++-
+ learn/20-foreign-code-and-targets.md          |  2 +
+ seed/src/check_decls.rs                       | 22 ++++++
+ seed/src/codegen.rs                           | 53 +++++++++++++
+ .../ffi/foreign_export_copies_bytes_in.cinch  | 48 ++++++++++++
+ seed/tests/ffi.rs                             | 78 +++++++++++++++++++
+ 10 files changed, 260 insertions(+), 10 deletions(-)
+ create mode 100644 seed/tests/cinch/ffi/foreign_export_copies_bytes_in.cinch
+
+diff --git a/compiler/cinch/foreign.cinch b/compiler/cinch/foreign.cinch
+index d3c07f007..2759bf457 100644
+--- a/compiler/cinch/foreign.cinch
++++ b/compiler/cinch/foreign.cinch
+@@ -254,13 +254,23 @@ parameters-for importing symbol is-jpl trust word-bits abstracts aggregates ty b
+         Err (concat-all ["`#[trust-contract]` on foreign import `", symbol, "` requires a refined return type; parameter preconditions are checked statically by Cinch without `#[trust-contract]`"])
+       else
+         (case parameter-for word-bits abstracts aggregates res-carrier of Err error -> Err error; Ok result -> Ok (reverse backwards, result))
++-- An export's `Bytes` parameter crosses as C's pointer and length (`const uint8_t *`,
++-- `int64_t`), which the export's bridge copies into a fresh `Bytes` the export then owns,
++-- so no C pointer reaches Cinch code. An import's arguments keep the carriers
++-- `parameter-for` gives.
++argument-for: Bool -> Nat -> list/List String -> list/List (String, Nat, Nat) -> UType -> Result String ForeignParameter
++argument-for importing word-bits abstracts aggregates ty = case ty of
++  UCon name KType -> if bool/not importing && name == "Bytes" then
++      (let pb = ptr-byte-width word-bits in Ok (ForeignParameter ty "ptr" "copied" pb pb False False))
++    else parameter-for word-bits abstracts aggregates ty
++  other -> parameter-for word-bits abstracts aggregates ty
+ add-parameter-for: Bool -> String -> Bool -> Option (Option String) -> Nat -> list/List String -> list/List (String, Nat, Nat) -> UType -> UType -> list/List ForeignParameter -> Result String (list/List ForeignParameter, ForeignParameter)
+ add-parameter-for importing symbol is-jpl trust word-bits abstracts aggregates domain result backwards =
+   if bool/not importing && is-refined-type domain then
+     Err "a foreign export cannot have a refined parameter: C callers cannot be statically checked to satisfy Cinch preconditions; accept the plain C carrier type and validate it in Cinch"
+   else
+     let carrier = if importing then unwrap-refinement domain else domain in
+-    case parameter-for word-bits abstracts aggregates carrier of
++    case argument-for importing word-bits abstracts aggregates carrier of
+       Err error -> Err error
+       Ok argument -> parameters-for importing symbol is-jpl trust word-bits abstracts aggregates result (argument : backwards)
+ -- The intrinsic namespaces are reserved: a symbol there without a checked
+diff --git a/compiler/cinch/runtime-ir/alloc.cinch b/compiler/cinch/runtime-ir/alloc.cinch
+index 43266d72b..9493b9a5d 100644
+--- a/compiler/cinch/runtime-ir/alloc.cinch
++++ b/compiler/cinch/runtime-ir/alloc.cinch
+@@ -52,7 +52,7 @@ import cinch/runtime-ir/llvm (
+ import cinch/runtime-ir/loop-captures (load-capture)
+ import cinch/runtime-ir/ownership (
+   borrowed-local-word, bounds-fit-imm, bounds-mul-safe, deferred-let, foreign-marshal-one,
+-  foreign-null-message, inline-immediates-width-cond, inline-runtime, is-immortal-borrow-arg,
++  foreign-bytes-message, foreign-null-message, inline-immediates-width-cond, inline-runtime, is-immortal-borrow-arg,
+   program-imported-borrows
+ )
+ import cinch/runtime-ir/plan (
+@@ -95,7 +95,7 @@ import text/show (int-to-string, nat-to-string)
+ export ExprHooks (..), allocate, allocate-typed, allocate-typed-fields, borrowed-operand,
+   bundled-let, captures-from-patterns, closure, closure-with, concrete-ctor-descriptor, decimal,
+   demand-worker, emit-load-at, emit-memcmp-eq, emit-store-at, eval-borrow-args,
+-  foreign-pointer-check, foreign-result-word, fresh-scoped, fuse-scoped-arity, fuse-scoped-call,
++  foreign-bytes-check, foreign-pointer-check, foreign-result-word, fresh-scoped, fuse-scoped-arity, fuse-scoped-call,
+   given-uses, inline-int-mul, inline-nat-mul, match-fields-for, match-parameters-for,
+   match-pattern-with-tag, materialize-value-ptr, read-slot, request-demand, runtime-source-demand,
+   runtime-source-inline, runtime-source-worker, scalar-worker-shift, self-context-uses,
+@@ -591,6 +591,17 @@ concrete-ctor-descriptor: Writer -> BlockShape -> Nat -> list/List UType -> Bloc
+ concrete-ctor-descriptor w fallback-desc tag arg-tys = case class-vector (w.context) arg-tys of
+   Some codes -> shape-description 1 tag (word-codes codes)
+   None -> fallback-desc
++-- An export's `Bytes` argument from C: a negative length, or a null pointer with a positive
++-- length, describes no bytes and is the boundary's checked fault, before the copy reads them.
++foreign-bytes-check: Writer -> String -> String -> Writer
++foreign-bytes-check w address len =
++  let (w1, negative) = fresh w "%foreign" in let w2 = insn5 w1 "  " negative " = icmp slt i64 " len ", 0" in
++  let (w3, absent) = fresh w2 "%foreign" in let w4 = insn5 w3 "  " absent " = icmp eq i64 " address ", 0" in
++  let (w5, positive) = fresh w4 "%foreign" in let w6 = insn5 w5 "  " positive " = icmp sgt i64 " len ", 0" in
++  let (w7, dangling) = fresh w6 "%foreign" in let w8 = insn6 w7 "  " dangling " = and i1 " absent ", " positive in
++  let (w9, bad) = fresh w8 "%foreign" in let w10 = insn6 w9 "  " bad " = or i1 " negative ", " dangling in
++  let (a, yes) = fresh w10 "foreign_bytes" in let (b, no) = fresh a "foreign_bytes_fault" in
++  (line-label (line (insn3 (line-label (insn6 (request-demand ForeignNullFault b) "  br i1 " bad ", label %" no ", label %" yes) no) "  call void @cinch_panic(ptr @cinch.typed.foreign_bytes_message, i64 " (nat-to-string (string/length foreign-bytes-message)) ")") "  unreachable") yes)
+ foreign-pointer-check: Writer -> ForeignParameter -> String -> Writer
+ foreign-pointer-check w parameter value = if parameter.nullable then w else
+   let (next, condition) = fresh w "%foreign" in let tested = insn5 next "  " condition " = icmp ne ptr " value ", null" in
+diff --git a/compiler/cinch/runtime-ir/array.cinch b/compiler/cinch/runtime-ir/array.cinch
+index 9dd089526..dbe9b1403 100644
+--- a/compiler/cinch/runtime-ir/array.cinch
++++ b/compiler/cinch/runtime-ir/array.cinch
+@@ -38,7 +38,7 @@ import cinch/runtime-ir/llvm (
+ import cinch/runtime-ir/ownership (
+   apply-words, array-argument-classes, array-head-class, clause-pattern-irrefutable,
+   constructor-call-context, count-line, deferred-constructor, erased-constructor-call,
+-  fast-bytes-builtin, foreign-marshal-one, foreign-null-message, knot-local, knot-pointer,
++  fast-bytes-builtin, foreign-marshal-one, foreign-bytes-message, foreign-null-message, knot-local, knot-pointer,
+   knot-read, lookup-hints, name-listed, term-fields, term-types, typed-arguments, unwrap-let-var,
+   val-refusal, wide-refusal
+ )
+@@ -713,8 +713,9 @@ prelude-declared-intrinsic symbol =
+ foreign-null-declarations: Writer -> Writer
+ foreign-null-declarations w =
+   let bytes = nat-to-string (string/length foreign-null-message) in
+-  global (global w "declare void @cinch_panic(ptr, i64) noreturn")
+-    (cat ["@cinch.typed.foreign_null_message = private unnamed_addr constant [", bytes, " x i8] c\"", foreign-null-message, "\""])
++  global (global (global w "declare void @cinch_panic(ptr, i64) noreturn")
++    (cat ["@cinch.typed.foreign_null_message = private unnamed_addr constant [", bytes, " x i8] c\"", foreign-null-message, "\""]))
++    (cat ["@cinch.typed.foreign_bytes_message = private unnamed_addr constant [", nat-to-string (string/length foreign-bytes-message), " x i8] c\"", foreign-bytes-message, "\""])
+ 
+ scalar-worker-operands: Writer -> list/List ForeignParameter -> Nat -> (Writer, list/List String)
+ scalar-worker-operands w parameters index = case parameters of
+diff --git a/compiler/cinch/runtime-ir/ownership.cinch b/compiler/cinch/runtime-ir/ownership.cinch
+index 6ab514981..8bd0ab096 100644
+--- a/compiler/cinch/runtime-ir/ownership.cinch
++++ b/compiler/cinch/runtime-ir/ownership.cinch
+@@ -43,7 +43,7 @@ import cinch/runtime-ir/llvm (all-i64-llvms, apply-ret-needs-sret, builtin-class
+ export ImportedBinary, ImportedConstant, ImportedLocal, ImportedNot, ImportedOperations, SwitchJoin (..), alloc-last-type, alloc-unbox-handle, alternatives-llvm, any-borrowed-local, any-wide-term, apply-one, apply-word-batch, apply-words, arena-err-helper, arena-helper-symbol, arena-ok-helper, array-argument-classes
+ export array-head-class, bool-at-slot, borrowed-local-word, builtin-arguments, builtin-borrow-mask, builtin-known, builtin-result-class, builtin-result-llvm, builtin-saved-tys, call-spine, case-scrutinee-only, clause-pattern-irrefutable, collect-string-arms, collect-tag-groups, compare-typed, compare-word, constructor-call-context, count-line
+ export count-line-class, deferred-constructor, deferred-let, deferred-value, drop-bools, drop-if, drop-locals, drop-terms, emit-bubble-walk, emit-niche-encode, emit-niche-pack, emit-stack-borrow-mut, emit-yield-guard, erased-constructor-call, ev-label-hash, external-prim-isa-mask, extract-option-alts, fast-bytes-builtin
+-export field-words, flat-field-types, foreign-abi-coherent, foreign-argument-types, foreign-c-parameter-types-for, foreign-c-result, foreign-c-type-for, foreign-marshal, foreign-marshal-one, foreign-null-message, foreign-symbol-plans, free-reuse-token, fval-field-ids, given-borrow-drops, imported-total-body, in-loop-locals, inline-abi-agrees, inline-arithmetic
++export field-words, flat-field-types, foreign-abi-coherent, foreign-argument-types, foreign-c-parameter-types-for, foreign-c-result, foreign-c-type-for, foreign-marshal, foreign-marshal-one, foreign-bytes-message, foreign-null-message, foreign-symbol-plans, free-reuse-token, fval-field-ids, given-borrow-drops, imported-total-body, in-loop-locals, inline-abi-agrees, inline-arithmetic
+ export inline-body-shape, inline-bytes-eq, inline-fused-num-cmp, inline-immediates-width-cond, inline-int-divrem, inline-known-binary-op, inline-known-unary, inline-known-unary-op, inline-linear, inline-nat-divrem, inline-nat-sub, inline-operation, inline-ordering, inline-runtime, inline-sort, inline-sorts, inline-string-cmp, is-bare-value-local
+ export is-immortal-borrow-arg, is-int-const, is-local-id, is-string-type, isa-mask-covers, knot-local, knot-pointer, knot-read, local-isa-scope, lookup-hints, matching-reuse-ctor, mvar-argument-classes, mvar-monomorphic, name-listed, nat-to-hex, native-classes, pad-word-args, primitive-immediate-arguments
+ export program-imported-borrows, reader-run-action, reader-unbox, request-layout, request-tuple-shape, reset-partition-fields, resolve-array-op, resolve-foreign-target, runtime-source-let, single-direct-move-slot, split-atomic-args, stamp-reuse-header, store-reuse-words, switch-join, symbol-for-dictionary, tag-group-switch-entries, take-bools, take-terms
+@@ -706,6 +706,10 @@ foreign-marshal-one w parameter value =
+     let (next, bits) = fresh w "%foreign" in let narrow = insn5 next "  " bits " = trunc i64 " value " to i32" in
+     let (ready, result) = fresh narrow "%foreign" in (insn5 ready "  " result " = bitcast i32 " bits " to float", result)
+   else let (next, result) = fresh w "%foreign" in (insn6 next "  " result " = trunc i64 " value " to " ty, result)
++-- The fault an export's `Bytes` argument raises when C passes a pointer and length
++-- that describe no bytes.
++foreign-bytes-message: String
++foreign-bytes-message = "a foreign boundary contract was violated: a Bytes length is negative, or its pointer is null with a positive length"
+ foreign-null-message: String
+ foreign-null-message = "a foreign boundary contract was violated: null pointer where the binding requires non-null"
+ #[diverges]
+diff --git a/compiler/cinch/runtime-ir/post-pass.cinch b/compiler/cinch/runtime-ir/post-pass.cinch
+index ef936a59c..06d9b4ad1 100644
+--- a/compiler/cinch/runtime-ir/post-pass.cinch
++++ b/compiler/cinch/runtime-ir/post-pass.cinch
+@@ -50,7 +50,7 @@ import cinch/runtime-ir/llvm (class-owner, count-line-class-obj, count-line-leaf
+ import cinch/runtime-ir/ownership (apply-words, builtin-known, count-line-class, emit-bubble-walk, external-prim-isa-mask, foreign-c-result, foreign-c-type-for, foreign-marshal-one, in-loop-locals, inline-body-shape, lookup-hints, name-listed, program-imported-borrows, typed-call, wide-refusal)
+ import cinch/runtime-ir/array (cpr-plan, analyze-worker, definition-has-non-word, definition-result-llvm, par-prefix, pattern-types, peel-arrows, plain-demand, primitive-worker-isa, value-signature)
+ import cinch/runtime-ir/foreign (csr-plan, version-present, with-versions)
+-import cinch/runtime-ir/alloc (closure, demand-worker, foreign-pointer-check, foreign-result-word, match-fields-for, match-parameters-for, request-demand, runtime-source-worker, static-closure-with)
++import cinch/runtime-ir/alloc (closure, demand-worker, foreign-bytes-check, foreign-pointer-check, foreign-result-word, match-fields-for, match-parameters-for, request-demand, runtime-source-worker, static-closure-with)
+ import cinch/runtime-ir/expr (apply-terms-class, expression)
+ import cinch/runtime-ir/tail (proof-worker-stages-named, source-tail-clauses)
+ import cinch/runtime-ir/workers (dispatch-demand, workers)
+@@ -385,20 +385,41 @@ foreign-export-declarations: list/List ForeignParameter -> Nat -> list/List Stri
+ foreign-export-declarations parameters index = case parameters of
+   [] -> []
+   first : rest -> let tail = foreign-export-declarations rest (index + 1) in
+-    if first.class == "unit" then tail else (cat [foreign-c-type first, " %c", nat-to-string index]) : tail
++    if first.class == "unit" then tail
++    else if first.role == "copied" then (cat ["ptr %c", nat-to-string index, ", i64 %c", nat-to-string index, ".n"]) : tail
++    else (cat [foreign-c-type first, " %c", nat-to-string index]) : tail
+ 
+ -- C supplies the incoming bits. Freeze them before a pointer check or
+ -- conversion can use them in the checked worker. Unit has only a Cinch slot.
+ foreign-export-arguments: Writer -> list/List ForeignParameter -> Nat -> (Writer, list/List (String, String))
+ foreign-export-arguments w parameters index = case parameters of
+   [] -> (w, [])
+-  first : rest -> let ty = foreign-llvm-type first in
++  first : rest -> if first.role == "copied" then
++      (case foreign-bytes-argument w index of
++        (copied, value) -> case foreign-export-arguments copied rest (index + 1) of
++          (done, tail) -> (done, ("i64", value) : tail))
++    else let ty = foreign-llvm-type first in
+     let (converted, value) = if ty == "void" then (w, "0") else
+           (let (ready, safe) = fresh w "%foreign" in
+             foreign-result-word (insn6 ready "  " safe " = freeze " ty " %c" (nat-to-string index)) first safe) in
+     (case foreign-export-arguments converted rest (index + 1) of
+       (done, tail) -> (done, (if ty == "i128" then "i128" else if ty == "ptr" && foreign-pointer (base (first.parameter-type)) then "ptr" else "i64", value) : tail))
+ 
++-- An export's `Bytes` argument, C's pointer `%cN` and length `%cN.n`, copied into a fresh
++-- `Bytes` the export's worker owns and consumes. A pair that describes no bytes (a negative
++-- length, or a null pointer with a positive length) is the boundary's checked fault.
++foreign-bytes-argument: Writer -> Nat -> (Writer, String)
++foreign-bytes-argument w index =
++  let c = cat ["%c", nat-to-string index] in
++  let (w1, address) = fresh w "%foreign" in
++  let w2 = line w1 (cat ["  ", address, " = ptrtoint ptr ", c, " to i64"]) in
++  let (w3, frozen) = fresh w2 "%foreign" in
++  let w4 = line w3 (cat ["  ", frozen, " = freeze i64 ", address]) in
++  let (w5, len) = fresh w4 "%foreign" in
++  let w6 = line w5 (cat ["  ", len, " = freeze i64 ", c, ".n"]) in
++  let (w7, bytes) = fresh (foreign-bytes-check w6 frozen len) "%foreign" in
++  (line w7 (cat ["  ", bytes, " = call i64 @cinch_bytes_from_data(i64 ", frozen, ", i64 ", len, ")"]), bytes)
++
+ foreign-export-roots: list/List (String, ForeignPlan) -> list/List (String, list/List Nat)
+ foreign-export-roots exports = map (\pair -> case pair of (name, plan) -> (name, [])) exports
+ 
+diff --git a/learn/20-foreign-code-and-targets.md b/learn/20-foreign-code-and-targets.md
+index 8e27522d3..c58919943 100644
+--- a/learn/20-foreign-code-and-targets.md
++++ b/learn/20-foreign-code-and-targets.md
+@@ -67,6 +67,8 @@ main = 0
+ 
+ Opaque foreign handles use ownership roles (`Owned` for single-owner transfer with a paired deallocator, or `Borrowed` scoped to the call), and arbitrary integer-to-pointer casts are refused.
+ 
++A `foreign export` may take `Bytes`: C passes `const uint8_t *` and an `int64_t` length, copied in before the function runs.
++
+ # Representation choices that change bytes
+ 
+ Plain Cinch `data` types use a boxed `uniform-word` layout with no C ABI representation. Attach `#[repr(...)]` when a record crosses a C boundary:
+diff --git a/seed/src/check_decls.rs b/seed/src/check_decls.rs
+index 826e1a748..b607dd331 100644
+--- a/seed/src/check_decls.rs
++++ b/seed/src/check_decls.rs
+@@ -29851,6 +29851,28 @@ impl Checker {
+                     "a foreign export cannot have a refined parameter: C callers cannot be statically checked to satisfy Cinch preconditions; accept the plain C carrier type and validate it in Cinch",
+                 ));
+             }
++            // An export's `Bytes` parameter crosses as C's pointer and
++            // length, which the export entry copies into a fresh `Bytes`
++            // the export owns, so no C pointer reaches Cinch code.
++            if !f.is_import && matches!(param_carrier, Ty::Bytes) {
++                params.push(crate::core::AbiParam {
++                    ty: "Bytes".to_string(),
++                    class: crate::core::AbiClass::Ptr,
++                    role: "copied".to_string(),
++                    allocator: String::new(),
++                    nullable: false,
++                    width: self.ptr_bytes(),
++                    align: self.ptr_bytes(),
++                    signed: false,
++                    pointee_align: 0,
++                    by_value: false,
++                    tag: 0,
++                    fields: Vec::new(),
++                    leaves: Vec::new(),
++                    value_layout: None,
++                });
++                continue;
++            }
+             params.push(
+                 self.abi_param(&param_carrier)
+                     .map_err(|e| Error::at(f.span, e.message))?,
+diff --git a/seed/src/codegen.rs b/seed/src/codegen.rs
+index 1dcbc1c64..42a2632b9 100644
+--- a/seed/src/codegen.rs
++++ b/seed/src/codegen.rs
+@@ -1353,6 +1353,11 @@ fn emit_module_cow(
+             FFI_NULL_MSG.len(),
+             FFI_NULL_MSG
+         ));
++        out.push_str(&format!(
++            "@__cinch_ffi_bytes = internal constant [{} x i8] c\"{}\"\n",
++            FFI_BYTES_MSG.len(),
++            FFI_BYTES_MSG
++        ));
+         for (w, name) in &reg.layout_types {
+             out.push_str(&format!("%\"{name}\" = type [{w} x i8]\n"));
+         }
+@@ -13103,6 +13108,11 @@ fn ctor_body(
+ const FFI_NULL_MSG: &str =
+     "a foreign boundary contract was violated: null pointer where the binding requires non-null";
+ 
++/// The fault message for an export's `Bytes` argument whose C pointer and
++/// length describe no bytes.
++const FFI_BYTES_MSG: &str =
++    "a foreign boundary contract was violated: a Bytes length is negative, or its pointer is null with a positive length";
++
+ /// The LLVM type of one foreign parameter or result's C shape on a target with `usize_bits`.
+ fn abi_llvm_ty(p: &AbiParam, usize_bits: u32) -> &'static str {
+     match &p.class {
+@@ -13381,6 +13391,25 @@ fn check_non_null(b: &mut Builder, v: &str, fault: &str) {
+     b.start(&cont);
+ }
+ 
++/// Branch to `fault` when an export's `Bytes` argument, address word `d` and
++/// length `len`, describes no bytes: a negative length, or a null pointer
++/// with a positive length.
++fn check_bytes(b: &mut Builder, d: &str, len: &str, fault: &str) {
++    let negative = b.reg();
++    b.line(&format!("{negative} = icmp slt i64 {len}, 0"));
++    let absent = b.reg();
++    b.line(&format!("{absent} = icmp eq i64 {d}, 0"));
++    let positive = b.reg();
++    b.line(&format!("{positive} = icmp sgt i64 {len}, 0"));
++    let dangling = b.reg();
++    b.line(&format!("{dangling} = and i1 {absent}, {positive}"));
++    let bad = b.reg();
++    b.line(&format!("{bad} = or i1 {negative}, {dangling}"));
++    let cont = b.label();
++    b.line(&format!("br i1 {bad}, label %{fault}, label %{cont}"));
++    b.start(&cont);
++}
++
+ /// Append one unit's shared fault block.
+ fn ffi_fault_block(b: &mut Builder, fault: &str) {
+     b.start(fault);
+@@ -14060,6 +14089,8 @@ fn export_entry(out: &mut String, plan: &ForeignPlan, reg: &Registry, cx: &Lower
+     b.pointer_bytes = reg.pointer_bytes;
+     let fault = b.label();
+     let mut any_check = false;
++    let bytes_fault = b.label();
++    let mut any_bytes = false;
+     let mut params: Vec<String> = Vec::new();
+     let mut words: Vec<String> = Vec::new();
+     // A result-buffer aggregate result crosses first, through the C
+@@ -14081,6 +14112,20 @@ fn export_entry(out: &mut String, plan: &ForeignPlan, reg: &Registry, cx: &Lower
+                 let w = c_to_word(&mut b, *s, usize_bits, &n);
+                 words.push(if s.is_wide() { freeze_at(&mut b, &w, 128) } else { freeze_word(&mut b, &w) });
+             }
++            AbiClass::Ptr if p.role == "copied" => {
++                // An export's `Bytes` argument: C's pointer and length,
++                // copied into a fresh `Bytes` the export owns. A pair that
++                // describes no bytes (a negative length, or a null pointer
++                // with a positive length) is the boundary's checked fault.
++                params.push(format!("ptr {n}, i64 {n}.n"));
++                let d = b.reg();
++                b.line(&format!("{d} = ptrtoint ptr {n} to i64"));
++                let d = freeze_word(&mut b, &d);
++                let len = freeze_word(&mut b, &format!("{n}.n"));
++                check_bytes(&mut b, &d, &len, &bytes_fault);
++                any_bytes = true;
++                words.push(rt_call(&mut b, "cinch_bytes_from_data", &[format!("i64 {d}"), format!("i64 {len}")]));
++            }
+             AbiClass::Ptr => {
+                 params.push(format!("ptr{} {n}", param_attrs(p, true)));
+                 if !p.nullable {
+@@ -14312,6 +14357,14 @@ fn export_entry(out: &mut String, plan: &ForeignPlan, reg: &Registry, cx: &Lower
+     if any_check {
+         ffi_fault_block(&mut b, &fault);
+     }
++    if any_bytes {
++        b.start(&bytes_fault);
++        b.line(&format!(
++            "call void @cinch_panic(ptr @__cinch_ffi_bytes, i64 {})",
++            FFI_BYTES_MSG.len()
++        ));
++        b.line("unreachable");
++    }
+     out.push_str(&b.finish(&header));
+     Ok(())
+ }
+diff --git a/seed/tests/cinch/ffi/foreign_export_copies_bytes_in.cinch b/seed/tests/cinch/ffi/foreign_export_copies_bytes_in.cinch
+new file mode 100644
+index 000000000..9d152f6cf
+--- /dev/null
++++ b/seed/tests/cinch/ffi/foreign_export_copies_bytes_in.cinch
+@@ -0,0 +1,48 @@
++-- An export's `Bytes` parameter is C's pointer and length, copied into a
++-- fresh `Bytes` the export owns: C keeps its buffer, and no C pointer
++-- reaches Cinch code.
++foreign import ccall "cinch.runtime.bytesLenI64" bytes-len-i64: Bytes -> I64
++foreign import ccall "cinch.runtime.bytesGetU8At" bytes-get-u8-at: Bytes -> I64 -> U8
++prim add-i64: I64 -> I64 -> I64
++  llvm {
++    %r = add i64 %0, %1
++    ret i64 %r
++  }
++prim lt-i64: I64 -> I64 -> Bool
++  llvm {
++    %c = icmp slt i64 %0, %1
++    %r = zext i1 %c to i8
++    ret i8 %r
++  }
++prim ge-i64: I64 -> I64 -> Bool
++  llvm {
++    %c = icmp sge i64 %0, %1
++    %r = zext i1 %c to i8
++    ret i8 %r
++  }
++prim u8-to-i64: U8 -> I64
++  llvm {
++    %r = zext i8 %0 to i64
++    ret i64 %r
++  }
++
++#[diverges]
++sum-from: Bytes -> I64 -> I64 -> I64
++sum-from bs i acc =
++  if ge-i64 i 0 && lt-i64 i (bytes-len-i64 bs) then
++    sum-from bs (add-i64 i 1) (add-i64 acc (u8-to-i64 (bytes-get-u8-at bs i)))
++  else acc
++
++size: Bytes -> I64
++size bs = bytes-len-i64 bs
++foreign export ccall "fix_size" size: Bytes -> I64
++
++total: Bytes -> I64
++total bs = sum-from bs 0 0
++foreign export ccall "fix_total" total: Bytes -> I64
++
++-- Two byte strings and a word between them: each pair is placed by its
++-- own index.
++weigh: Bytes -> I64 -> Bytes -> I64
++weigh a k b = add-i64 (add-i64 (total a) k) (bytes-len-i64 b)
++foreign export ccall "fix_weigh" weigh: Bytes -> I64 -> Bytes -> I64
+diff --git a/seed/tests/ffi.rs b/seed/tests/ffi.rs
+index c3c746310..c49c1374a 100644
+--- a/seed/tests/ffi.rs
++++ b/seed/tests/ffi.rs
+@@ -96,6 +96,84 @@ int main(void) {
+     );
+ }
+ 
++#[test]
++fn foreign_export_copies_bytes_in() {
++    let o = c_fixture(
++        "bytes-in",
++        r#"
++#include <stdint.h>
++#include <string.h>
++extern int64_t cinch_exit_check(int64_t);
++extern int64_t fix_size(const uint8_t *, int64_t);
++extern int64_t fix_total(const uint8_t *, int64_t);
++extern int64_t fix_weigh(const uint8_t *, int64_t, int64_t, const uint8_t *, int64_t);
++int main(void) {
++    uint8_t buf[4] = {'a', 'b', 'c', 0};
++    int code = 0;
++    if (fix_size(buf, 3) != 3) code = 1;
++    else if (fix_total(buf, 3) != 294) code = 2;
++    else if (fix_size(0, 0) != 0) code = 3;
++    else if (fix_weigh(buf, 2, 1000, buf, 3) != 1198) code = 4;
++    else if (memcmp(buf, "abc", 4) != 0) code = 5;
++    return (int)cinch_exit_check(code);
++}
++"#,
++    );
++    expect_ok(
++        "export-bytes-in",
++        common::cinch_corpus::source("ffi", "foreign_export_copies_bytes_in"),
++        &[&o],
++        0,
++    );
++}
++
++const BYTES_FAULT: &str = "cinchruntime: a foreign boundary contract was violated: a Bytes length is negative, or its pointer is null with a positive length";
++
++/// A negative length from C describes no bytes: the export's bridge faults
++/// (exit 71) before the copy or any Cinch code runs.
++#[test]
++fn foreign_export_refuses_a_negative_bytes_length() {
++    let o = c_fixture(
++        "bytes-in-negative",
++        r#"
++#include <stdint.h>
++extern int64_t fix_size(const uint8_t *, int64_t);
++int main(void) {
++    uint8_t buf[1] = {0};
++    return (int)fix_size(buf, -1);
++}
++"#,
++    );
++    expect_source_object_fault(
++        common::cinch_corpus::source("ffi", "foreign_export_copies_bytes_in"),
++        &[&o],
++        BYTES_FAULT,
++    )
++    .expect("export-bytes-in-negative");
++}
++
++/// A null pointer with a positive length describes no bytes either; a null
++/// pointer with length zero is the empty `Bytes` (covered above).
++#[test]
++fn foreign_export_refuses_a_null_pointer_with_a_length() {
++    let o = c_fixture(
++        "bytes-in-null",
++        r#"
++#include <stdint.h>
++extern int64_t fix_size(const uint8_t *, int64_t);
++int main(void) {
++    return (int)fix_size(0, 4);
++}
++"#,
++    );
++    expect_source_object_fault(
++        common::cinch_corpus::source("ffi", "foreign_export_copies_bytes_in"),
++        &[&o],
++        BYTES_FAULT,
++    )
++    .expect("export-bytes-in-null");
++}
++
+ #[test]
+ fn foreign_export_requires_the_defined_functions_type() {
+     expect_err(
+-- 
+2.53.0
+

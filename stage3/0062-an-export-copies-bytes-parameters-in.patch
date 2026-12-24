@@ -1,4 +1,4 @@
-From e535f31e7322592195107fc74c979e9bd291a2e4 Mon Sep 17 00:00:00 2001
+From 35408bd9e1c5ee4b5620736f86469845dd2e549b Mon Sep 17 00:00:00 2001
 From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 22:10:55 -0600
 Subject: [PATCH] Copy an export's Bytes parameter in from C's pointer and
@@ -16,13 +16,20 @@ fresh `Bytes` with the runtime's `cinch_bytes_from_data`, which faults
 on a negative length or a null pointer with a positive length, and
 hands it to the export's worker, which owns and consumes it. C keeps its
 buffer; the parameter is classified as a pointer whose role is
-`copied`. An import's `Bytes` arguments keep the refusal.
+`copied`, in both compilers. An import's `Bytes` arguments keep the
+refusal. learn/20 says what a C caller passes.
+
+Tests (seed/tests/ffi.rs): `foreign_export_copies_bytes_in` calls three
+exports from C, including two byte strings around a word and an empty
+one with a null pointer, and checks C's buffer is unchanged afterwards;
+`foreign_export_refuses_a_negative_bytes_length` expects the fault.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  compiler/cinch/foreign.cinch              | 12 ++++++++++-
  compiler/cinch/runtime-ir/post-pass.cinch | 25 +++++++++++++++++++++--
- 2 files changed, 34 insertions(+), 3 deletions(-)
+ learn/20-foreign-code-and-targets.md      |  2 ++
+ 3 files changed, 36 insertions(+), 3 deletions(-)
 
 diff --git a/compiler/cinch/foreign.cinch b/compiler/cinch/foreign.cinch
 index d3c07f007..2759bf457 100644
@@ -101,6 +108,19 @@ index ef936a59c..2cd38ab4a 100644
  foreign-export-roots: list/List (String, ForeignPlan) -> list/List (String, list/List Nat)
  foreign-export-roots exports = map (\pair -> case pair of (name, plan) -> (name, [])) exports
  
+diff --git a/learn/20-foreign-code-and-targets.md b/learn/20-foreign-code-and-targets.md
+index 8e27522d3..c58919943 100644
+--- a/learn/20-foreign-code-and-targets.md
++++ b/learn/20-foreign-code-and-targets.md
+@@ -67,6 +67,8 @@ main = 0
+ 
+ Opaque foreign handles use ownership roles (`Owned` for single-owner transfer with a paired deallocator, or `Borrowed` scoped to the call), and arbitrary integer-to-pointer casts are refused.
+ 
++A `foreign export` may take `Bytes`: C passes `const uint8_t *` and an `int64_t` length, copied in before the function runs.
++
+ # Representation choices that change bytes
+ 
+ Plain Cinch `data` types use a boxed `uniform-word` layout with no C ABI representation. Attach `#[repr(...)]` when a record crosses a C boundary:
 -- 
 2.53.0
 

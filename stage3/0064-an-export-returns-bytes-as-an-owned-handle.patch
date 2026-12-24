@@ -1,4 +1,4 @@
-From 0f6a255cd8a1a4f62d19742dc627b48f45d10e4e Mon Sep 17 00:00:00 2001
+From d55e6ac4ba8924a19aa5b672e03b6eee250157d3 Mon Sep 17 00:00:00 2001
 From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 22:01:40 -0600
 Subject: [PATCH] Return an export's Bytes result to C as an owned handle
@@ -8,21 +8,35 @@ representation at the foreign boundary". A library called from Rust or
 Python then cannot return a byte string at all, and every byte-producing
 export has to take a caller's buffer and its capacity instead.
 
-Classify an export's `Bytes` result as a pointer whose role is `owned`:
-the value's own handle, which the C caller now owns. The caller reads it
-with `cinch_bytes_len` and `cinch_bytes_data` and releases it with
-`cinch_drop`. The export bridge already narrows a word result to `ptr`
-and checks it is not null, so no lowering changes.
+Classify an export's `Bytes` result as a pointer whose role is `owned`,
+in both compilers: the value's own handle, which the C caller now owns.
+The caller reads it with `cinch_bytes_len` and `cinch_bytes_data` and
+releases it with `cinch_drop`. The export bridge already narrows a word
+result to `ptr` and checks it is not null, so no lowering changes.
+
+A C caller declares the export as returning `void *` and hands that to
+the runtime's accessors, which take the handle as an `int64_t` word, as
+`(int64_t)(intptr_t)`. On a 64-bit target the two are the same bits; on
+wasm32 the pointer is 32 bits and the word 64, so the cast widens it.
+The comment on `cinch_bytes_data` said words are never freed; it now
+says the owner keeps the word alive until `cinch_drop`. learn/20 says
+how the result crosses.
 
 An import's `Bytes` result, and `Bytes` as any parameter, keep the
 refusal. A `String` result is not admitted here: a `String` is a
 constructor around private bytes, so an export returns `string/to-bytes`
 of it.
 
+Tests (seed/tests/ffi.rs): `foreign_export_returns_owned_bytes` has C
+call two exports, read 3 bytes and 0 bytes through the runtime and drop
+both; `foreign_import_bytes_result_is_refused` keeps an import's `Bytes`
+result refused.
+
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- compiler/cinch/foreign.cinch | 13 ++++++++++++-
- 1 file changed, 12 insertions(+), 1 deletion(-)
+ compiler/cinch/foreign.cinch         | 13 ++++++++++++-
+ learn/20-foreign-code-and-targets.md |  2 ++
+ 2 files changed, 14 insertions(+), 1 deletion(-)
 
 diff --git a/compiler/cinch/foreign.cinch b/compiler/cinch/foreign.cinch
 index 30b09e276..aac01da58 100644
@@ -55,6 +69,19 @@ index 30b09e276..aac01da58 100644
  add-parameter-for: Bool -> String -> Bool -> Option (Option String) -> Nat -> list/List String -> list/List (String, Nat, Nat) -> UType -> UType -> list/List ForeignParameter -> Result String (list/List ForeignParameter, ForeignParameter)
  add-parameter-for importing symbol is-jpl trust word-bits abstracts aggregates domain result backwards =
    if bool/not importing && is-refined-type domain then
+diff --git a/learn/20-foreign-code-and-targets.md b/learn/20-foreign-code-and-targets.md
+index 85fb613ed..cf8cd1b79 100644
+--- a/learn/20-foreign-code-and-targets.md
++++ b/learn/20-foreign-code-and-targets.md
+@@ -67,6 +67,8 @@ main = 0
+ 
+ Opaque foreign handles use ownership roles (`Owned` for single-owner transfer with a paired deallocator, or `Borrowed` scoped to the call), and arbitrary integer-to-pointer casts are refused.
+ 
++A `foreign export` may return `Bytes` as a handle the caller owns: read it with `cinch_bytes_len` and `cinch_bytes_data`, release it with `cinch_drop`.
++
+ `Bool` crosses as C's `bool`; a nonzero byte from C reads as `True`.
+ 
+ A `foreign export` may take `Bytes`: C passes `const uint8_t *` and an `int64_t` length, copied in before the function runs.
 -- 
 2.53.0
 

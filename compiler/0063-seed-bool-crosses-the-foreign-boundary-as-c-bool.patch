@@ -1,14 +1,15 @@
-From 374c13f7e6161626e9ddce92b2b44f152dbfe143 Mon Sep 17 00:00:00 2001
+From 721b6bb082f5268a5875d9c52a20c9d2af7b98de Mon Sep 17 00:00:00 2001
 From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 22:04:35 -0600
-Subject: [PATCH] Seed: pass Bool across the foreign boundary as C's bool
+Subject: [PATCH] seed: pass Bool across the foreign boundary as C's bool
 
 The seed half of the Stage 3 change. `abi_param` had no arm for `Bool`,
 so a `Bool` parameter or result of a foreign import or export was
 refused. Classify it as a one-byte unsigned scalar (C's `bool`, passed
 `i8 zeroext`), and where a byte comes in from C, as an export's argument
-or an import's result, make it 0 or 1 (`c_boundary_word`): C promises
-only zero or not, and Cinch compares Bool words.
+or an import's result, make it 0 or 1 (`c_boundary_word`): a C `bool` is 0 or 1, but a
+caller declaring the byte as an integer can pass any value, and Cinch
+compares Bool words.
 
 Tests: `foreign_export_takes_and_returns_bool` hands the exports a true
 of 2 and 3 from C, and `foreign_import_bool_is_normalised` has an import
@@ -17,11 +18,11 @@ return 4 and passes True and False out.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  seed/src/check_decls.rs                       |  8 ++++
- seed/src/codegen.rs                           | 18 ++++++-
+ seed/src/codegen.rs                           | 19 +++++++-
  ...oreign_export_takes_and_returns_bool.cinch |  9 ++++
  .../foreign_import_bool_is_normalised.cinch   | 11 +++++
  seed/tests/ffi.rs                             | 48 +++++++++++++++++++
- 5 files changed, 92 insertions(+), 2 deletions(-)
+ 5 files changed, 93 insertions(+), 2 deletions(-)
  create mode 100644 seed/tests/cinch/ffi/foreign_export_takes_and_returns_bool.cinch
  create mode 100644 seed/tests/cinch/ffi/foreign_import_bool_is_normalised.cinch
 
@@ -45,15 +46,16 @@ index b607dd331..c7a1ba748 100644
                  p.class = AbiClass::Scalar(*s);
                  p.width = s.size_for(self.usize_bits);
 diff --git a/seed/src/codegen.rs b/seed/src/codegen.rs
-index a5d9efcb9..1841b9fe4 100644
+index a5d9efcb9..62c352b0d 100644
 --- a/seed/src/codegen.rs
 +++ b/seed/src/codegen.rs
-@@ -13147,6 +13147,20 @@ fn word_to_c(b: &mut Builder, s: Scalar, usize_bits: u32, w: &str) -> String {
+@@ -13147,6 +13147,21 @@ fn word_to_c(b: &mut Builder, s: Scalar, usize_bits: u32, w: &str) -> String {
  }
  
  /// Convert one C scalar value to its canonical value word on a target with `usize_bits`.
 +/// A scalar C hands Cinch (an export's argument, an import's result) as a
-+/// word. A `Bool` is any nonzero byte to C, and a 0 or 1 word to Cinch.
++/// word. A C `bool` is 0 or 1, but a caller declaring the byte as an integer
++/// can pass any value, so a `Bool` is made a 0 or 1 word, any nonzero byte true.
 +fn c_boundary_word(b: &mut Builder, p: &AbiParam, s: Scalar, usize_bits: u32, v: &str) -> String {
 +    if p.ty == "Bool" {
 +        let bit = b.reg();
@@ -69,7 +71,7 @@ index a5d9efcb9..1841b9fe4 100644
  fn c_to_word(b: &mut Builder, s: Scalar, usize_bits: u32, v: &str) -> String {
      if s.is_wide() {
          return v.to_string();
-@@ -13926,7 +13940,7 @@ fn foreign_import_body(
+@@ -13926,7 +13941,7 @@ fn foreign_import_body(
                  plan,
                  &format!("{r} = call {rty} @{}({})", quote(&plan.symbol), call_args.join(", ")),
              );
@@ -78,7 +80,7 @@ index a5d9efcb9..1841b9fe4 100644
              // The C side's result is foreign input: it freezes at its own
              // width, an `i128` for a wide scalar.
              if s.is_wide() {
-@@ -14078,7 +14092,7 @@ fn export_entry(out: &mut String, plan: &ForeignPlan, reg: &Registry, cx: &Lower
+@@ -14078,7 +14093,7 @@ fn export_entry(out: &mut String, plan: &ForeignPlan, reg: &Registry, cx: &Lower
                  // The C side's argument is foreign input (an `undef`
                  // C register would otherwise leak into safe code): the
                  // word freezes before it can branch or compare.
@@ -120,7 +122,7 @@ index 000000000..43ba0aeee
 +  zero <- echo False
 +  if b == True && one == 1 && zero == 0 then 0 else 1
 diff --git a/seed/tests/ffi.rs b/seed/tests/ffi.rs
-index f15a4504a..45d303988 100644
+index f15a4504a..2836f4f23 100644
 --- a/seed/tests/ffi.rs
 +++ b/seed/tests/ffi.rs
 @@ -150,6 +150,54 @@ int main(void) {
@@ -130,7 +132,7 @@ index f15a4504a..45d303988 100644
 +#[test]
 +fn foreign_export_takes_and_returns_bool() {
 +    // The C side declares the byte as `uint8_t` so it can hand over a true
-+    // other than 1, as a C caller's `bool` from another compiler may be.
++    // other than 1, as a caller declaring a byte may.
 +    let o = c_fixture(
 +        "bool",
 +        r#"

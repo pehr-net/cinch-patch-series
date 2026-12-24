@@ -171,14 +171,19 @@ patch uses.
 
 ## g. What it was checked against
 
-`pr.py check 0057` on girdwood, 2026-12-24, pr/0057 `83583f087` on `078988572`:
+`pr.py check 0057` on cincha, 2026-12-24, commits `beb49052f` and `98e1b54b3` on `078988572`:
 
 | Gate | Result |
 | --- | --- |
-| bootstrap-check (upstream's `tooling/bootstrap.sh check -j 3`) | pass, 241 s |
-| corpus-seed (the eight cases, `cargo test --test cinch_corpus`) | 8 held, 585 s |
-| corpus-stage3 (the same, `tooling/run-stage-targets.sh --stage 3`) | 8 held, 264 s |
-| refuse-stage3 (refuse/ on Stage 3) | 14 held; 3 await (two need 0058, one friction 75), 103 s |
+| bootstrap-check (upstream's `tooling/bootstrap.sh check -j 3`) | pass, 546 s |
+| corpus-seed (the eight cases, `cargo test --test cinch_corpus`) | 8 held, 258 s |
+| corpus-stage3 (the same, `tooling/run-stage-targets.sh --stage 3`) | 8 held, 151 s |
+| refuse-stage3 (refuse/ on Stage 3) | pass, 64 s |
+| new-tests-fail-on-base | pass, 1343 s: five fail on the base on Stage 3; three pass on both by design, each saying why |
+
+The five that fail on the base are the unbounded get, set, borrow and mutable borrow, and the
+index one past the branch. The three that pass on the base are the literal index below the
+length, the literal index at the length, and the index under a precondition.
 
 Wall times vary with load on the VM: one earlier corpus-stage3 run took 5253 s behind other
 builds. With the series at `e5cec2255`, Stage 3 with 0057 also built and Arrow's gold files
