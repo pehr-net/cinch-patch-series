@@ -17,7 +17,7 @@ the hub for the next one rather than taking a gap.
 - c. 61: inflate's grow leak (compression).
 - d. 62 to 64: the verifier's (the UTF-8 validator not exported, `decreases` refusing an
   `i + w` step, `nat/to-i64` evidence).
-- e. 65: a refinement alias indexed by `Nat` (the FlatBuffers proof session).
+- e. 65: a refinement alias indexed by `Nat` (the FlatBuffers proof session); not a defect.
 - f. 66: table invariants as refinements (DEFLATE).
 - g. 67: SIMD lanes (ML-DSA).
 - h. 68 and 69: `cinch pkg` (Stage 3's cinch-project does not search `vendor/`; the seed
@@ -793,19 +793,16 @@ the hub for the next one rather than taking a gap.
     total `nat-to-i64-saturating` in the stdlib, or a refinement that a `Nat` obtained from
     a list index or length is below 2^63.
     *On 078988572, 2026-12-23:* open. tests/friction/64 is refused "no evidence for `(data/list.length-nat xs) <= 9223372036854775807`".
-65. **A refinement alias indexed by `Nat` does not check in its own module.**
-    `type In4 (n: Nat) = { p: Nat | p + 4 <= n }`, a position inside a buffer of `n` bytes in
-    the shape of reference 06's `type InRange (lo: Int) (hi: Int) a = { x: a | lo <= x && x <=
-    hi }`, stops in the module that declares it with "ill-sorted proof predicate" and "named
-    refinement has no checked constructor template", before any use crosses a module. So a bound like `p + 4 <= bytes/len b` cannot be named once and reused;
-    each function restates it as a precondition, or an indexed family carries it as a Prop
-    field (cinch-flatbuffers' `flatbuffers/view`, whose `Tab n` holds `t + 4 <= n`). Met by
-    that reader, Stage 3 at e5cec2255 with the series, chatg, 2026-12-23. Whether the
-    `Nat` sort is the cause, or the index inside the predicate, is being narrowed on
-    078988572 with the same alias over an `Int` index and with `type T (n: Nat) = { x: Nat |
-    x < n }` alone.
-    *Change:* check a Nat-indexed refinement alias as the documented form says, or have the
-    reference state the index sorts an alias accepts.
+65. **A refinement alias indexed by `Nat` was reported as not checking; the probes misused it.**
+    `type In4 (n: Nat) = { p: Nat | p + 4 <= n }`, in the shape of reference 06's `InRange`,
+    was applied like a constructor to a value and its evidence (`In4 p w`), which the reference
+    never shows: a value takes a refinement type from the facts in force where it is returned
+    (`if p + 4 <= n then Some p else None` at `Option (In4 n)`). Written that way, the alias
+    over an `Int` index, over a `Nat` index (`type T (n: Nat) = { x: Nat | x < n }`) and the
+    reader's own `In4` all check and build. cinch-flatbuffers' `proofs/probes`, Stage 3 at
+    078988572, chatg, 2026-12-24.
+    *On 078988572, 2026-12-24:* not a defect. Kept as the number the FlatBuffers session was
+    given; the reader may name its bounds with an alias rather than restating each one.
 66. **A decode table's invariants cannot be stated, so a Huffman decoder's loop has no measure.**
     DEFLATE's inflate decodes with packed lookup tables in a `Bytes` (libdeflate's layout):
     each entry holds a code length, extra bits, a kind and a value. `build` writes them, and
