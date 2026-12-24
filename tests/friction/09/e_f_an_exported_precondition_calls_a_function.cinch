@@ -1,0 +1,8 @@
+-- expect: check
+-- Friction 9 e and f: a module exports a function whose precondition calls an I64-valued
+-- function of its own, and another module calls it under a guard.
+import data/core
+import lib/box
+
+main: Int
+main = let b = make 4 in if 2 < len b then get b 2 else 0

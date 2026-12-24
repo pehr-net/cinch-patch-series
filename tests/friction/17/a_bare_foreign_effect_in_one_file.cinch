@@ -1,0 +1,8 @@
+-- expect: check
+-- Friction 17: the packages' own form, a foreign import with a bare `[Foreign, IO]`.
+import data/core
+
+foreign import ccall "getpid" get-pid: Unit -> [Foreign, IO] I32
+
+main: Int
+main = 0

@@ -1,0 +1,7 @@
+-- expect: check
+-- Friction 17: learn chapter 20's form, a named Foreign boundary, imported from a module.
+import data/core
+import lib/pid
+
+main: [IO] Int
+main = let _ = pid () in 0

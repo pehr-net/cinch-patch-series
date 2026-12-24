@@ -1,0 +1,9 @@
+-- expect: run 0
+-- Friction 20: `+` on I64.
+import data/core
+
+f: I64 -> I64 -> I64
+f a b = a + b
+
+main: Int
+main = if eq-i64 (f 2 3) 5 then 0 else 1

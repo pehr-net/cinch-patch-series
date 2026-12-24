@@ -1,0 +1,9 @@
+-- expect: check
+-- Friction 1: effect/process's doc comment gives the call shape `process/args ()`.
+import data/core
+import effect/process as process
+
+main: [IO] Int
+main = case process/args () of
+  Ok _ -> 0
+  Err _ -> 1

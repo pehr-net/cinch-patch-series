@@ -1,0 +1,19 @@
+-- expect: run 0
+-- Friction 41, measured: a bounds-checked load inside a tail call's argument. Its instruction
+-- count against let_bound.cinch's is the entry (41 times more at e5cec2255).
+import data/bytes as bytes
+import data/core
+import data/nat as nat
+import data/machine
+
+direct: Bytes -> I64 -> I64 -> Nat -> I64
+direct b j acc fuel =
+  if fuel == 0 then acc
+    else if 0 <= j && 4 <= bytes/len-i64 b then
+      (if nat/from-i64 j <= bytes/len b - 4 then
+        direct b (wrapping-add-i64 j 4) (wrapping-add-i64 acc (u32-to-i64 (bytes/load-le32-at b j))) (fuel - 1)
+      else acc)
+    else acc
+
+main: Int
+main = if eq-i64 (direct (bytes/new 4194304) 0 0 1048576) 0 then 0 else 1

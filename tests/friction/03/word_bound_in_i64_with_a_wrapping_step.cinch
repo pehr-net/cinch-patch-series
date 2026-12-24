@@ -1,0 +1,12 @@
+-- expect: run 0
+-- Friction 3 (and 23): the obvious I64 bound for a four-byte load, written with the
+-- wrapping step that compiles, discharges the load's precondition.
+import data/bytes as bytes
+import data/core
+import data/machine
+
+word: Bytes -> I64 -> U32
+word b i = if 0 <= i && i <= wrapping-sub-i64 (bytes/len-i64 b) 4 then bytes/load-le32-at b i else 0
+
+main: Int
+main = if eq-u32 (word (bytes/new 8) 2) 0 then 0 else 1

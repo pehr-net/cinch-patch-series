@@ -1,0 +1,21 @@
+-- expect: run 0
+-- Friction 55, measured: 200 pushes and 200 gets on an ArrayList, 10,000 times. Against
+-- list.cinch's count (849 M against 466 M at e5cec2255).
+import data/array-list
+import data/core
+import data/machine
+
+push-n: ArrayList I64 -> Nat -> I64 -> ArrayList I64
+push-n xs k v = if k == 0 then xs else push-n (arraylist-push xs v) (k - 1) (wrapping-add-i64 v 1)
+
+sum-al: ArrayList I64 -> U64 -> Nat -> I64 -> I64
+sum-al xs i k acc = if k == 0 then acc else case arraylist-get xs i of
+  None -> acc
+  Some x -> sum-al xs (wrapping-add-u64 i 1) (k - 1) (wrapping-add-i64 acc x)
+
+rounds: Nat -> I64 -> I64
+rounds r acc = if r == 0 then acc else
+  rounds (r - 1) (wrapping-add-i64 acc (sum-al (push-n arraylist-empty 200 0) 0 200 0))
+
+main: Int
+main = if eq-i64 (rounds 10000 0) 199000000 then 0 else 1

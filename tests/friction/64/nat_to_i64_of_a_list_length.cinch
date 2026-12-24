@@ -1,0 +1,12 @@
+-- expect: check
+-- Friction 64: a Nat from a list's length converts to I64 without a guard.
+import data/core
+import data/list
+import data/list as list
+import data/nat as nat
+
+f: List Int -> I64
+f xs = nat/to-i64 (list/length-nat xs)
+
+main: Int
+main = 0

@@ -1,0 +1,20 @@
+-- expect: run 0
+-- Friction 55, measured: the same values consed onto a list, reversed and summed.
+import data/core
+import data/list
+import data/machine
+
+cons-n: List I64 -> Nat -> I64 -> List I64
+cons-n xs k v = if k == 0 then xs else cons-n (Cons v xs) (k - 1) (wrapping-add-i64 v 1)
+
+total: List I64 -> I64 -> I64
+total xs acc = case xs of
+  Nil -> acc
+  Cons x rest -> total rest (wrapping-add-i64 acc x)
+
+rounds: Nat -> I64 -> I64
+rounds r acc = if r == 0 then acc else
+  rounds (r - 1) (wrapping-add-i64 acc (total (reverse (cons-n Nil 200 0)) 0))
+
+main: Int
+main = if eq-i64 (rounds 10000 0) 199000000 then 0 else 1

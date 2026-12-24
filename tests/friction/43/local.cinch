@@ -1,0 +1,17 @@
+-- expect: run 0
+-- Friction 43, measured: the same store helper defined in the calling module.
+import data/bytes as bytes
+import data/core
+import data/nat as nat
+import data/machine
+
+put: Bytes -> I64 -> I64 -> Unit
+put b j v =
+  if 0 <= j && 4 <= bytes/len-i64 b then (if nat/from-i64 j <= bytes/len b - 4 then bytes/store-le32-at b j (wrapping-i64-to-u32 v) else ()) else ()
+
+copy: Bytes -> I64 -> Nat -> I64
+copy dst j fuel = if fuel == 0 then 0 else
+  let _ = put dst j j in copy dst (wrapping-add-i64 j 4) (fuel - 1)
+
+main: Int
+main = if eq-i64 (copy (bytes/new 4194304) 0 1048576) 0 then 0 else 1

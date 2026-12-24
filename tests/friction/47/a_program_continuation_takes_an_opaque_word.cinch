@@ -1,0 +1,22 @@
+-- expect: check
+-- Friction 47: a program's own acquire, use and release helper whose continuation takes an
+-- opaque word, called with a lambda.
+import data/bytes as bytes
+import data/core
+
+opaque type Held: Type
+
+foreign import ccall "tmpfile" hold: Unit -> [IO] Held
+foreign import ccall "fclose" release: Held -> [IO] I32
+
+with-held: Bytes -> (Held -> [IO] Int) -> [IO] Int
+with-held b k = do
+  h <- hold ()
+  r <- k h
+  _ <- release h
+  r
+
+main: [IO] Int
+main = with-held (bytes/new 4) (\h -> do
+  _ <- release h
+  0)

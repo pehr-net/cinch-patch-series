@@ -1,0 +1,11 @@
+-- expect: refuse "reserved foreign export symbol" "cinch_export_"
+-- Friction 25: the refusal of a reserved export prefix names the escape.
+import data/core
+
+arrow-sum: I64 -> I64
+arrow-sum x = x
+
+foreign export ccall "cinch_arrow_sum" arrow-sum: I64 -> I64
+
+main: Int
+main = 0

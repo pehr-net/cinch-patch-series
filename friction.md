@@ -35,8 +35,9 @@ the hub for the next one rather than taking a gap.
     `packages/stdlib/effect/process.cinch` and the generated library page say "call it
     as `process/args ()`", but its type is `[IO] Result process/Error (List String)`, a
     value. `process/args ()` fails with ``cannot apply a value of type [IO] Result
-    ProcessError (List String)``. *Change:* a one-line fix to the doc comment.
+    process/Error (List String)``. *Change:* a one-line fix to the doc comment.
     (Seed log item 15.)
+    *On 078988572, 2026-12-23:* fixed by our patch (docs/0008), open upstream. tests/friction/01 is refused: "expected (->), found Result"; the doc comment still gives `process/args ()`.
 2. **`string/substring-index` does not say which argument is the needle.** Its type
     is `String -> String -> Option Nat`, with no doc comment. We passed the haystack first,
     and every gold case failed because the driver could not parse its own command line.
@@ -46,6 +47,7 @@ the hub for the next one rather than taking a gap.
 
 **Linking Rust**
     (Seed log item 16.)
+    *On 078988572, 2026-12-23:* fixed by our patch (docs/0009), open upstream. Not probed by a case; the signature still names no needle.
 3. **How to bound an `I64` position for a multi-byte load is not written down, and the
     obvious forms fail.** `bytes/load-le32-at` demands `0 <= i, i + 4 <= bytes/len-i64 b`.
     Branch facts in `I64` (`i <= wrapping-sub-i64 (bytes/len-i64 b) 4`, three spellings
@@ -58,6 +60,7 @@ the hub for the next one rather than taking a gap.
     Stage 3; the missing page holds whichever compiler runs. *Change:* show that form in
     reference 06 beside the branch-fact rules, and have the refusal suggest it.
     (Seed log item 30.)
+    *On 078988572, 2026-12-23:* open. tests/friction/03 is refused: "no evidence for `(i + 4) <= (data/bytes.len b)`"; reference/06 shows no bound form. stage3/0013 makes the case compile.
 4. **The website's install gives a different compiler from the one the docs describe.**
     https://cinch.systems/downloads/ installs "the latest checked Stage 3 nightly" (the
     self-hosted compiler) with `curl ... install.sh | sh`. The documentation says its
@@ -75,6 +78,7 @@ the hub for the next one rather than taking a gap.
     page and in tutorial 01 which compiler users get and which chapters do not apply to
     it; one build-from-source route; a signature from a key published elsewhere.
     (Seed log item 36.)
+    *On 078988572, 2026-12-23:* open, partly fixed upstream: one build route, and the docs say they track the current compiler. No chapter list and no signed checksum.
 5. **Counts, versions and syntax disagree between pages.** The homepage says 22 tutorial
     and 29 reference chapters; the documentation index says 24 and 31, and its navigation
     lists 25 and 33. Clang is required at 20 (downloads), 19 or later (reference 19, for
@@ -84,6 +88,7 @@ the hub for the next one rather than taking a gap.
     libraries. *Change:* generate the counts and the clang version from one source; one
     refinement syntax on the homepage, the reference's.
     (Seed log item 37.)
+    *On 078988572, 2026-12-23:* open. Counts, the clang version, the refinement syntax and the libc claim still disagree between pages.
 6. **What the proof system can do is stated three ways.** Reference 06 lists "broader proof
     automation ... a tactic surface" as Coming soon; reference 16 and tutorial 25 document a
     tactic surface as current. Tutorial 25 shows `&&` in proof statements, which our pin
@@ -91,6 +96,7 @@ the hub for the next one rather than taking a gap.
     (item 31) is stated nowhere. *Change:* one status per feature, and the limits of each
     tactic beside its description.
     (Seed log item 38.)
+    *On 078988572, 2026-12-23:* open. reference/06 still says "coming soon" where reference/16 says current; the `bv_decide` limit is unstated.
 7. **No page says what type a position should have.** Reference 05
     (https://cinch.systems/reference/05-numbers-and-primitives/) lists `Usize` for "sizes,
     indices, pointer offsets", while `bytes/get` takes `Nat` and tutorial 13 uses `Fin n` or a
@@ -99,6 +105,7 @@ the hub for the next one rather than taking a gap.
     `I64` position for a multi-byte load (item 30). *Change:* a short section in reference
     05 on choosing a position type, with the cost and the bound idiom for each.
     (Seed log item 39.)
+    *On 078988572, 2026-12-23:* open. reference/05 is unchanged; no page says what type a position should have.
 8. **No page says what a machine needs to build Stage 3.** `tooling/README.md` gives
     `CINCH_HEAP_LIMIT=2G tooling/bootstrap.sh check -j 2` as an example and nothing else:
     no minimum memory, cores or time. On our VM (4 cores, 7.9 GB, `-j 3`) a cold build of
@@ -106,6 +113,7 @@ the hub for the next one rather than taking a gap.
     build of the Rust seed, within 1 GB of the machine; the self-hosted stages peaked at
     3.2, 2.0 and 1.9 GB. *Change:* state a minimum (8 GB is the floor these figures
     suggest, 12 GB comfortable) and the time to expect, beside the build command.
+    *On 078988572, 2026-12-23:* open. tooling/README.md gives the build command with no memory, cores or time.
 9. **A precondition that calls a region-polymorphic function is refused as ill-sorted.**
     Five lines reproduce it:
 
@@ -155,6 +163,7 @@ the hub for the next one rather than taking a gap.
     not whose precondition it is or where it is declared.
     *Change:* instantiate the region before sorting the predicate; until then the
     reduction above is the report.
+    *On 078988572, 2026-12-23:* open. tests/friction/09: a is refused "ill-formed function proof contract", d "no evidence for `2 < (fn:Main.len b)`", e "missing defining nominal contract". stage3/0003 and 0009 answer a to d, held/0010 e.
 10. **The documented project layout cannot be built by the compiler users install.**
     Reference 01 and learn 08 say an import resolves to a file beside the entry, then
     `vendor/`, then the standard library, and upstream's own packages are laid out that
@@ -170,10 +179,12 @@ the hub for the next one rather than taking a gap.
     `cinch-bootstrap` crate (`module_build` with `pack_interfaces`), which ships no
     command for it. *Change:* say so on the downloads page; give Stage 3 the lookup the
     docs describe, or expose that crate's project build as a command.
+    *On 078988572, 2026-12-23:* probe to finish. tests/friction/cli/check.sh, with the flags in Stage 3's order, exits 4 on the runtime archive; its message is not yet read.
 11. **A module's object refusal names no symbol.** Stage 3 refused a FlatBuffers module
     with "bootstrap.object: source and provider symbols collide", for any of three
     different causes, with no symbol, definition or line. *Patch:* `stage3/0001`,
     which names the cause, the symbol and the definition it came from.
+    *On 078988572, 2026-12-23:* fixed by our patch (stage3/0001), open upstream. The object pass says "source and provider symbols collide" and names no symbol.
 12. **A library module whose proof mentions an imported function cannot be built.**
     The proof brings the imported body into the module so it can be unfolded, and Stage 3
     then publishes that function as the module's own, which the object pass refuses
@@ -181,6 +192,7 @@ the hub for the next one rather than taking a gap.
     builds the same program. This stopped every cinch-flatbuffers program, whose reader
     proves facts about the builder's `abs-of`. *Patch:* `stage3/0002`, with an
     eight-line reproducer.
+    *On 078988572, 2026-12-23:* fixed by our patch (stage3/0002), open upstream. tests/friction/12 is refused at the object pass with the collision of 11.
 13. **A reserved word used as a name is never called reserved.** `own`, `proof` and the
     rest of the reference's keyword table (`reference/02-lexical-structure.md`, "Identifiers
     and keywords") cannot name a binding or a signature method, which is a reasonable rule;
@@ -207,6 +219,7 @@ the hub for the next one rather than taking a gap.
     line and column, with the reference's anchor; `0006` makes `target` alone a name;
     docs `0003` sets the table to what the lexer reads and lists the retired words, and
     docs `0010` explains early, in learn 03, why keywords are reserved.
+    *On 078988572, 2026-12-23:* fixed by our patch (stage3/0004, 0006; docs/0003, 0010), open upstream. tests/friction/13: `own` gives "cannot model this declaration", a method named `own` "needs checked default", and `target` alone "`target rewrite` is retired".
 14. **A Stage 3 diagnostic gives the phase where the file name goes.** The seed writes
     `cinch: main.cinch: 3:3: ...`; Stage 3 writes `bootstrap.check:6:14: type mismatch ...`.
     In a multi-module build, upstream's build crate prefixes a library module's errors
@@ -224,6 +237,7 @@ the hub for the next one rather than taking a gap.
     into the closure and object refusals. *Patch:* `stage3/0007` (a single file)
     and `0008` (modules, through the crate): every positioned line ends with
     `(in file:line:col)`, and our driver names the real entry file.
+    *On 078988572, 2026-12-23:* fixed upstream in part (commit to find): every message ends "(in path:line:col)" (compiler/cinch/report.cinch). The object pass still gives no position.
 
 15. **A precondition crosses a module boundary only over a built-in measure.** Upstream's
     packages state 878 preconditions and none calls a function of their own: the bounds are
@@ -242,12 +256,14 @@ the hub for the next one rather than taking a gap.
     out of range or null) and the kernel (`sum-int-view`), which proves its reads where
     they are defined. *Alternatives:* a reference paragraph on what an exported contract
     may mention; an interface entry for a function by identity (friction 9, f).
+    *On 078988572, 2026-12-23:* open. tests/friction/15: a is refused "source nominal projection requires a local proof context", b "function precondition has no checked argument scope".
 16. **A `let`-bound lambda that converts its result does not compile on Stage 3.**
     `let g = \k -> u8-to-i64 (h8 k) in g at` is refused with "typed core contains an
     unresolved scheme or error term: ... a clause body is not scoped", at `1:1`; the same
     lambda returning the `U8`, converted at its use, compiles, as do lambdas passed as
     arguments. The seed accepts it; `--check` accepts it too, and only a full build
     refuses it. *Here:* `be32` in `arrow/endian` converts at each use.
+    *On 078988572, 2026-12-23:* open. tests/friction/16 is refused at 1:1: "a clause body is not scoped".
 17. **The `Foreign` effect has three forms, and none works across modules on Stage 3.**
     Learn chapter 20 names a boundary, `[Foreign Clock, IO]`, and says a foreign import
     needs one of `IO`, `Global`, `Blocking`, `Fail`, `Reentrant` or `ThreadAffine`;
@@ -262,22 +278,26 @@ the hub for the next one rather than taking a gap.
     names no boundary (`effect/clock`). `[IO r]`, which both compilers also accept, upstream
     calls legacy, and it left upstream's compiler on 2026-12-21 (`df9366bb9`); Arrow and
     FlatBuffers write `[IO]` throughout.
+    *On 078988572, 2026-12-23:* open. tests/friction/17: a bare `[Foreign, IO]` gives "a global scheme is ill-formed"; the named boundary imported gives "cannot parse imported scheme".
 18. **A comparison passed as a value once failed in lowering.** `opt-eq eq-i64 ...` in
     `arrow/integration` was refused by Stage 3's runtime lowering ("foreign call must
     supply every checked ABI argument: ... eq-i64"); wrapped as `(\x y -> eq-i64 x y)` it
     compiles. The same call in a small library module compiles either way, so this is
     recorded, not reduced.
+    *On 078988572, 2026-12-23:* not probed: the entry was never reduced to a case.
 19. **A branch fact on a field is not evidence** (seed log 11), on Stage 3 too: under
     `if b.count < 0 then ... else`, the obligation `0 <= b.count` stays open. Binding the
     field to a local first works.
     Met again as a measure: `#[decreases(n - br.bc)]` on a bit reader's record is refused
     ("could not prove ... decreases"), and the same loop over the fields as parameters
-    (`#[decreases(n - bc)]`) is proved. A call in a measure (`bytes-len-i64 src - at`) is
+    (`#[decreases(n - bc)]`) is proved. A call in a measure (`bytes/len-i64 src - at`) is
     refused as an invalid measure; the guard-derived measure covers that case.
     cinch-compression's parser proof set, Stage 3 with the series.
+    *On 078988572, 2026-12-23:* open. tests/friction/19 is refused: "no evidence for `0 <= #dependent-argument`" under the field's branch. docs/0005 documents the workaround. The measure form was not probed.
 20. **`+` on `I64` reports a missing instance** (seed log 23), on Stage 3 too: "dictionary
     instance resolution failed: no instance for Add I64". `wrapping-add-i64` is the form
     that compiles.
+    *On 078988572, 2026-12-23:* open. tests/friction/20 is refused "no instance for Add I64", and the message names no wrapping instance.
 
 21. **A program built of modules calls the standard library's primitives out of line.**
     Stage 3 compiles one module at a time, and each call into the prebuilt library object,
@@ -288,6 +308,7 @@ the hub for the next one rather than taking a gap.
     through a constructor a program's build cannot reach. *Patch:* `stage3/0011`,
     `Base::import_scalars`; `cinch-project` uses it at `--opt` 1 or more. With it the same
     sum runs at 0.5 ns a slot. Calls between a program's own modules are friction 22.
+    *On 078988572, 2026-12-23:* fixed by our patch (stage3/0011), open upstream. Not probed by a case.
 22. **Calls between a program's own modules stay out of line, and plain ThinLTO keeps most
     of them.** Upstream builds nothing with link-time optimisation, and its program build
     (the `cinch-bootstrap` crate) takes clang and link flags but chooses none, so a reader
@@ -303,6 +324,7 @@ the hub for the next one rather than taking a gap.
     `-no-pie` (the library object is not position-independent); `--no-lto` measures
     without. Every result is the same: Arrow's gold files 91/91, FlatBuffers 51/51.
     *Change:* the crate could offer the same as its program build's default at `-O2`.
+    *On 078988572, 2026-12-23:* open. Not probed by a case; no link-time optimisation flag in the bootstrap's object build.
 23. **An `I64` bound written with a wrapping step is not read as arithmetic.** A word load
     states its precondition in `I64` (`i + 4 <= bytes/len-i64 b`), but `+` and `-` on
     `I64` have no instance (friction 20) and the checker does not read the
@@ -314,6 +336,7 @@ the hub for the next one rather than taking a gap.
     `compiler/0013` is its seed half, with the same answers, so the bound
     compiles on both compilers. cinch-flatbuffers' `u32` load takes the `I64` bound with
     them: 24% fewer instructions in its Stage 3 reader bench, 0.06 s to 0.05 s (Rust 0.03).
+    *On 078988572, 2026-12-23:* fixed by our patch (stage3/0013, compiler/0013), open upstream. tests/friction/23: the three cases that should compile are refused "no evidence for `(i + 4) <= (data/bytes.len b)`"; the four that should be refused are.
 
 24. **A foreign import is not a value.** Passing one to a function
     (`foreign-sum raw-arrow-rs-sum path`, with `foreign-sum` applying it) stops Stage 3 with
@@ -323,6 +346,7 @@ the hub for the next one rather than taking a gap.
     foreign import is not first-class. *Workaround:* one wrapper per import
     (`compare.cinch`). *Alternative:* the guide's foreign-import section states it, and the
     message says "a foreign import cannot be passed as a value; wrap it in a function".
+    *On 078988572, 2026-12-23:* open. tests/friction/24 is refused "effect row type mismatch: expected {}, found {(Foreign ?3)}", which does not say a foreign import is not a value.
 
 25. **`cinch_` is reserved for foreign export symbols, and nothing says so.** Exporting
     `cinch_arrow_sum` stops Stage 3 with "reserved foreign export symbol", naming no rule;
@@ -330,6 +354,7 @@ the hub for the next one rather than taking a gap.
     `cinch_export_`. Neither reference/15's foreign-export section nor learn/20 mentions
     it. *Workaround:* `cmp_cinch_arrow_sum`. *Alternative:* the reference lists the
     reserved prefixes, and the message names them and the `cinch_export_` escape.
+    *On 078988572, 2026-12-23:* open. tests/friction/25 is refused "reserved foreign export symbol", naming no escape.
 26. **CONFORMANCE.md D65 says an export program "may be linked as a library", and nothing
     links one.** Stage 3's CLI and the bootstrap crate's pass link executables only, no
     document says what a C caller must set up, and the runtime's `cinch_reclaim_enable`
@@ -340,6 +365,7 @@ the hub for the next one rather than taking a gap.
     *Workaround:* `cinch-project --lib` (cinch-bindings' project/README.md).
     *Alternative:* a library output in the build, its caller's rule in reference/15, and
     the four changes cinch-bindings' docs/cross-language.md ("Library mode on Stage 3") proposes.
+    *On 078988572, 2026-12-23:* open. CONFORMANCE.md D65 and runtime-ir/plan.cinch are unchanged. stage3/0036 enables reclamation on load.
 27. **`cinch build --shared` is documented as the way to build a library, and the compiler
     users install has no such option.** reference/01's command table and reference/15
     ("produces a shared library without requiring `main`") state it without a qualifier,
@@ -347,6 +373,7 @@ the hub for the next one rather than taking a gap.
     seed only ... the self-hosted driver does not implement these yet". *Workaround:*
     `cinch-project --lib` and `--route`. *Alternative:* the same qualifier beside the
     option in reference/01 and reference/15, until Stage 3 has it.
+    *On 078988572, 2026-12-23:* probe to finish. tests/friction/cli/check.sh: `build --shared`, flags in Stage 3's order, exits 1 with no message. The command line takes `-C shared` and drops it.
 28. **The standard library object makes every library carry text relocations, and no
     option builds it without them.** The object Stage 3 links is the pinned
     library-provider seed's (`compiler/pins/library-provider.lock.json`); each of its
@@ -360,6 +387,7 @@ the hub for the next one rather than taking a gap.
     every reader treats as "no twin" (cinch-bindings' project/README.md, "Library mode"). *Alternative:*
     the provider also emits a position-independent object without the prefix (or with a
     stub-relative offset), for a library build to link.
+    *On 078988572, 2026-12-23:* open. tests/friction/cli/check.sh counts 10,423 `R_X86_64_64` relocations in the `.rela.text` sections of library.o.
 29. **reference/15 admits `Bytes` and `#[repr(transparent)]` records at the foreign boundary,
     and Stage 3 refuses both.** Its table of admitted types lists `Bytes` and the three
     layout attributes; `foreign import ccall "f" f: Bytes -> [IO] I64` stops with "Bytes has
@@ -371,6 +399,7 @@ the hub for the next one rather than taking a gap.
     `bytes-data` and `bytes/len-i64` (cinch-bindings' project/README.md, "Calling Rust and Python"). *Alternative:* the table
     says what Stage 3 admits, or Stage 3 admits `Bytes` as a pointer and a length, kept alive
     for the call (cinch-bindings' docs/cross-language.md).
+    *On 078988572, 2026-12-23:* open. tests/friction/29 is refused "Bytes has no C representation at the foreign boundary"; reference/15 still admits it.
 30. **An `opaque type` handle must not be null, and that is found only at run time.** A
     foreign import returning an `opaque type` that returns NULL stops the process with
     "cinchruntime: a foreign boundary contract was violated: null pointer where the binding
@@ -379,12 +408,14 @@ the hub for the next one rather than taking a gap.
     *Here:* a failed route call returns an empty handle, never null. *Alternative:* the
     reference states it, the message names the import, and a nullable opaque handle has a
     form (`MaybeNull`, as `RawPtr` has).
+    *On 078988572, 2026-12-23:* probe to finish. The check's handle program is refused for its `let` ("a `let` or `where` binding must be pure") before it reaches the null handle.
 31. **`with-alive` and `keep-alive` cannot be imported on Stage 3.** `foreign/managed` exports
     both, and its comment gives `with-alive buf (c-call (bytes-data buf))` as the way to keep
     bytes alive across a foreign call; a Stage 3 program importing them gets "`foreign/managed`
     has no member `keep-alive`" and "unknown name with-alive". Not reduced further. *Here:*
     the bytes are used again after the call (`release-alive` in `route/held` takes their
     length), as compare.cinch already did.
+    *On 078988572, 2026-12-23:* not reproduced. tests/friction/31 imports and calls `keep-alive`, builds and runs. The library pin's move to ca54f9440 is the likely cause.
 
 32. **A linear (`%1`) value is freed while its caller still holds it.** Stage 3 takes a
     `%1` type as proof that a value's count is one, updates it in place and frees it with no
@@ -395,6 +426,7 @@ the hub for the next one rather than taking a gap.
     operation on a freed or corrupt block"). *Change:* stage3/0015, which keeps the
     run-time count test unless uniqueness was proved; its message carries a 30-line
     reproducer. *Here:* the builder is a record of mutable buffers rather than a `%1` value.
+    *On 078988572, 2026-12-23:* fixed by our patch (stage3/0015), open upstream. tests/friction/32 exits 1 where 0 is wanted: the cell is freed while held.
 33. **A dead binding is released at the end of its let chain, not where reference/10 says.**
     reference/10 (Automatic reference-counted reclamation) says "a dead binding releases at
     the start of its path"; on Stage 3 a caller retains an argument before each call and
@@ -403,15 +435,18 @@ the hub for the next one rather than taking a gap.
     is never unique inside the callee. In cinch-flatbuffers' builder those calls, which are
     out of line, are 41% of the instructions. *Change:* move a binding's last use into the
     call that consumes it, as the reference describes, or say in the reference what is done.
+    *On 078988572, 2026-12-23:* open. Not probed at run time; reference/10 still says a binding releases at the start of its path.
 34. **`copyOut` cannot read a `Bytes` field through a borrow.** reference/10 gives `copyOut`
     as the way to read out of a `Ref`, for a `Copy` value; a `Bytes` field of a borrowed record
     is refused ("requires structural Copy evidence for Bytes"), and the reference names no
     other way to pass that field on borrowed. *Change:* a borrowed read of a field that is
     itself a heap value, or a line in the reference saying to match the record instead.
+    *On 078988572, 2026-12-23:* open. tests/friction/34 is refused "copyOut requires structural Copy evidence for Bytes".
 35. **A record nested in a `%1` record is re-allocated when it is bound.** Stage 3 stores a
     nested record's fields flat inside its owner, so `case b of B { cold = c, .. }` builds a
     new record for `c`, an allocation the source does not show. *Change:* say so in the
     reference, beside the in-place update it promises, or bind the nested record by reference.
+    *On 078988572, 2026-12-23:* not probed: no case.
 36. **A `RawPtr` parameter of a recursive function can reach LLVM as an `i64`.** In
     `sum-from p k i acc = ... sum-from p (k - 1) (wrapping-add-i64 i 1) (wrapping-add-i64 acc
     (u8-to-i64 (lent-u8 p i)))`, Stage 3 at `--opt 2` builds a closure for the call's
@@ -420,6 +455,7 @@ the hub for the next one rather than taking a gap.
     compiles (routes/exports/route-exports.cinch). The same shape with a `BytesBuilder` in
     place of `acc` (cinch-arrow.cinch's `push-lent`) compiles. *Change:* store a pointer
     argument as a pointer, or widen it with `ptrtoint`, wherever a closure captures it.
+    *On 078988572, 2026-12-23:* probe to finish. tests/friction/36 needs `RawPtr`'s parameter, an effect row on its import, and the entry's shape (the load nested in the recursive call).
 37. **A name with a digit after a hyphen is refused as an undeclarable declaration.**
     `t-300: I64` and `t-300 = 300` give "the parser cannot model this declaration: t-300:
     I64", and the next symptom is a use of it: "unknown name t". The identifier rule in
@@ -427,6 +463,7 @@ the hub for the next one rather than taking a gap.
     neither message says so (seed log 33 found the same on the seed). Met in
     cinch-protobuf, and in cinch-parquet as `gather-32`. *Change:* name the rule in the message: "an identifier cannot have a
     digit after a hyphen (reference/02); `t-300` reads as `t - 300`".
+    *On 078988572, 2026-12-23:* open. tests/friction/37 is refused "the parser cannot model this declaration: t-300: I64", naming no identifier rule.
 38. **A `case` inside a `let` gets one of two layout messages, neither naming the binding.**
     With a `case` as a `let` binding's value and its alternatives at the binding's column,
     Stage 3 says "layout block must indent farther than its enclosing block at column 7",
@@ -437,6 +474,7 @@ the hub for the next one rather than taking a gap.
     or moving the `case` into a helper, builds. Met in cinch-protobuf's message.cinch.
     *Change:* name the token the enclosing block starts at, and in the second form say that
     the `case` alternatives closed the `let` block.
+    *On 078988572, 2026-12-23:* open. tests/friction/38 is refused, and its message does not name the binding.
 39. **The installed compiler resolves the standard library from a pinned, older library,
     not from the tree's `packages/stdlib`.** At upstream `e5cec2255`, `import data/string`
     and a call to `string/from-bytes-range` give "unknown name string/from-bytes-range (name
@@ -448,6 +486,7 @@ the hub for the next one rather than taking a gap.
     copies the bytes and calls `string/from-bytes`. *Change:* say in the not-in-scope
     message that the name exists in the tree's source but not in the pinned library, and
     give the pin; or move the library pin with each stdlib addition.
+    *On 078988572, 2026-12-23:* not reproduced. tests/friction/39 imports `text/pretty` and builds. A name not in scope still names no pin.
 40. **A computed shift amount must be a `U32`, and the mismatch does not say how to get
     one.** `f x s = wrapping-shr-i64 x s`, with `s: I64`, gives "type mismatch: expected U32,
     found I64". A literal amount builds, because it takes the type `U32`. With the amount in a
@@ -455,6 +494,7 @@ the hub for the next one rather than taking a gap.
     `wrapping-i64-to-u32`. Met in cinch-parquet's RLE bit-unpacking. *Change:* when a `U32` is
     expected and an `I64` found, name the conversion, as the `nat/to-i64` message already
     does for its case.
+    *On 078988572, 2026-12-23:* open. tests/friction/40 is refused "expected U32, found I64" and names no conversion.
 41. **A bounds-checked load written inside a tail call's argument applies the primitive as a
     closure, allocating on every pass.** A loop over a 4 MB buffer, `direct b (wrapping-add-i64
     j 4) (wrapping-add-i64 acc (u32-to-i64 (bytes/load-le32-at b j))) (fuel - 1)` under an
@@ -471,6 +511,7 @@ the hub for the next one rather than taking a gap.
     where this one runs slowly: a recursive call whose argument nests a load. *Change:* lower
     a saturated primitive in a tail call's arguments to a direct call, as the let-bound form
     already is.
+    *On 078988572, 2026-12-23:* open, smaller. tests/friction/41 at --opt 2: direct 678,774,954 instructions against let_bound 63,260,130, 10.7 times (41 times at e5cec2255).
 42. **The standard library's decompressors are many times slower than the Rust crates'.**
     Decompressing every page of cinch-parquet's bench file (about 40 MB out) with Cinch's
     `Text.*` codecs, against the `parquet` crate 60.2.0 in the same process, median time
@@ -480,6 +521,7 @@ the hub for the next one rather than taking a gap.
     its own code does. *Change:* the inflate loop first, since gzip is the outlier and Parquet's
     common default. Addressed by the cinch-compression port, not by a patch to the stdlib
     (Pehr, 2026-12-23: compression friction is answered by a mature port).
+    *On 078988572, 2026-12-23:* superseded by the cinch-compression port (Pehr, 2026-12-23). Not probed.
 43. **A function that stores into a `Bytes` argument is passed it owned across a module
     boundary.** A `Bytes -> I64 -> I64 -> Unit` store helper imported from another module costs
     one reference-count increment and one decrement per call: copying 1,048,576 words through
@@ -500,6 +542,7 @@ the hub for the next one rather than taking a gap.
     instructions (a502218). The inline form is refused for a constant index (`set-le64 st 0
     ...`) and for a field projection used twice as the destination (`acc.aoffs`), which keep
     the helpers. The hand-inlined form stays only until this is patched.
+    *On 078988572, 2026-12-23:* not reproduced. tests/friction/43 at --opt 2: imported 101,008,861 instructions against local 101,008,857.
 
 44. **`cinch pkg` ignores the documented `[[dependencies]]` array form without a word.**
     Upstream's reference 29 documents `[[dependencies]]`, but Stage 3's manifest parser (pinned
@@ -509,6 +552,7 @@ the hub for the next one rather than taking a gap.
     does not read. *Patch:* `stage3/0037` reads each `[[dependencies]]` row as the seed reads it
     (`source` registry, path or git) and refuses a row missing what its source needs, in the
     seed's words; reference 29 and the seed already give both forms.
+    *On 078988572, 2026-12-23:* fixed by our patch (stage3/0037), open upstream. tests/friction/pkg/check.sh: exit 0, "installed 0 package(s)", nothing vendored.
 45. **A git dependency cannot be installed offline.** `cinch pkg` clones every git source
     into a fresh `mktemp /tmp/cinch-pkg-git-*`; there is no cache in the package store to
     seed, so a build with no network (our sandboxes) cannot resolve a git dependency at all.
@@ -518,6 +562,7 @@ the hub for the next one rather than taking a gap.
     installs from a clean one there without fetching. A lookup in a documented layout, so it
     joins the series rather than `held/`. The private runner's `infra/gitcache.py` (branch
     `pkgcache/work`) seeds that entry from the workstation's checkout.
+    *On 078988572, 2026-12-23:* fixed by our patch (stage3/0038), open upstream. tests/friction/pkg/check.sh: with the remote gone, "failed to clone git package".
 46. **`pkg install --locked` checks nothing but the lock's syntax.** It parses `.cinchlock`
     and prints "locked lockfile OK (N package(s))", without comparing the lock with
     `package.toml` or with the installed content, so it refuses no drift. *Change:* compare
@@ -527,6 +572,7 @@ the hub for the next one rather than taking a gap.
     the lock records. A vendored copy that differs from the lock is not refused by `--locked`,
     which rewrites `vendor/` from the checked source, as the seed does; `cinch pkg verify`
     refuses it.
+    *On 078988572, 2026-12-23:* fixed by our patch (stage3/0039), open upstream. tests/friction/pkg/check.sh: a lock naming greet is accepted for a manifest naming other.
 
 47. **A continuation a program writes cannot take a `Held`.** cinch-bindings' route/held
     offers `with-bytes x (\\v -> ...)`, and it compiles; a program's own `upb-with: Bytes ->
@@ -537,6 +583,7 @@ the hub for the next one rather than taking a gap.
     rebuilds upb's message class inside every timed call. Met by cinch-protobuf's compare
     through the pypi route. *Change:* give `Held`, an opaque word, the known representation as
     a lambda or closure parameter that it has inside route/held.
+    *On 078988572, 2026-12-23:* not reproduced. tests/friction/47, with `opaque type Held: Type`, builds and runs.
 48. **"polymorphic or aggregate let needs runtime lowering" on a `Held` bound from a program's
     own function.** `cls <- class-from set`, with `class-from: Bytes -> [IO] Held`, refused at
     the `CLet` fall-through in `compiler/cinch/runtime-ir/expr.cinch`, in the entry file and in
@@ -544,6 +591,7 @@ the hub for the next one rather than taking a gap.
     cinch-protobuf's compare. Met again by cinch-slh-dsa's compare: a do-bind of a `Held`
     (`rk <- with-bytes ... rs-call ...`) fails the same way unless the entry module also calls
     route/py's `py-item`, a lead toward the shape that decides it.
+    *On 078988572, 2026-12-23:* not probed: the entry was never reduced to a case.
 
 49. **The standard library's zstd compressor writes frames other decoders reject.** At
     `zstd/compress-level 3`, the first 290,792 bytes of Silesia's xml compress to a
@@ -555,6 +603,7 @@ the hub for the next one rather than taking a gap.
     Block_Maximum_Size). A correctness fault: data written by Cinch cannot be read by anyone
     else. Reproduction: cinch-compression `python3 infra/run.py --zstd-reduce xml 3`
     (`triage/zstd-frame.cinch`, `triage/zstd_reduce.py`).
+    *On 078988572, 2026-12-23:* not probed here; the cinch-compression session reruns its triage.
 50. **The standard library's zlib inflater exhausts the stack on large input.** `text/zlib`'s
     inflate, which `text/gzip`'s gzip/decode also uses, exits "cinch: exhausted: stack" on
     Silesia's dickens (10,192,446 bytes, a zlib level-6 stream from Python); `text/flate`'s
@@ -566,6 +615,7 @@ the hub for the next one rather than taking a gap.
     upstream as a problem only if Pehr sends it (`reports/`).
     Addressed by the cinch-compression port, not by a patch to the stdlib; reported
     upstream as a problem only if Pehr sends it (`reports/`).
+    *On 078988572, 2026-12-23:* superseded by the cinch-compression port. Not probed.
 
 52. **`cinch pkg` resolves a path dependency against the working directory, not the manifest.**
     Reference 29 says a path source's "Directory resolved relative to the declaring manifest",
@@ -576,6 +626,7 @@ the hub for the next one rather than taking a gap.
     ../greet has no package.toml manifest"; run from `app/` it installs. Stage 3 with 0037 to
     0039 on main e90a92023, cincha, 2026-12-23. Does not touch cinch-arrow's dependency on
     cinch-flatbuffers, a git source, so no patch is proposed for now.
+    *On 078988572, 2026-12-23:* open. tests/friction/pkg/check.sh: "path package ../greet has no package.toml manifest".
 53. **`cinch pkg install` installs a project's own dependencies and none of theirs.** Reference
     29's `cinch pkg` "resolves closures", and the seed's `plan_packages` walks each package's own
     dependencies; Stage 3 installs only the entries of the project's manifest. With `app` on
@@ -583,6 +634,7 @@ the hub for the next one rather than taking a gap.
     "installed acme/mid 0.1.0" and vendors `mid` alone; `leaf` is neither vendored nor locked, and
     a build importing `mid` cannot find `leaf`'s modules. Same build and date as 52.
     cinch-flatbuffers declares no dependencies, so cinch-arrow does not meet it; no patch for now.
+    *On 078988572, 2026-12-23:* open. tests/friction/pkg/check.sh: the middle package is vendored, the leaf is not.
 54. **A registry dependency is reported installed and nothing is written.** Stage 3's
     `install-registry` fetches the release's metadata and prints "installed NAME VERSION" with an
     identity, but downloads no bundle and writes neither `vendor/` nor `.cinchlock`, where the
@@ -591,6 +643,7 @@ the hub for the next one rather than taking a gap.
     metadata file, `CINCH_REGISTRY=http://127.0.0.1:8787`), `cinch pkg install` prints
     "installed acme/greet 0.1.0", exits 0, and leaves no `vendor/` and no lock. Same build and
     date as 52. cinch-arrow has no registry dependency; no patch for now.
+    *On 078988572, 2026-12-23:* open. tests/friction/pkg/check.sh: exit 0 and "installed acme/greet 0.1.0", with no vendor/ and no lock.
 
 55. **No growable array a decoder can build cheaply: `data/array-list` allocates per element.**
     A decoder that wants a slot per field pushes values as they arrive. `data/array-list` offers
@@ -613,6 +666,7 @@ the hub for the next one rather than taking a gap.
     `--opt 2`. *Change:* push and get on a unique `ArrayList` of a word-sized element without a
     box or an `Option` cell, as the module's own table describes a unique push and set ("0 allocs", "0 RC traffic"); then a per-field
     index is cheaper than the scans.
+    *On 078988572, 2026-12-23:* open. tests/friction/55 at --opt 2: array_list 652,545,731 instructions against list 412,275,015, 1.58 times.
 56. **Returning two values allocates, so a decoder keeps its position in a heap cell.** A
     varint reader that returns the value and the next position as `(I64, I64)` allocates a
     16-byte cell per call and releases it at the caller's `let (v, q) = ...`. The way out,
@@ -638,6 +692,7 @@ the hub for the next one rather than taking a gap.
     the code. It costs nothing at run time (162,555 to 8,482 instructions a verification
     with the per-step records gone), but it is an encoding that a two-word return would make
     unnecessary.
+    *On 078988572, 2026-12-23:* open. tests/friction/56 at --opt 2: pair 364,391,579 instructions against cell 283,065,606, 1.29 times.
 60. **A byte intrinsic declared again without its bound compiles, and its calls need no proof.**
     `data/bytes` declares each byte access with its bound as a precondition
     (`bytes/load-le32-at: (0 <= i, i + 4 <= bytes/len-i64 b) => ...`), so a program that
@@ -649,7 +704,7 @@ the hub for the next one rather than taking a gap.
 
     ```
     foreign import ccall "cinch.runtime.bytesLoadLe32At" raw-load-le32-at: Bytes -> I64 -> U32
-    main = let b = bytes-new 16 in
+    main = let b = bytes/new 16 in
       if eq-i64 (u32-to-i64 (raw-load-le32-at b 1048576)) 7 then 3 else 0
     ```
 
@@ -661,6 +716,7 @@ the hub for the next one rather than taking a gap.
     3 at e5cec2255 with the series, `--opt 2`, on cincha (cinch-flatbuffers'
     `bench/gather-unproved.cinch`). The proofs pilot's held/0044, which lowers byte accesses
     without that test, refuses such a declaration in its own build.
+    *On 078988572, 2026-12-23:* open. tests/friction/60 compiles where a refusal naming the intrinsic's bound is wanted.
 
 61. **A buffer replaced part way through a decoder's loop is never freed.** cinch-compression's
     inflate grows its output when it fills: `run-codes` builds `grow st.out op 258 limit` (a
@@ -691,6 +747,7 @@ the hub for the next one rather than taking a gap.
     passes it and nothing grows (`zlib-decompress-sized`, gzip's ISIZE); conformance runs in
     batches of 32 MB. *Change:* release the replaced value where the rebuilt record drops
     its last use; the rc session owns borrow inference and stores.
+    *On 078988572, 2026-12-23:* not probed here; the reproducer is cinch-compression's `run.py leak`.
 62. **The stdlib's range UTF-8 validator is not exported.** `data/bytes/utf8`'s `invalid-from
     bs end at` validates a range in place, with 16-byte SIMD ASCII blocks, but the module
     exports only `utf8/valid` (a whole `Bytes`) and `utf8/first-invalid` (from 0), and
@@ -701,6 +758,7 @@ the hub for the next one rather than taking a gap.
     (`utf8-valid-range`, Unicode table 3-7). Met by cinch-flatbuffers' verifier rewrite,
     Stage 3 at e5cec2255 with the series. *Change:* export `utf8-valid-between: Bytes -> Nat
     -> Nat -> Bool` over `invalid-from`.
+    *On 078988572, 2026-12-23:* open. `invalid-from` is still private in data/bytes/utf8.cinch.
 63. **`#[decreases(end - i)]` refuses a step of `wrapping-add-i64 i w` for a small positive `w`.**
     A UTF-8 validator advances by the sequence's width, 1 to 4:
 
@@ -721,6 +779,7 @@ the hub for the next one rather than taking a gap.
     rewrite, the seed with the series. *Change:* let a branch fact `w <= end - i` (or a
     result refinement on `utf8-width`) discharge the exactness, or document the `Nat`
     measure as the form for a variable step.
+    *On 078988572, 2026-12-23:* open. tests/friction/63 is refused "could not prove `#[decreases(end - i)]` decreases".
 64. **`nat/to-i64` needs evidence that a `Nat` fits, for a value that always does.** A schema's
     table index, a `Nat`, carried in an `I64` word of the verifier's loop, is refused on Stage
     3 without `t <= 9223372036854775807` in scope ("function precondition is not established
@@ -729,6 +788,7 @@ the hub for the next one rather than taking a gap.
     cinch-flatbuffers' verifier rewrite, Stage 3 at e5cec2255 with the series. *Change:* a
     total `nat-to-i64-saturating` in the stdlib, or a refinement that a `Nat` obtained from
     a list index or length is below 2^63.
+    *On 078988572, 2026-12-23:* open. tests/friction/64 is refused "no evidence for `(data/list.length-nat xs) <= 9223372036854775807`".
 66. **A decode table's invariants cannot be stated, so a Huffman decoder's loop has no measure.**
     DEFLATE's inflate decodes with packed lookup tables in a `Bytes` (libdeflate's layout):
     each entry holds a code length, extra bits, a kind and a value. `build` writes them, and
@@ -761,6 +821,7 @@ the hub for the next one rather than taking a gap.
     vendored `.cinch` files to the tree's root after `pkg install --locked`. *Change:* the
     driver (or Stage 3's project resolution) adds each locked package's `source_dir` to the
     module search.
+    *On 078988572, 2026-12-23:* open. tests/friction/pkg/check.sh: "missing source module or checked interface: greet".
 69. **The seed refuses a `.cinchlock` Stage 3 wrote, once `vendor/` is there.** With the same
     tree as 68, the seed with the series (`cinch check probe.cinch`, `cinch run`) stops with
     "pehr-net/cinch-flatbuffers: installed package disagrees with .cinchlock". The seed treats
@@ -772,6 +833,7 @@ the hub for the next one rather than taking a gap.
     68. cinch-arrow sets `vendor/` aside after copying its modules out. *Change:* one install
     model for both: the seed accepting a source-only vendored package, or Stage 3 writing the
     object the seed expects.
+    *On 078988572, 2026-12-23:* open. tests/friction/pkg/check.sh: "installed package disagrees with .cinchlock".
 
 70. **Stage 3 bounds a FixedArray index only when it is a literal.** `fixedArrayGet a i`,
     and the set, ref and mut forms, check a literal index against the length and any other
@@ -783,6 +845,7 @@ the hub for the next one rather than taking a gap.
     run happened to stop at exit 71, which a write would not. Memory unsafe, and the two
     compilers disagree. Case: `refuse/fixed_array/`. *Change:* Stage 3 proves `i < n` as the
     seed does (patch 0057).
+    *On 078988572, 2026-12-23:* open. [refuse/fixed_array/index_without_a_bound_is_refused.cinch](refuse/fixed_array/index_without_a_bound_is_refused.cinch) compiles; its bounded control is accepted.
 71. **A `cinch_` symbol skips the rule that a refined foreign result needs
     `#[trust-contract]`.** `compiler/cinch/foreign.cinch` exempts any symbol beginning
     `cinch_`, so neither the manifest nor the JPL profile sees the assumption. Importing
@@ -790,20 +853,24 @@ the hub for the next one rather than taking a gap.
     refused. Passed to `raw-div-u64`, the false refinement is an LLVM division by zero. Same
     machine and date as 70. Case: `refuse/foreign_contract/`. *Change:* the exemption goes, or
     is limited to the runtime's own declarations (patch 0058).
+    *On 078988572, 2026-12-23:* open. [refuse/foreign_contract/runtime_prefix_refined_result_is_refused.cinch](refuse/foreign_contract/runtime_prefix_refined_result_is_refused.cinch) compiles; the plain-symbol control is refused.
 72. **An LLVM `prim` body with no `justify verify` compiles as "assumed", without `unsafe`.**
     Only `asm` needs `unsafe`; a body that divides is recorded with tier "assumed" and refused
     nowhere outside the JPL profile (read in `foreign.cinch`, not built). *Change:* a question
     for upstream's design: whether an assumed body is listed in `assumptions.declared`, and
     whether a profile below JPL can deny it.
+    *On 078988572, 2026-12-23:* open; design question. The checks in compiler/cinch/foreign.cinch are unchanged, and assumed bodies are listed under `assumptions.primitives`.
 73. **No refusal test runs on Stage 3 in CI.** Upstream's roughly 1,700 refusals (some 1,480
     inside `seed/tests/*.rs`, 200 `-- expect: refuse` files) run only by hand, on the seed
     unless `run-stage-targets.sh --stage 3` is used; the workflows build the ladder and test
     `tools/`. 70 survives that way: the seed refuses it and nothing asks Stage 3. *Change:* the
     corpus on Stage 3 in CI; the series runs `refuse/` on every Stage 3 it builds.
+    *On 078988572, 2026-12-23:* open. ci/run.sh runs one smoke refusal, not the corpus.
 74. **Stage 3's proof checkers have no forged-certificate tests.** The LRAT kernel and the
     seed's omega and Alethe checkers are tested against forged evidence; Stage 3's
     `check-proof` (`proof.cinch`) and `check-goal` (`bit-vector-proof.cinch`) are not.
     *Change:* the same forged-certificate tests, run against Stage 3.
+    *On 078988572, 2026-12-23:* open, partly present upstream: `check-proof` and `check-equality` have forged-certificate tests; `check-goal` and the CI wiring do not.
 82. **Stage 3's command line has no `iface dump`, which the reference documents.** Chapter 18
     and chapter 01's table give `cinch iface dump --json build/main.cpk` for reading a
     `.cpk` interface as JSON, but Stage 3's `cinch` answers "invalid arguments" and its help
@@ -812,6 +879,7 @@ the hub for the next one rather than taking a gap.
     tool, so anything that checks a package's exported effects or foreign symbols depends on
     the bootstrap tree rather than the compiler users install. *Change:* `cinch iface dump
     --json` in Stage 3, printing what `inspect-package` prints.
+    *On 078988572, 2026-12-23:* open. Not probed by a case; the command line lists no `iface`.
 83. **A function that writes into a `Bytes` it is given looks pure in its interface.** A
     `Bytes` is a reference-counted handle, and `bytes/set` writes through it, so
     `fill: Bytes -> Bytes` may change its argument in place while its scheme says nothing of
@@ -820,6 +888,7 @@ the hub for the next one rather than taking a gap.
     effects/bounded-writes key reports "unanswered". *Change:* the interface records, per
     export, which `Bytes` parameters it may write (a `mutates` list beside the scheme, or a
     borrow mode in the type), as foreign parameters already record a role.
+    *On 078988572, 2026-12-23:* not probed; design question.
 
 86. **Upstream's codemod renames only inside upstream's own tree, and leaves a program the build
     refuses.** #352's `cinch fix codemod tooling/codemod/renames.json` is how a program moves to

@@ -1,0 +1,13 @@
+-- expect: run 7
+-- Friction 16: a let-bound lambda that converts its result compiles in a full build.
+import data/core
+import data/machine
+
+h8: I64 -> U8
+h8 k = wrapping-i64-to-u8 k
+
+f: I64 -> I64
+f at = let g = \k -> u8-to-i64 (h8 k) in g at
+
+main: Int
+main = if eq-i64 (f 7) 7 then 7 else 0

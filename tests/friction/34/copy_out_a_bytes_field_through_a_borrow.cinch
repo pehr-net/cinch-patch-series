@@ -1,0 +1,12 @@
+-- expect: check
+-- Friction 34: a borrowed record's Bytes field is read out and passed on.
+import data/bytes as bytes
+import data/core
+
+data R = { buf: Bytes, n: I64 }
+
+size-of: Ref g R -> Nat
+size-of r = bytes/len (copyOut r.buf)
+
+main: Int
+main = 0

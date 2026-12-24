@@ -1,0 +1,9 @@
+-- expect: refuse "hyphen"
+-- Friction 37: the refusal of `t-300` names the identifier rule.
+import data/core
+
+t-300: I64
+t-300 = 300
+
+main: Int
+main = 0

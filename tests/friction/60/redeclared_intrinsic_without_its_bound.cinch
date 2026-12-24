@@ -1,0 +1,11 @@
+-- expect: refuse "bytesLoadLe32At"
+-- Friction 60: an intrinsic declared again without its bound is refused.
+import data/core
+import data/bytes as bytes
+import data/machine
+
+foreign import ccall "cinch.runtime.bytesLoadLe32At" raw-load-le32-at: Bytes -> I64 -> U32
+
+main: Int
+main = let b = bytes/new 16 in
+  if eq-i64 (u32-to-i64 (raw-load-le32-at b 1048576)) 7 then 3 else 0

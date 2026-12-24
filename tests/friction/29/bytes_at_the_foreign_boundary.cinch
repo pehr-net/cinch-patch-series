@@ -1,0 +1,9 @@
+-- expect: check
+-- Friction 29: reference/15 admits Bytes at the foreign boundary.
+import data/core
+import data/bytes as bytes
+
+foreign import ccall "strlen" c-len: Bytes -> [IO] I64
+
+main: [IO] Int
+main = let _ = c-len (bytes/new 4) in 0
