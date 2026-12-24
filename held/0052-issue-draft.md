@@ -20,6 +20,24 @@ not proposed.) The same import with no guard is in `bootstrap_byte_observations`
 `bootstrap_runtime_ir`, `primitive_length_identity`, `source_byte_proof_epochs` and eight fixtures
 under `cinch_stage4`.
 
+### What the suites showed
+
+Run on cincha, 2026-12-24, 0052 on `dd48b4847`, the same on both compilers unless said:
+
+- a. `bootstrap_codegen_parity` fails by 0052's own refusal, three times, on `parity.cinch`'s imports.
+  Plain `dd48b4847`'s run of this suite was cut off, so we have no plain result to set beside it.
+- b. `primitive_length_identity`, `same_spelled_ordinary_reader_cannot_supply_immutable_facts`: plain
+  `dd48b4847` passes it on the seed. The program is still refused, but by 0052's message, and the test
+  asks for a message with "obligation" or "NonZero".
+- c. No evidence either way from `bootstrap_runtime_ir`, `native_core_loop` and
+  `source_byte_proof_epochs`: every test that fails with 0052 fails on plain `dd48b4847` too, on the
+  seed, for reasons of their own.
+- d. No evidence from `bootstrap_byte_observations` either: it stops at an unknown name in
+  the compiler's test program before it reaches its fixture.
+
+So two suites are seen to break. For the others, that their fixtures declare the accesses unguarded
+is from reading only. The kit's plain Stage 3 results were not ready.
+
 A failed test in the runtime still stops the program, so what is at stake is the promise that a
 program that checks never reaches that trap, not memory safety. For the byte accesses the reviewer
 read this in the code: both compilers test the index against the length inline, with no flag that
@@ -66,9 +84,12 @@ declaration of those match the library's guard.
 Several test fixtures declare the accesses with no bound, `bootstrap_codegen_parity/parity.cinch`
 for one, so this may be intended as the raw form. If it is not, I have a change that gives twenty
 symbols the rule `bytes/copy-range` has, on both compilers: the byte accesses, `natSub` and
-`natToI64`. Those fixtures would then need their bounds stated. The change does not cover the other
-words the library guards (`natToU128`, `intToNat`, `intToI64`, `intToI128`, `processArg`, and the
-divisions through `NonZero`), and on `natToI64` the seed still accepts a weaker true result, such as
+`natToI64`. With it, `bootstrap_codegen_parity` fails on both compilers, because `parity.cinch`'s
+imports are refused, and `primitive_length_identity`'s
+`same_spelled_ordinary_reader_cannot_supply_immutable_facts` still sees its program refused, but with a
+different message from the one it asks for. Those fixtures would need their bounds stated. The change
+does not cover the other words the library guards (`natToU128`, `intToNat`, `intToI64`, `intToI128`,
+`processArg`, and the divisions through `NonZero`), and on `natToI64` the seed still accepts a weaker true result, such as
 `{ x: I64 | x <= n }`, that Stage 3 refuses.
 
 If the raw form is intended, a module's interface could say so: an unguarded declaration of a guarded
