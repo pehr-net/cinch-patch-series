@@ -360,6 +360,13 @@ class SuitesAgainstTheBase(unittest.TestCase):
         self.assertIn('waiting for another check', done.stderr)
         self.assertEqual(self.base_runs(), 0)
 
+    def test_a_stage3_record_names_the_compiler_that_made_it(self):
+        """A record another commit's compiler made is not read as the base's own."""
+        done = self.run_suites('', '', step='PIN=$BASE; rec seed; rec stage3; PIN=$BASE~0; rec stage3')
+        self.assertEqual(done.stdout.split(), ['seed', f'stage3@{self.base[:9]}', f'stage3@{self.base[:9]}'])
+        own = [x for x in pr.SUITES_GATE.splitlines() + pr.NEW_TESTS_GATE.splitlines() if '$BASE-own/' in x and 'crate' not in x]
+        self.assertEqual([x for x in own if '$(rec ' not in x], [])
+
     def test_the_base_tree_gets_a_copy_of_its_compilers_library(self):
         boot = self.tree.parent / 'plain' / 'bootstrap'
         for name, whole in (('key', True), ('half', False)):

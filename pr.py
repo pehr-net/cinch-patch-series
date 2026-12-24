@@ -229,7 +229,7 @@ def seed(stage3, stack, rev):
 # whole file. A suite passes when the item fails no test the base passes; a test the base lacks
 # (one the item adds, or every test of a suite it adds) must pass, and a suite that does not run
 # fails. Base results are kept per base revision in {WORK}/pr-base-suites/BASE-own/KIND-SUITE.fails
-# (KIND seed or stage3; a cache: the failing test names, one per line, written whole by rename),
+# (KIND seed, or stage3@COMMIT for the compiler that made it; a cache: the failing test names, one per line, written whole by rename),
 # built only when the item's run has a failure, from a worktree of the base beside the check's
 # tree with a target directory of its own, TREE-base-target. cargo takes two checkouts in one
 # target directory for one package and serves either's build to both, so a base run sharing the
@@ -241,6 +241,12 @@ def seed(stage3, stack, rev):
 # logs of the suites it runs. A corpus case a test lists as failing counts beside the test, by its
 # SUITE/CASE.cinch, so a case newly broken shows behind one the base fails.
 SUITES_GATE = """BASES={WORK}/pr-base-suites
+# rec KIND: the kind as a base record's name carries it. A Stage 3 record names the commit of the
+# compiler that made it: another commit's compiler lacks what the base's own tests came with, so its
+# failures are not the base's.
+rec() {{
+  if [ "$1" = stage3 ]; then echo "stage3@$($G rev-parse "$PIN^{{commit}}" | cut -c1-9)"; else echo $1; fi
+}}
 failed_cases() {{
   grep -oE '^[^/ :]+/[^ :]+[.]cinch: ' "$1" | sed 's/: $//' | LC_ALL=C sort -u
 }}
@@ -295,7 +301,7 @@ base_run_stage3() {{
   rm -f $2.runner
 }}
 base_failed() (
-  f=$BASES/$BASE-own/$1-$2.fails
+  f=$BASES/$BASE-own/$(rec $1)-$2.fails
   once $f && return 0
   find $BASES -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {{}} + 2>/dev/null || true
   if ! $G cat-file -e "$BASE:seed/tests/$2.rs" 2>/dev/null; then
@@ -316,8 +322,8 @@ judge() {{
   failed_tests $3 > $3.failed
   if [ -s $3.failed ]; then
     base_failed $1 $2 || return 1
-    both=$(LC_ALL=C comm -12 $3.failed $BASES/$BASE-own/$1-$2.fails | tr '\\n' ' ')
-    new=$(LC_ALL=C comm -23 $3.failed $BASES/$BASE-own/$1-$2.fails | tr '\\n' ' ')
+    both=$(LC_ALL=C comm -12 $3.failed $BASES/$BASE-own/$(rec $1)-$2.fails | tr '\\n' ' ')
+    new=$(LC_ALL=C comm -23 $3.failed $BASES/$BASE-own/$(rec $1)-$2.fails | tr '\\n' ' ')
     [ -z "$both" ] || echo "suite $2 ($1): failing on the base too: $both"
     if [ -n "$new" ]; then echo "suite $2 ($1): failing with the item, not on the base: $new"; return 1; fi
   fi
@@ -331,7 +337,7 @@ judge() {{
 # one_corpus_case does not count, since the Stage 3 runner runs it (--include-ignored) without the
 # case it needs.
 base_corpus_failed() (
-  f=$BASES/$BASE-own/$1-corpus.failed
+  f=$BASES/$BASE-own/$(rec $1)-corpus.failed
   once $f && return 0
   find $BASES -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {{}} + 2>/dev/null || true
   base_tree
@@ -351,9 +357,9 @@ judge_corpus() {{
   [ -z "$other" ] || {{ tail -n 40 $2; echo "corpus ($1): failing outside the corpus: $other"; return 1; }}
   if [ -s $2.failed ]; then
     base_corpus_failed $1 || return 1
-    both=$(LC_ALL=C comm -12 $2.failed $BASES/$BASE-own/$1-corpus.failed | wc -l)
-    new=$(LC_ALL=C comm -23 $2.failed $BASES/$BASE-own/$1-corpus.failed | tr '\n' ' ')
-    [ "$both" = 0 ] || echo "corpus ($1): $both cases failing on the base too ($BASES/$BASE-own/$1-corpus.failed)"
+    both=$(LC_ALL=C comm -12 $2.failed $BASES/$BASE-own/$(rec $1)-corpus.failed | wc -l)
+    new=$(LC_ALL=C comm -23 $2.failed $BASES/$BASE-own/$(rec $1)-corpus.failed | tr '\n' ' ')
+    [ "$both" = 0 ] || echo "corpus ($1): $both cases failing on the base too ($BASES/$BASE-own/$(rec $1)-corpus.failed)"
     if [ -n "$new" ]; then echo "corpus ($1): failing with the item, not on the base: $new"; return 1; fi
   fi
   echo "corpus ($1): $(grep -oE '[0-9]+ of [0-9]+ corpus cases failed' $2 | head -n 1 || true)$([ -s $2.failed ] || echo 'every case held')"
@@ -428,7 +434,7 @@ base_with_tests() {{
 }}
 case_on_base() (
   local f out v
-  f=$BASES/$BASE-own/new-$1-$(sha256sum $2 | cut -c1-16)
+  f=$BASES/$BASE-own/new-$(rec $1)-$(sha256sum $2 | cut -c1-16)
   if ! once $f; then
     out={TREE}-base/build/stage-targets
     if [ "$1" = seed ]; then
@@ -451,7 +457,7 @@ case_on_base() (
 )
 suite_on_base() (
   local f
-  f=$BASES/$BASE-own/new-$1-$2-$($G diff $BASE -- seed/tests | sha256sum | cut -c1-16)
+  f=$BASES/$BASE-own/new-$(rec $1)-$2-$($G diff $BASE -- seed/tests | sha256sum | cut -c1-16)
   if ! once $f; then
     base_run_$1 $2 $f.$$.log
     if ran $f.$$.log; then failed_tests $f.$$.log > $f.$$
@@ -510,7 +516,7 @@ new_tests() {{
     key=$($G diff $BASE -- seed/tests | sha256sum | cut -c1-16)
     while IFS="$(printf '\\t')" read -r name reason; do
       for k in seed stage3; do
-        r=$BASES/$BASE-own/new-$k-$suite-$key
+        r=$BASES/$BASE-own/new-$(rec $k)-$suite-$key
         if grep -qx unbuilt $r || grep -qE "(^|::)$name\\$" $r; then eval v_$k=fail; else eval v_$k=pass; fi
       done
       verdict $suite::$name $v_seed $v_stage3 "$reason" || bad=1
@@ -661,11 +667,17 @@ if [ -d {INPUT}/tests/tree ]; then
 fi
 fi
 mkdir -p {LOGS}
+# A corpus program that never ends is ended by caselimit.py and counts as a failing case; each
+# gate says which it lost that way.
+rm -f {LOGS}/hung.log
+python3 {INPUT}/caselimit.py {LOGS}/hung.log > /dev/null 2>&1 &
+hung() {{ [ ! -s {LOGS}/hung.log ] || {{ cat {LOGS}/hung.log; rm -f {LOGS}/hung.log; }}; }}
 gate() {{
   name=$1; shift
   s=$(date +%s)
   if "$@" > {LOGS}/$name.log 2>&1; then echo "PASS $name ($(( $(date +%s) - s )) s)"
-  else echo "FAIL $name ($(( $(date +%s) - s )) s); last lines of {LOGS}/$name.log:"; tail -n 25 {LOGS}/$name.log; exit 1; fi
+  else hung; echo "FAIL $name ($(( $(date +%s) - s )) s); last lines of {LOGS}/$name.log:"; tail -n 25 {LOGS}/$name.log; exit 1; fi
+  hung
 }}
 """ + MERGE_GATE + """if [ "$PHASE" != test ] && [ "$PHASE" != wide ]; then
   gate merge merged
@@ -814,14 +826,15 @@ python3 {INPUT}/wide.py $SIDE --base $BASE_REV --results {WORK}/pr-base-suites/$
 
 
 def with_wide(payload=None):
-    """`payload`, a tar of the item (none for the base alone), with wide.py beside the item."""
+    """`payload`, a tar of the item (none for the base alone), with wide.py and caselimit.py beside the item."""
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode='w:gz') as out:
         if payload:
             with tarfile.open(fileobj=io.BytesIO(payload)) as tar:
                 for info in tar:
                     out.addfile(info, tar.extractfile(info) if info.isfile() else None)
-        out.add(REPO / 'wide.py', 'wide.py')
+        for name in ('wide.py', 'caselimit.py'):
+            out.add(REPO / name, name)
     return buf.getvalue()
 
 
