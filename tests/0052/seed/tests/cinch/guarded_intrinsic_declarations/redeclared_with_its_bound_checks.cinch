@@ -1,4 +1,5 @@
 -- expect: run 0
+-- passes on base: the control: a declaration with exactly the library's bound is accepted with or without the change
 -- Declared again with exactly the bound data/bytes gives it, the access checks where its bound is proved.
 import data/core
 import data/bytes

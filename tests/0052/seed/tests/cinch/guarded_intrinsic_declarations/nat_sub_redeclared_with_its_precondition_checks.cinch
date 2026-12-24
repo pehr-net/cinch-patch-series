@@ -1,4 +1,5 @@
 -- expect: run 0
+-- passes on base: the control: a declaration with exactly the library's precondition is accepted with or without the change
 -- `nat/sub` declared again with its precondition checks where the precondition is proved.
 import data/core
 
