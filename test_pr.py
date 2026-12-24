@@ -1,0 +1,46 @@
+"""Which patches pr.py takes for an item: `python3 -m unittest test_pr` from this checkout."""
+import tempfile
+import unittest
+from pathlib import Path
+
+import pr
+
+
+class ItemPatches(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = Path(self.tmp.name)
+        self.saved, pr.REPO = pr.REPO, self.repo
+
+    def tearDown(self):
+        pr.REPO = self.saved
+        self.tmp.cleanup()
+
+    def touch(self, rel):
+        path = self.repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('')
+        return path
+
+    def test_main_form_replaces_the_pin_forms(self):
+        self.touch('stage3/0052-pin.patch')
+        self.touch('compiler/0052-seed.patch')
+        main = self.touch('main/0052-main.patch')
+        patches, tests = pr.item('0052')
+        self.assertEqual(patches, [main])
+        self.assertEqual(tests, self.repo / 'tests' / '0052')
+
+    def test_without_a_main_form_the_pair_is_taken(self):
+        stage3 = self.touch('stage3/0053-pin.patch')
+        compiler = self.touch('compiler/0053-seed.patch')
+        self.touch('main/0052-other.patch')
+        patches, _ = pr.item('0053')
+        self.assertEqual(sorted(patches), sorted([stage3, compiler]))
+
+    def test_no_patch_at_all_is_refused(self):
+        with self.assertRaises(SystemExit):
+            pr.item('0099')
+
+
+if __name__ == '__main__':
+    unittest.main()
