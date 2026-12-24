@@ -187,7 +187,7 @@ the hub for the next one rather than taking a gap.
     `cinch-bootstrap` crate (`module_build` with `pack_interfaces`), which ships no
     command for it. *Change:* say so on the downloads page; give Stage 3 the lookup the
     docs describe, or expose that crate's project build as a command.
-    *On 078988572, 2026-12-23:* probe to finish. tests/friction/cli/check.sh, with the flags in Stage 3's order, exits 4 on the runtime archive; its message is not yet read.
+    *On 078988572, 2026-12-24:* open (bare Stage 3, cincha). tests/friction/cli/check.sh: the build exits 4, and its `prog.ll.diagnostics` says "missing source module or checked interface: lib" at `import lib`, with or without `package.toml`; the same command builds and runs a single-file program (exit 7, its value). The runtime archive is the one `base-objects.json` names (`runtime_archive`). reference/01 still describes the lookup beside the entry.
 11. **A module's object refusal names no symbol.** Stage 3 refused a FlatBuffers module
     with "bootstrap.object: source and provider symbols collide", for any of three
     different causes, with no symbol, definition or line. *Patch:* `stage3/0001`,
