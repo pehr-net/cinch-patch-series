@@ -216,6 +216,18 @@ esac
 """
 
 
+def corpus(total, *failing):
+    """cinch_corpus' full run as cargo prints it: ok, or its one test failing with each failing case
+    listed as `suite/case.cinch: outcome`."""
+    if not failing:
+        return 'test corpus_cases_hold_under_the_selected_frontend ... ok\ntest result: ok. 1 passed\n'
+    cases = '\n'.join(f'{c}: exit 1: expected exit 0' for c in failing)
+    return ('test corpus_cases_hold_under_the_selected_frontend ... FAILED\n\nfailures:\n\n'
+            '---- corpus_cases_hold_under_the_selected_frontend stdout ----\n\nthread \'main\' panicked at '
+            f'seed/tests/cinch_corpus.rs:180:5:\n{len(failing)} of {total} corpus cases failed:\n{cases}\n\n'
+            'test result: FAILED. 1 passed; 1 failed\n')
+
+
 def results(**tests):
     """cargo test's lines for `tests` (name=True for ok), with its summary line."""
     lines = [f'test {name} ... {"ok" if ok else "FAILED"}' for name, ok in tests.items()]
@@ -293,6 +305,43 @@ class SuitesAgainstTheBase(unittest.TestCase):
         done = self.run_suites('ffi', results(a=False), results(a=True))
         self.assertEqual(done.returncode, 0, done.stdout)
         self.assertEqual(self.base_runs(), 1)
+
+    def judge_corpus(self, kind, item, base=''):
+        log = self.logs / f'corpus-{kind}-all.log'
+        log.write_text(item)
+        return self.run_suites('', item, base, step=f'judge_corpus {kind} {log}')
+
+    def test_corpus_cases_failing_on_the_base_too_pass_and_are_counted(self):
+        done = self.judge_corpus('seed', corpus(4000, 'a/one.cinch', 'b/two.cinch'),
+                                 corpus(4000, 'a/one.cinch', 'b/two.cinch', 'c/three.cinch'))
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn('corpus (seed): 2 cases failing on the base too', done.stdout)
+        self.assertIn('corpus (seed): 2 of 4000 corpus cases failed', done.stdout)
+
+    def test_a_corpus_case_the_base_passes_fails_the_gate_by_name(self):
+        done = self.judge_corpus('stage3', corpus(4000, 'a/one.cinch', 'linking/all_programs.cinch'),
+                                 corpus(4000, 'a/one.cinch'))
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('corpus (stage3): failing with the item, not on the base: linking/all_programs.cinch',
+                      done.stdout)
+        self.assertRegex(self.calls.read_text(), r'--compiler /plain/stage3/cinch .* cinch_corpus\n')
+
+    def test_a_whole_corpus_that_holds_needs_no_base(self):
+        done = self.judge_corpus('seed', corpus(4000))
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn('corpus (seed): every case held', done.stdout)
+        self.assertEqual(self.base_runs(), 0)
+
+    def test_the_base_corpus_runs_once_per_revision(self):
+        self.judge_corpus('seed', corpus(4000, 'a/one.cinch'), corpus(4000, 'a/one.cinch'))
+        done = self.judge_corpus('seed', corpus(4000, 'a/one.cinch'), corpus(4000))
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertEqual(self.base_runs(), 1)
+
+    def test_a_corpus_that_did_not_run_fails(self):
+        done = self.judge_corpus('seed', 'error: could not compile `cinch`\n')
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('the corpus did not run (seed)', done.stdout)
 
     def test_a_suite_that_passes_whole_needs_no_base(self):
         done = self.run_suites('ffi', results(a=True, b=True))

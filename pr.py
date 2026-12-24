@@ -27,14 +27,15 @@ and the interface self-check). SEED is plain main's Stage 3 from the runner's `i
 own work/cinch-stage3-LANE when it holds a whole Stage 3, else the main lane's work/cinch-stage3
 when that is whole at the pin, read only (stage3.py's plain_tree; the check prints which), standing in for upstream's cached N-1: a cold check never passes here to
 cache one, since on main `afc1a8f94` its stage 0 smoke fails on Linux. Then every
-case the item adds, through `cargo test --test cinch_corpus` on the seed and again on the
+case of the corpus, the item's and every other, through `cargo test --test cinch_corpus` on the
+seed and again on the
 Stage 3 it built through `tooling/run-stage-targets.sh --stage 3`, the runner AGENTS.md names,
 which wraps the compiler with its library object and runtime and sends a fixture of several
 modules through `module_build` as a program's build does, with a base artifact built from
 the tree (`tooling/build_base_artifact.sh`, as AGENTS.md has a lane do) when the item changes
 `packages/stdlib` or `seed/runtime`, read by the bootstrap gate's Stage 3 and by every Stage 3
 gate, so Stage 3 sees the item's library rather than main's; the same for every
-`seed/tests/*.rs` it adds or changes, where a suite passes when the item fails no test that
+`seed/tests/*.rs` it adds or changes; the corpus and a suite each pass when the item fails no test that
 plain upstream passes, on the seed and on Stage 3 alike (SUITES_GATE; the tests failing on both
 are named); every test the item adds, corpus case or #[test], must fail on plain upstream on
 at least one compiler unless it says why it passes there, and the check prints where each fails
@@ -207,6 +208,39 @@ judge() {{
     if [ -n "$new" ]; then echo "suite $2 ($1): failing with the item, not on the base: $new"; return 1; fi
   fi
   echo "suite $2 ($1): $(grep -c '^test .* \\.\\.\\. ok$' $3) passed"
+}}
+# The whole corpus is judged as a suite is, by case: cinch_corpus' full run fails once, listing
+# each failing case as `suite/case.cinch: outcome`, and the cases failing with the item that
+# plain upstream passes fail the gate. The base's failing cases are kept in
+# BASES/BASE/KIND-corpus.failed, so the base's full runs are paid once per base revision.
+failed_cases() {{
+  grep -oE '^[^ :]+[.]cinch: ' "$1" | sed 's/: $//' | LC_ALL=C sort -u
+}}
+base_corpus_failed() {{
+  f=$BASES/$BASE/$1-corpus.failed
+  [ -f "$f" ] && return 0
+  mkdir -p $BASES/$BASE
+  find $BASES -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {{}} + 2>/dev/null || true
+  [ -d {TREE}-base ] || $G worktree add -q --detach {TREE}-base $BASE
+  base_run_$1 cinch_corpus $f.$$.log
+  if ! ran $f.$$.log; then
+    echo "the corpus did not run on the base ($1); last lines:"; tail -n 20 $f.$$.log; rm -f $f.$$.log; return 1
+  fi
+  failed_cases $f.$$.log > $f.$$ && mv $f.$$ $f && rm -f $f.$$.log
+}}
+judge_corpus() {{
+  if ! ran $2; then
+    [ -f $2 ] && tail -n 40 $2; echo "the corpus did not run ($1)"; return 1
+  fi
+  failed_cases $2 > $2.failed
+  if [ -s $2.failed ]; then
+    base_corpus_failed $1 || return 1
+    both=$(LC_ALL=C comm -12 $2.failed $BASES/$BASE/$1-corpus.failed | wc -l)
+    new=$(LC_ALL=C comm -23 $2.failed $BASES/$BASE/$1-corpus.failed | tr '\n' ' ')
+    [ "$both" = 0 ] || echo "corpus ($1): $both cases failing on the base too ($BASES/$BASE/$1-corpus.failed)"
+    if [ -n "$new" ]; then echo "corpus ($1): failing with the item, not on the base: $new"; return 1; fi
+  fi
+  echo "corpus ($1): $(grep -oE '[0-9]+ of [0-9]+ corpus cases failed' $2 | head -n 1 || true)$([ -s $2.failed ] || echo 'every case held')"
 }}
 suites() {{
   for t in $SUITES; do
@@ -458,28 +492,28 @@ if ! $G diff --quiet $BASE -- packages/stdlib seed/runtime; then
   LIBART=$(tail -n 1 {LOGS}/base-artifact.log)
 fi
 gate bootstrap-check tooling/bootstrap.sh --seed-stage3 {SEED} ${{LIBART:+--library-artifact $LIBART}} check -j 3
+# Every corpus case, the item's and the rest, on each compiler: an item that changes how every
+# program is emitted or linked is held to the whole corpus, judged against the base's failures.
 corpus() {{
-  for c in $CASES; do
-    CINCH_CORPUS_CASE={TREE}/$c cargo test --offline --manifest-path seed/Cargo.toml --test cinch_corpus \\
-      -- --exact one_corpus_case --ignored --nocapture --test-threads=1 || {{ echo "case $c failed"; return 1; }}
-    echo "case $c held"
-  done
+  rm -f {LOGS}/corpus-seed-all.log*
+  cargo test --offline --manifest-path seed/Cargo.toml --test cinch_corpus > {LOGS}/corpus-seed-all.log 2>&1 || true
+  judge_corpus seed {LOGS}/corpus-seed-all.log
 }}
 """ + SUITES_GATE + NEW_TESTS_GATE + """CRATES=$(crate_tests)
-[ -z "$CASES" ] || gate corpus-seed corpus
+gate corpus-seed corpus
+grep -h "^corpus " {LOGS}/corpus-seed.log || true
 [ -z "$SUITES" ] || gate suites-seed suites
 [ -z "$SUITES" ] || grep -h "failing on the base too" {LOGS}/suites-seed.log || true
 STO={TREE}/build/stage-targets
 corpus3() {{
-  for c in $CASES; do
-    rm -rf $STO
-    CINCH_CORPUS_CASE={TREE}/$c tooling/run-stage-targets.sh --stage 3 --out $STO --jobs 3 ${{LIBART:+--library-artifact $LIBART}} --filter one_corpus_case cinch_corpus \
-      || {{ tail -n 40 $STO/cinch_corpus.log; echo "case $c failed"; return 1; }}
-    echo "case $c held"
-  done
+  rm -rf $STO {LOGS}/corpus-stage3-all.log*
+  tooling/run-stage-targets.sh --stage 3 --out $STO --jobs 3 ${{LIBART:+--library-artifact $LIBART}} cinch_corpus || true
+  [ ! -f $STO/cinch_corpus.log ] || cp $STO/cinch_corpus.log {LOGS}/corpus-stage3-all.log
+  judge_corpus stage3 {LOGS}/corpus-stage3-all.log
 }}
-[ -z "$CASES" ] || gate corpus-stage3 corpus3
-if [ -n "$SUITES" ] && [ "$($G rev-parse --verify -q "$PIN^{{commit}}")" != "$BASE" ]; then
+gate corpus-stage3 corpus3
+grep -h "^corpus " {LOGS}/corpus-stage3.log || true
+if [ "$($G rev-parse --verify -q "$PIN^{{commit}}")" != "$BASE" ]; then
   echo "note: Stage 3 base results come from the pin's plain Stage 3 ($($G rev-parse --short "$PIN" 2>/dev/null || echo $PIN)) with the tests of base $($G rev-parse --short $BASE)"
 fi
 # The series' refusal corpus (refuse/): each case this item's build can be held to, through
