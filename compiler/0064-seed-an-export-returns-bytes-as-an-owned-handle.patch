@@ -1,7 +1,7 @@
-From df51c53ab298e2b0067e1ac91e78b92cf2f522c5 Mon Sep 17 00:00:00 2001
+From 4396ed689ef663579afd813a8c804690ae4b6441 Mon Sep 17 00:00:00 2001
 From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 22:01:40 -0600
-Subject: [PATCH] Seed: return an export's Bytes result to C as an owned handle
+Subject: [PATCH] seed: return an export's Bytes result to C as an owned handle
 
 A `foreign export` whose result is `Bytes` was refused: `abi_param` has
 no arm for `Bytes`, so "Bytes has no C representation". A library called
@@ -18,14 +18,30 @@ refusal. Stage 3's half classifies the same result the same way.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
+ seed/runtime/src/abi.rs                       |  4 +-
  seed/src/check_decls.rs                       | 30 ++++++++++--
  .../foreign_export_returns_owned_bytes.cinch  | 15 ++++++
  ...reign_import_bytes_result_is_refused.cinch |  6 +++
  seed/tests/ffi.rs                             | 46 +++++++++++++++++++
- 4 files changed, 93 insertions(+), 4 deletions(-)
+ 5 files changed, 95 insertions(+), 6 deletions(-)
  create mode 100644 seed/tests/cinch/ffi/foreign_export_returns_owned_bytes.cinch
  create mode 100644 seed/tests/cinch/ffi/foreign_import_bytes_result_is_refused.cinch
 
+diff --git a/seed/runtime/src/abi.rs b/seed/runtime/src/abi.rs
+index 0535c95f2..b0a277fe4 100644
+--- a/seed/runtime/src/abi.rs
++++ b/seed/runtime/src/abi.rs
+@@ -1875,8 +1875,8 @@ unsafe fn compare_bytes_simd(xp: *const u8, yp: *const u8, n: usize) -> i64 {
+ 
+ /// The data pointer of a `Bytes` word: how buffer contents cross to
+ /// pointer-and-length interfaces (the UTF-8 intrinsics and the canonical
+-/// ABI glue). The pointer is valid as long as the word lives; words are
+-/// never freed (see the module docs).
++/// ABI glue). The pointer is valid as long as the word lives: a caller that
++/// owns the word keeps it alive until it releases it with `cinch_drop`.
+ #[unsafe(no_mangle)]
+ pub unsafe extern "C" fn cinch_bytes_data(word: i64) -> i64 {
+     unsafe { as_bytes(word) }.as_slice().as_ptr() as usize as i64
 diff --git a/seed/src/check_decls.rs b/seed/src/check_decls.rs
 index c7a1ba748..dce9e150b 100644
 --- a/seed/src/check_decls.rs
@@ -108,7 +124,7 @@ index 000000000..05595808a
 +main: [IO] Int
 +main = let b = ext-bytes () in 0
 diff --git a/seed/tests/ffi.rs b/seed/tests/ffi.rs
-index 45d303988..a7a47b514 100644
+index 2836f4f23..3a246003c 100644
 --- a/seed/tests/ffi.rs
 +++ b/seed/tests/ffi.rs
 @@ -96,6 +96,52 @@ int main(void) {

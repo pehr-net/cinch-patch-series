@@ -6,8 +6,10 @@ but a library called from C, Rust or Python has to spell a yes-or-no as an integ
 it by hand on both sides.
 
 This patch classifies `Bool` as a one-byte unsigned scalar, as a prim's is, which C spells
-`bool` (`i8 zeroext`). C promises only that a byte it hands over is zero or not, while Cinch
-compares `Bool` words, so a true of 2 would be neither `True` nor `False` to Cinch. A byte
+`bool` (`i8 zeroext`). A C `bool` is 0 or 1, by the C standard and the SysV x86-64 and AArch64
+ABIs, but a caller that declares the byte as an integer (ctypes `c_uint8`, Rust `u8`, C
+`uint8_t`) can pass any value, and Cinch compares `Bool` words, so a true of 2 would be
+neither `True` nor `False` to Cinch. A byte
 coming in from C, as an export's argument or an import's result, is therefore made 0 or 1 where
 it becomes a word (`foreign-boundary-word`). A `Bool` going out is already 0 or 1. Prims keep
 their own conversion; only the foreign boundary normalises.
