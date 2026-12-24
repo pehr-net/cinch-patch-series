@@ -110,8 +110,9 @@ A `prim` with a trusted body may call foreign functions named in its `uses` clau
 a closed explicit row (Stage 3 `foreign.cinch` `contained-ir`). Nothing checks that the
 prim's own row covers its uses' rows, so `[IO]` in a `uses` entry disappears at the prim's
 type. The manifest records the prim's identity in `assumptions.primitives` without its
-callees. The fix in the same family as 0066: a prim's row must include every label of its
-`uses` entries.
+callees. Patch 0076 (`stage3/0076` with its seed half `compiler/0076`), in the same family as
+0066, refuses a prim whose own type omits any effect label of its `uses` entries, on both
+compilers.
 
 ### c4. Handlers
 
