@@ -1,4 +1,4 @@
-Subject: [PATCH] Every FixedArray index is proved below the array's length
+Subject: [PATCH] Prove every FixedArray index is below the array's length
 
 `fixedArrayGet`, `fixedArraySet`, `fixedArrayRef` and `fixedArrayMut`
 checked a literal index against the array's length and any other index
@@ -7,17 +7,17 @@ emits `getelementptr inbounds` and a load or store with no test, so an
 index the program had not bounded read or wrote past a stack array: on
 Stage 3, index 4 of a four-element `fixedArrayRepeat` compiled and read
 past it. The seed proves `i < n` for every index
-(`check_fixed_array_index`), so the two compilers disagreed, and the
-safety model's "no faults" did not hold for the one access with no
-runtime check behind its proof.
+(`check_fixed_array_index`), so the two compilers disagreed, and these
+are the only accesses with no runtime check behind their proof.
 
 `check-fixed-array-index` now proves a non-literal index below the
 length from the facts in scope, through the checker's own operation
 obligations: `operation-goal` gains an internal `#index-below`, read as
 `index < length` over the index's checked value, and
 `scoped-prove-index` proves it as subtraction and division are proved.
-A branch such as `if i < 4` supplies the fact; an index with none, or
-with `i <= 4`, is refused with the seed's wording. A literal index is
+A precondition such as `(i < 4) =>` supplies the fact, and so does a
+branch such as `if i < 4`, which the seed does not take; an index with
+no fact, or only `i <= 4`, is refused with the seed's wording. A literal index is
 checked as before.
 ---
  compiler/cinch/core/bytes.cinch  |  5 ++++-

@@ -1,4 +1,4 @@
-Prove a FixedArray index is below the length on Stage 3
+Prove every FixedArray index is below the array's length
 
 Stage 3 accepts this program, which the seed refuses:
 
@@ -21,7 +21,9 @@ Two programs show what this does at run time. One reads index `i` of
 `fixedArrayRepeat 4 (7: U64)` and exits 0 if it gets 7. The other sets index `i` of a
 four-word `withLocal` array to 9 and exits 0 if the four words still sum to 0. `i` is the
 program's argument count, so no optimisation folds it. Built by Stage 3 at `078988572` on
-x86-64 Linux, at `--opt 0` and `--opt 2` alike:
+x86-64 Linux, at `--opt 0` and `--opt 2` alike. Each program exits 0 when the out-of-range
+access was not caught: the read returned 7, or the write left the array's four words
+untouched.
 
 | `i` | read | write |
 | --- | --- | --- |
@@ -93,6 +95,10 @@ use: `operation-goal` gains `#index-below`, `scoped-prove-index` proves it, and
 `check-fixed-array-index` refuses with the seed's message when it cannot. There is no seed
 change.
 
+The proof decides the access and is not kept in Core as a certificate, as a subtraction's is:
+the index is not a primitive operation that `refresh-certificates` re-proves. If it should be
+recorded, I'd follow your preferred form.
+
 The tests are eight cases in `seed/tests/cinch/fixed_array_index`. Each accessor with an
 unbounded index is refused, as is a read under `i <= 4` on a four-element array. Literals 0
 and 3 run, literal 4 is refused, and an index bounded by the caller's precondition
@@ -100,8 +106,7 @@ and 3 run, literal 4 is refused, and an index bounded by the caller's preconditi
 
 CHECKS
 
-One question for review. Stage 3 with this branch also accepts an index bounded by a branch,
-`if i < 4 then fixedArrayGet a i else 0`, because the branch fact is in scope for the
-obligation. The seed refuses that form and accepts only a precondition or a literal, so the
-tests use only the forms both accept. Should Stage 3 match the seed here, or should the seed
-take the branch fact?
+Stage 3 with this change also accepts an index bounded by a branch
+(`if i < 4 then fixedArrayGet a i else 0`), since the branch's fact is in scope. The seed
+accepts only a literal or a precondition, so the tests use only those. Should Stage 3 refuse
+the branch form, or should the seed accept it?
