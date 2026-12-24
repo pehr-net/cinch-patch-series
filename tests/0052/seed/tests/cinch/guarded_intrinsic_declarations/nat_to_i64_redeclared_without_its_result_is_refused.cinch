@@ -1,0 +1,9 @@
+-- expect: refuse "requires its complete canonical guard"
+-- `nat/to-i64` declared again with its range but without the result relation data/nat gives it is refused.
+import data/core
+import data/machine
+
+foreign import ccall "cinch.runtime.natToI64" raw-to-i64: (n <= 9223372036854775807) => (n: Nat) -> I64
+
+main: Int
+main = if eq-i64 (raw-to-i64 5) 5 then 0 else 1
