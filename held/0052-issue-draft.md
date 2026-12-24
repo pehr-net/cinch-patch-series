@@ -2,7 +2,8 @@
 
 The change is held. It refuses a module's own declaration of a byte access or of `nat/sub` or
 `nat/to-i64` without the library's guard, and upstream's test fixtures declare the byte accesses that
-way. No sound rule keeps them compiling unchanged. In `bootstrap_codegen_parity/parity.cinch`:
+way. No rule that takes each signature as the whole contract keeps them compiling unchanged. In
+`bootstrap_codegen_parity/parity.cinch`:
 
 ```cinch
 foreign import ccall "cinch.runtime.bytesLoadU128At" bytes-load-u128-at: Bytes -> I64 -> U128
@@ -13,12 +14,17 @@ xml-scan16 bs i =
 
 Neither the import nor `xml-scan16` bounds `i`. A rule at the declaration refuses the import; one
 that accepts the import and asks each call for the bound refuses `xml-scan16`. Accepting both is
-today's behaviour. The same import with no guard is in `bootstrap_byte_observations`,
+today's behaviour. (Inferring the missing bound for `xml-scan16` and proving it at its one call would
+accept this file, but would put a precondition on callers that the signature does not show, so it is
+not proposed.) The same import with no guard is in `bootstrap_byte_observations`,
 `bootstrap_runtime_ir`, `primitive_length_identity`, `source_byte_proof_epochs` and eight fixtures
 under `cinch_stage4`.
 
 A failed test in the runtime still stops the program, so what is at stake is the promise that a
-program that checks never reaches that trap, not memory safety.
+program that checks never reaches that trap, not memory safety. For the byte accesses the reviewer
+read this in the code: both compilers test the index against the length inline, with no flag that
+skips the test (`bytes_access_word` in seed/src/codegen.rs, `bytes-access-worker-ex` in
+compiler/cinch/runtime-ir/array.cinch).
 
 ## If upstream wants the change: what the review found first
 
@@ -64,3 +70,7 @@ symbols the rule `bytes/copy-range` has, on both compilers: the byte accesses, `
 words the library guards (`natToU128`, `intToNat`, `intToI64`, `intToI128`, `processArg`, and the
 divisions through `NonZero`), and on `natToI64` the seed still accepts a weaker true result, such as
 `{ x: I64 | x <= n }`, that Stage 3 refuses.
+
+If the raw form is intended, a module's interface could say so: an unguarded declaration of a guarded
+symbol could add an entry to `assumptions.declared`, as `#[trust-contract]` does for a foreign
+import. The fixtures would compile unchanged, and a reader could see what a checked program rests on.
