@@ -747,7 +747,7 @@ the hub for the next one rather than taking a gap.
     passes it and nothing grows (`zlib-decompress-sized`, gzip's ISIZE); conformance runs in
     batches of 32 MB. *Change:* release the replaced value where the rebuilt record drops
     its last use; the rc session owns borrow inference and stores.
-    *On 078988572, 2026-12-23:* not probed here; the reproducer is cinch-compression's `run.py leak`.
+    *On 078988572, 2026-12-24:* fixed upstream by #358 (c64a11ac4). Silesia's xml, 20 calls, bare Stage 3 (cinch-compression comp/new-base 602c5c5): growth from 1 MiB peaks at 29 MB with 0 leaked (237 MB and 120 leaked on the old pin), hint-1m at 9 MB with 0 leaked (250 MB and 120), exact-size at 14 MB with 0 leaked.
 62. **The stdlib's range UTF-8 validator is not exported.** `data/bytes/utf8`'s `invalid-from
     bs end at` validates a range in place, with 16-byte SIMD ASCII blocks, but the module
     exports only `utf8/valid` (a whole `Bytes`) and `utf8/first-invalid` (from 0), and
