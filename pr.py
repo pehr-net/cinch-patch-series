@@ -63,17 +63,19 @@ patches and tests), so rechecking an unchanged item on the same upstream base gi
 hash; an item with uncommitted changes gets the check's own clock, and the check says so.
 
 --base REV puts the item on another revision of the watch clone than its main; the check names
-the full commit it used. Its SEED is the runner's shared base asset for that commit (stage3.py
-build --asset, work/base-stage3/BASE, held shared while the check runs) when one is whole on the
-VM, so the seed is plain upstream at the item's own base and base results on Stage 3 come from
-it; otherwise the plain Stage 3 at the pin, as above.
+the full commit it used. --compiler TREE (or CINCH_SERIES_COMPILER) names a tree on the machine,
+plain upstream at exactly that commit, whose built Stage 3 is the SEED, so the seed stands at the
+item's own base and base results on Stage 3 come from it; the check holds TREE.lock shared while
+it runs. Without one the runner's stage3.base_compiler(stack, base) may give such a tree;
+otherwise the SEED is the plain Stage 3 at the pin, as above. The check writes what it used, item
+commit, base, compiler and the compiler's commit, to target/pr-bundles/N.json beside the bundle.
 --phase build stops after bootstrap-check, compiles the test binaries the remaining gates run (the
 seed's corpus and suite tests, those --lib and --seed-test name, the bootstrap crate's when the
 item changes it, and the Stage 3 runner) and keeps the tree, recording its base and base artifact
 in TREE/.pr-built. --phase test runs the remaining gates on that tree, on the same base or not
-at all, in a unit that takes no build slot, writes the bundle and removes the tree. The runner's
-fleet.py runs the two phases for a whole priority list, each item in a lane of its own; --jobs N
-sets the build's cargo and bootstrap jobs (default 3).
+at all, in a unit that takes no build slot, writes the bundle and removes the tree. So many items can
+build side by side and be tested as each is ready, each in a lane of its own; --jobs N sets the
+build's cargo and bootstrap jobs (default 3).
 
 --branch REF checks a branch someone else wrote, as it stands: REF names a ref of the fork's
 push-only copy (`fork/pr/0014` after `git fetch fork`), its commits from main shipped as a
@@ -168,14 +170,25 @@ def resolve(stage3, stack, rev):
     return full
 
 
-def base_asset(stage3, stack, base):
-    """The shared base asset's tree for `base` (the runner's stage3.asset) when it is whole on the VM,
-    else None: a runner without assets, or a base no fleet build has made, seeds as before."""
-    if not hasattr(stage3, 'asset'):
-        return None
-    tree = stage3.asset(base)
-    whole = hosts.ssh(stack, f'sudo test -f {tree}/{stage3.ASSET_WHOLE}')
-    return tree if whole.returncode == 0 else None
+def base_compiler(stage3, stack, base, given=None):
+    """The tree on the machine whose Stage 3 is plain upstream at `base`, or None to seed as before:
+    `given` (--compiler, $CINCH_SERIES_COMPILER), which must be an absolute path to a tree standing at
+    exactly `base` and holding a Stage 3, else the runner's stage3.base_compiler(stack, base) where
+    it has one."""
+    if not given:
+        choose = getattr(stage3, 'base_compiler', None)
+        return choose(stack, base) if choose else None
+    if not re.fullmatch(r'/[\w./@+-]+', given):
+        sys.exit(f'--compiler {given}: an absolute path of plain characters')
+    tree = given.rstrip('/')
+    got = hosts.ssh(stack, f'sudo -u cinch test -x {tree}/build/bootstrap/stage3/cinch && '
+                           f'sudo -u cinch git -c safe.directory=* -C {tree} rev-parse HEAD', capture_output=True, text=True)
+    if got.returncode:
+        sys.exit(f'--compiler {tree}: no Cinch tree with a built Stage 3 on {stack}')
+    if got.stdout.strip() != base:
+        sys.exit(f'--compiler {tree} stands at {got.stdout.strip()}, not at the base {base}: base results come from it, '
+                 'so it must be plain upstream at the item\'s own base')
+    return tree
 
 
 def seed(stage3, stack, rev):
@@ -616,6 +629,9 @@ fi
 mkdir -p {BUNDLES}
 $G bundle create -q {BUNDLES}/$N.bundle $BASE..pr/$N
 echo "bundle {BUNDLES}/$N.bundle, $(stat -c %s {BUNDLES}/$N.bundle) bytes, $($G rev-list --count $BASE..pr/$N) commits"
+# What the check used, beside the bundle, so a result names its compiler after the log is gone.
+printf '{{"item": "%s", "commit": "%s", "base": "%s", "compiler": "%s", "compiler_commit": "%s"}}\\n' \\
+  "$N" "$($G rev-parse pr/$N)" "$BASE" "{SEED}" "$($G rev-parse "$PIN^{{commit}}")" > {BUNDLES}/$N.json
 """
 
 
@@ -715,6 +731,10 @@ def main():
                     help="check: also run the seed's existing test file seed/tests/NAME.rs, in release (repeatable)")
     ap.add_argument('--base', default='origin/main', metavar='REV',
                     help="check: the upstream revision of the VM's watch clone the item goes on (default its main)")
+    ap.add_argument('--compiler', metavar='TREE', default=os.environ.get('CINCH_SERIES_COMPILER'),
+                    help='check: a Cinch tree on the machine, at exactly the base, whose built Stage 3 seeds the check and '
+                         'gives the base results; TREE.lock is held shared meanwhile (default $CINCH_SERIES_COMPILER, else '
+                         'the runner chooses)')
     ap.add_argument('--phase', choices=('both', 'build', 'test'), default='both',
                     help='check: build stops after bootstrap-check and keeps the tree (takes a build slot); test runs '
                          'the remaining gates on that kept tree without a slot and removes it; both does all in one unit')
@@ -761,18 +781,18 @@ def main():
     inbox = f'{sandbox.WORK}/pr-input-in-{os.getpid()}{secrets.token_hex(2)}{sandbox.LANE}'
     author, email = conf.PR['author']
     base = resolve(stage3, stack, args.base)
-    asset = base_asset(stage3, stack, base)
-    compiler = f'{asset}/build/bootstrap/stage3/cinch' if asset else seed(stage3, stack, conf.CINCH['commit'])
+    own = base_compiler(stage3, stack, base, args.compiler)
+    compiler = f'{own}/build/bootstrap/stage3/cinch' if own else seed(stage3, stack, conf.CINCH['commit'])
     print('base:', base)
-    print('seed:', compiler, '(the shared base asset)' if asset else '')
+    print('seed:', compiler, '(at the base)' if own else '(at the pin)')
     script = with_cache(CHECK, sandbox, stage3).format(
                           CACHE_GB=stage3.CACHE_GB, TREE=TREE, WATCH=stage3.WATCH, INPUT=INPUT, CACHE=stage3.CACHE, LOGS=f'{sandbox.TARGET}/pr-logs{sandbox.LANE}',
                           BUNDLES=BUNDLES, WORK=sandbox.WORK, SEED=compiler)
-    head = (f'N={n}\nSEEDTESTS={shlex.quote(" ".join(args.seed_test))}\nLIB={int(args.lib)}\nDOCS={int(n.startswith("d"))}\nAUTHOR={shlex.quote(author)}\nEMAIL={shlex.quote(email)}\nBRANCH={shlex.quote(branch)}\nDATE={shlex.quote(date)}\nPIN={shlex.quote(base if asset else conf.CINCH['commit'])}\n'
+    head = (f'N={n}\nSEEDTESTS={shlex.quote(" ".join(args.seed_test))}\nLIB={int(args.lib)}\nDOCS={int(n.startswith("d"))}\nAUTHOR={shlex.quote(author)}\nEMAIL={shlex.quote(email)}\nBRANCH={shlex.quote(branch)}\nDATE={shlex.quote(date)}\nPIN={shlex.quote(base if own else conf.CINCH['commit'])}\n'
             f'BASE_REV={base}\nPHASE={args.phase}\nJOBS={args.jobs}\n')
     holder = (f'pr.py check {n} from {socket.gethostname()}:{REPO}, pid {os.getpid()}, '
               f'since {time.strftime("%Y-%m-%d %H:%M:%S %Z")}')
-    line = check_line(sandbox.unit, inbox, holder, head + script, reads=[f'{asset}.lock'] if asset else [],
+    line = check_line(sandbox.unit, inbox, holder, head + script, reads=[f'{own}.lock'] if own else [],
                       slot=False if args.phase == 'test' else None)
     code = hosts.ssh(stack, 'sudo bash -c ' + shlex.quote(line), input=payload).returncode
     if code == BUSY:
