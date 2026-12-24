@@ -22,7 +22,8 @@ the hub for the next one rather than taking a gap.
 - g. 67: SIMD lanes (ML-DSA).
 - h. 68 and 69: `cinch pkg` (Stage 3's cinch-project does not search `vendor/`; the seed
   expects compiled package objects).
-- i. 70 to 79: the trust-base session's block.
+- i. 70 to 79: the trust-base session's block; 70 to 74 written (the trust base,
+  held/trust-base.md).
 
 1. **`process-args` documents a call shape its type refuses.** Its doc comment in
     `packages/stdlib/effect/process.cinch` and the generated library page say "call it
@@ -710,6 +711,38 @@ the hub for the next one rather than taking a gap.
     68. cinch-arrow sets `vendor/` aside after copying its modules out. *Change:* one install
     model for both: the seed accepting a source-only vendored package, or Stage 3 writing the
     object the seed expects.
+
+70. **Stage 3 bounds a FixedArray index only when it is a literal.** `fixedArrayGet a i`,
+    and the set, ref and mut forms, check a literal index against the length and any other
+    index only for its type (`check-fixed-array-index`, `compiler/cinch/infer/expr.cinch`);
+    Core re-typing ignores the index and lowering emits `getelementptr inbounds` with no test.
+    The seed proves `i < n` for every index (`check_fixed_array_index`,
+    `seed/src/check_terms.rs`). On chatg, Stage 3 at e5cec2255 with the series, 2026-12-23,
+    index 4 of a four-element `fixedArrayRepeat` compiles and reads past the stack array; the
+    run happened to stop at exit 71, which a write would not. Memory unsafe, and the two
+    compilers disagree. Case: `refuse/fixed_array/`. *Change:* Stage 3 proves `i < n` as the
+    seed does (patch 0057).
+71. **A `cinch_` symbol skips the rule that a refined foreign result needs
+    `#[trust-contract]`.** `compiler/cinch/foreign.cinch` exempts any symbol beginning
+    `cinch_`, so neither the manifest nor the JPL profile sees the assumption. Importing
+    `cinch_int_cmp` as returning `{ r: U64 | r /= 0 }` compiles; the same import from `labs` is
+    refused. Passed to `raw-div-u64`, the false refinement is an LLVM division by zero. Same
+    machine and date as 70. Case: `refuse/foreign_contract/`. *Change:* the exemption goes, or
+    is limited to the runtime's own declarations (patch 0058).
+72. **An LLVM `prim` body with no `justify verify` compiles as "assumed", without `unsafe`.**
+    Only `asm` needs `unsafe`; a body that divides is recorded with tier "assumed" and refused
+    nowhere outside the JPL profile (read in `foreign.cinch`, not built). *Change:* a question
+    for upstream's design: whether an assumed body is listed in `assumptions.declared`, and
+    whether a profile below JPL can deny it.
+73. **No refusal test runs on Stage 3 in CI.** Upstream's roughly 1,700 refusals (some 1,480
+    inside `seed/tests/*.rs`, 200 `-- expect: refuse` files) run only by hand, on the seed
+    unless `run-stage-targets.sh --stage 3` is used; the workflows build the ladder and test
+    `tools/`. 70 survives that way: the seed refuses it and nothing asks Stage 3. *Change:* the
+    corpus on Stage 3 in CI; the series runs `refuse/` on every Stage 3 it builds.
+74. **Stage 3's proof checkers have no forged-certificate tests.** The LRAT kernel and the
+    seed's omega and Alethe checkers are tested against forged evidence; Stage 3's
+    `check-proof` (`proof.cinch`) and `check-goal` (`bit-vector-proof.cinch`) are not.
+    *Change:* the same forged-certificate tests, run against Stage 3.
 
 ## To recheck on Stage 3
 
