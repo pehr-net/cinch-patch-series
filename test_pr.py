@@ -78,13 +78,14 @@ class CheckLine(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
-        self.saved = getattr(pr, 'INPUT', None), getattr(pr, 'sandbox', None)
+        self.saved = getattr(pr, 'INPUT', None), getattr(pr, 'LANE_LOCK', None), getattr(pr, 'sandbox', None)
         pr.INPUT = str(self.root / 'pr-input-lane')
+        pr.LANE_LOCK = str(self.root / 'pr-lane-lane.lock')
         pr.sandbox = SimpleNamespace(BUILD=['build'])
         self.calls = []
 
     def tearDown(self):
-        pr.INPUT, pr.sandbox = self.saved
+        pr.INPUT, pr.LANE_LOCK, pr.sandbox = self.saved
         self.tmp.cleanup()
 
     def unit(self, properties, script, **kw):
@@ -95,9 +96,22 @@ class CheckLine(unittest.TestCase):
         pr.check_line(self.unit, '/w/pr-input-in-1-lane', 'check 0049 from here', 'echo gates')
         properties, script, kw = self.calls[0]
         self.assertEqual(properties, ['build'])
-        self.assertEqual(kw, {'owned': True, 'lock': (f'{pr.INPUT}.lock', 'x', 'check 0049 from here')})
+        self.assertEqual(kw, {'owned': True, 'lock': (pr.LANE_LOCK, 'x', 'check 0049 from here')})
         self.assertTrue(script.startswith(f'rm -rf {pr.INPUT} && mv /w/pr-input-in-1-lane {pr.INPUT}\n'))
         self.assertTrue(script.endswith('echo gates'))
+
+    @unittest.skipIf(os.geteuid() == 0, 'root opens any file')
+    def test_a_lock_file_the_unit_cannot_open_beside_the_input_is_not_in_its_way(self):
+        old = Path(f'{pr.INPUT}.lock')
+        old.write_text('')
+        old.chmod(0)
+        pr.check_line(self.unit, '/w/pr-input-in-1-lane', 'check', 'echo gates')
+        path = self.calls[0][2]['lock'][0]
+        take = 'exec {fd}>>"$1" && flock -n -x "$fd" && echo held'
+        done = subprocess.run(['bash', '-c', take, 'guard', path], capture_output=True, text=True, check=False)
+        self.assertEqual((done.returncode, done.stdout), (0, 'held\n'), done.stderr)
+        refused = subprocess.run(['bash', '-c', take, 'guard', str(old)], capture_output=True, text=True, check=False)
+        self.assertNotEqual(refused.returncode, 0)
 
     def test_the_unit_moves_the_inbox_into_the_lanes_input(self):
         inbox = self.root / 'pr-input-in-1-lane'

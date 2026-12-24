@@ -48,7 +48,7 @@ build outputs are removed (working state, several gigabytes), after a check that
 shared build cache over its cap has swept it with upstream's `cache gc`, taking its turn at the
 cache's gate (the runner's sandbox.CACHE_SWEEP); and it refuses to start with less than 12 GB
 free.
-A check's unit holds its lane's lock (work/pr-input-LANE.lock) from before it touches the
+A check's unit holds its lane's lock (work/pr-lane-LANE.lock) from before it touches the
 lane's input until the bundle is written; a second check in the same lane refuses at once,
 naming the holder, and exits 75. The item reaches the VM in an inbox of the run's own
 (work/pr-input-in-RUN-LANE), moved into the lane's input once the lock is held. Gate logs are
@@ -89,7 +89,7 @@ def runner():
     """Import the runner's modules from $CINCH_SERIES_RUNNER/infra into this module, and the
     places on the VM that follow from its sandbox. Only check and take need them, so the item
     logic and its tests run without a runner."""
-    global conf, hosts, sandbox, stage3, TREE, INPUT, BUNDLES  # noqa: PLW0603
+    global conf, hosts, sandbox, stage3, TREE, INPUT, LANE_LOCK, BUNDLES  # noqa: PLW0603
     root = os.environ.get(RUNNER)
     if not root:
         sys.exit(f'{RUNNER}: set it to the runner checkout whose infra/ holds hosts.py, sandbox.py, stage3.py and conf.py')
@@ -102,14 +102,17 @@ def runner():
     # checks from different lanes on one machine never share files. Two checks from one lane still do.
     TREE = f'{sandbox.WORK}/cinch-pr{sandbox.LANE}'
     INPUT = f'{sandbox.WORK}/pr-input{sandbox.LANE}'
+    LANE_LOCK = f'{sandbox.WORK}/pr-lane{sandbox.LANE}.lock'
     BUNDLES = f'{sandbox.TARGET}/pr-bundles{sandbox.LANE}'
 
-# A check's own unit holds its lane's lock (the runner's sandbox.unit `lock`, INPUT.lock) from
+# A check's own unit holds its lane's lock (the runner's sandbox.unit `lock`, LANE_LOCK) from
 # before it touches the lane's input or tree until its bundle is written, so a second check in
 # the same lane can never replace the first one's. The second refuses at once, naming the holder,
 # rather than wait an hour unseen; BUSY is its exit status. The item reaches the VM in an inbox
 # of the run's own, which the unit moves into INPUT once it holds the lock. The unit writes to a
-# log its client follows, so a cut ssh session leaves it running, still holding the lock.
+# log its client follows, so a cut ssh session leaves it running, still holding the lock. The unit
+# runs as cinch and creates the lock itself. A pr-input-LANE.lock beside INPUT is no lock of
+# pr.py's (it may be root's and closed to cinch); the runner's sweep removes it.
 BUSY = 75
 
 
@@ -132,7 +135,7 @@ def check_line(unit, inbox, holder, script):
     (`unit`, the runner's sandbox.unit), which takes the lane's lock exclusive and only then
     replaces INPUT with the inbox."""
     take = f'rm -rf {INPUT} && mv {shlex.quote(inbox)} {INPUT}\n'
-    return sent(inbox) + '\n' + unit(sandbox.BUILD, take + script, owned=True, lock=(f'{INPUT}.lock', 'x', holder))
+    return sent(inbox) + '\n' + unit(sandbox.BUILD, take + script, owned=True, lock=(LANE_LOCK, 'x', holder))
 
 
 def seed(stage3, stack, rev):
