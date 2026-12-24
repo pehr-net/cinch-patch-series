@@ -192,6 +192,18 @@ grep -q FAILED "$FAKE_ITEM" && exit 101
 exit 0
 """
 
+# A stand-in for run-stage-targets.sh: writes OUT/SUITE.log from $FAKE_ITEM, or from $FAKE_BASE
+# when run in the base's worktree, where it also records its arguments in $FAKE_CALLS.
+FAKE_RUNNER = """#!/bin/sh
+out=; for a in "$@"; do [ "$prev" = --out ] && out=$a; prev=$a; done
+for t in "$@"; do :; done
+mkdir -p "$out"
+case "$PWD" in
+  *-base) echo "base $*" >> "$FAKE_CALLS"; cp "$FAKE_BASE" "$out/$t.log" ;;
+  *) cp "$FAKE_ITEM" "$out/$t.log" ;;
+esac
+"""
+
 
 def results(**tests):
     """cargo test's lines for `tests` (name=True for ok), with its summary line."""
@@ -201,7 +213,8 @@ def results(**tests):
 
 @unittest.skipUnless(shutil.which('git') and shutil.which('comm'), 'needs git and comm')
 class SuitesAgainstTheBase(unittest.TestCase):
-    """SUITES_SEED run locally: a throwaway tree stands in for the check's, a stub for cargo."""
+    """SUITES_GATE run locally: a throwaway tree stands in for the check's, stubs for cargo and the
+    Stage 3 runner."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -211,6 +224,10 @@ class SuitesAgainstTheBase(unittest.TestCase):
             d.mkdir(parents=True)
         (self.tree / 'seed/tests/ffi.rs').write_text('')
         (self.tree / 'seed/Cargo.toml').write_text('')
+        runner = self.tree / 'tooling/run-stage-targets.sh'
+        runner.parent.mkdir()
+        runner.write_text(FAKE_RUNNER)
+        runner.chmod(0o755)
         git = ['git', '-C', str(self.tree), '-c', 'user.name=t', '-c', 'user.email=t@t']
         subprocess.run(['git', 'init', '-q', str(self.tree)], check=True)
         subprocess.run([*git, 'add', '-A'], check=True)
@@ -225,22 +242,23 @@ class SuitesAgainstTheBase(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_suites(self, suites, item, base=''):
+    def run_suites(self, suites, item, base='', step='suites'):
         (self.logs / 'item.txt').write_text(item)
         (self.logs / 'base.txt').write_text(base)
-        funcs = pr.SUITES_SEED.format(TREE=self.tree, LOGS=self.logs, WORK=self.work)
-        script = f'G="git -C {self.tree}"\nBASE={self.base}\nSUITES="{suites}"\ncd {self.tree}\n{funcs}suites\n'
+        funcs = pr.SUITES_GATE.format(TREE=self.tree, LOGS=self.logs, WORK=self.work, SEED='/plain/stage3/cinch')
+        script = (f'G="git -C {self.tree}"\nBASE={self.base}\nSUITES="{suites}"\nSTO={self.tree}/build/stage-targets\n'
+                  f'cd {self.tree}\n{funcs}{step}\n')
         env = {**os.environ, 'PATH': f'{self.bin}:{os.environ["PATH"]}', 'FAKE_ITEM': str(self.logs / 'item.txt'),
                'FAKE_BASE': str(self.logs / 'base.txt'), 'FAKE_CALLS': str(self.calls)}
         return subprocess.run(['bash', '-c', script], capture_output=True, text=True, env=env, check=False)
 
     def base_runs(self):
-        return len(self.calls.read_text().split())
+        return len(self.calls.read_text().splitlines())
 
     def test_tests_failing_on_the_base_too_pass_and_are_named(self):
         done = self.run_suites('ffi', results(a=False, b=False, c=True), results(a=False, b=False, c=True))
         self.assertEqual(done.returncode, 0, done.stdout)
-        self.assertIn('suite ffi: failing on the base too: a b', done.stdout)
+        self.assertIn('suite ffi (seed): failing on the base too: a b', done.stdout)
 
     def test_a_test_the_base_passes_fails_the_suite_by_name(self):
         done = self.run_suites('ffi', results(a=False, c=False), results(a=False, c=True))
@@ -268,13 +286,37 @@ class SuitesAgainstTheBase(unittest.TestCase):
     def test_a_suite_that_passes_whole_needs_no_base(self):
         done = self.run_suites('ffi', results(a=True, b=True))
         self.assertEqual(done.returncode, 0)
-        self.assertIn('suite ffi: 2 passed', done.stdout)
+        self.assertIn('suite ffi (seed): 2 passed', done.stdout)
         self.assertEqual(self.base_runs(), 0)
 
     def test_a_suite_that_does_not_build_fails(self):
         done = self.run_suites('ffi', 'error[E0425]: cannot find value\n')
         self.assertEqual(done.returncode, 1)
-        self.assertIn('suite ffi did not run', done.stdout)
+        self.assertIn('suite ffi did not run (seed)', done.stdout)
+
+
+    def test_stage3_tests_failing_on_the_base_too_pass_and_are_named(self):
+        done = self.run_suites('ffi', results(a=False, b=True), results(a=False, b=True), step='suites3')
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn('suite ffi (stage3): failing on the base too: a', done.stdout)
+        self.assertIn('--compiler /plain/stage3/cinch', self.calls.read_text())
+
+    def test_stage3_a_test_the_base_passes_fails_the_suite(self):
+        done = self.run_suites('ffi', results(a=False, b=False), results(a=False, b=True), step='suites3')
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('suite ffi (stage3): failing with the item, not on the base: b', done.stdout)
+
+    def test_stage3_and_seed_base_results_are_kept_apart(self):
+        self.run_suites('ffi', results(a=False), results(a=False))
+        done = self.run_suites('ffi', results(a=False), results(a=True), step='suites3')
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertEqual(self.base_runs(), 2)
+
+    def test_stage3_a_suite_with_no_log_fails(self):
+        (self.tree / 'tooling/run-stage-targets.sh').write_text('#!/bin/sh\necho refusing\nexit 2\n')
+        done = self.run_suites('ffi', results(a=True), step='suites3')
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('suite ffi did not run (stage3)', done.stdout)
 
 
 if __name__ == '__main__':

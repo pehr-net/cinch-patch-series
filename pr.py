@@ -31,10 +31,10 @@ case the item adds, through `cargo test --test cinch_corpus` on the seed and aga
 Stage 3 it built through `tooling/run-stage-targets.sh --stage 3`, the runner AGENTS.md names,
 which wraps the compiler with its library object and runtime and sends a fixture of several
 modules through `module_build` as a program's build does; the same for every
-`seed/tests/*.rs` it adds or changes, where on the seed a suite passes when the item fails no
-test that plain upstream passes (SUITES_SEED; the tests failing on both are named); an item
-that changes `tools/cinch-bootstrap` runs that crate's `cargo test --lib`; --lib adds the seed's `cargo test --lib`, and each
---seed-test NAME one of the seed's existing test files, both in release, since a debug test
+`seed/tests/*.rs` it adds or changes, where a suite passes when the item fails no test that
+plain upstream passes, on the seed and on Stage 3 alike (SUITES_GATE; the tests failing on both
+are named); an item that changes `tools/cinch-bootstrap` runs that crate's `cargo test --lib`;
+--lib adds the seed's `cargo test --lib`, and each --seed-test NAME one of the seed's existing test files, both in release, since a debug test
 binary carries the whole compiler unoptimised and runs for most of an hour.
 Each gate prints its wall time. On success the branch is written as a git bundle to
 target/pr-bundles/N.bundle (the product, a few kilobytes). However the check ends, the tree's
@@ -125,50 +125,73 @@ def seed(stage3, stack, rev):
     return f'{tree}/build/bootstrap/stage3/cinch'
 
 
-# The seed's suites an item adds or changes, judged against plain upstream: a suite file may
-# already fail tests on the base revision, and an item that touches it reruns the whole file. A
-# suite passes when the item fails no test the base passes; a test the base lacks (one the item
-# adds, or every test of a suite it adds) must pass. Base results are kept per base revision in
-# {WORK}/pr-base-suites/BASE/SUITE.failed (a cache: the failing test names, one per line, written
-# whole by rename), built once from a worktree of the base beside the check's tree and sharing its
-# target directory; base revisions untouched for 14 days are removed. The tests failing on both
-# are reported by name.
-SUITES_SEED = """BASES={WORK}/pr-base-suites
+# The suites an item adds or changes, on the seed and on Stage 3, judged against plain upstream:
+# a suite file may already fail tests on the base revision, and an item that touches it reruns the
+# whole file. A suite passes when the item fails no test the base passes; a test the base lacks
+# (one the item adds, or every test of a suite it adds) must pass, and a suite that does not run
+# fails. Base results are kept per base revision in {WORK}/pr-base-suites/BASE/KIND-SUITE.failed
+# (KIND seed or stage3; a cache: the failing test names, one per line, written whole by rename),
+# built only when the item's run has a failure, from a worktree of the base beside the check's
+# tree sharing its target directory: on the seed by cargo test, on Stage 3 by the base's own
+# run-stage-targets.sh with the plain Stage 3 SEED as its compiler. Base revisions untouched for
+# 14 days are removed. The tests failing on both are reported by name.
+SUITES_GATE = """BASES={WORK}/pr-base-suites
 failed_tests() {{
   grep -E '^test .+ \\.\\.\\. FAILED$' "$1" | sed -E 's/^test (.+) \\.\\.\\. FAILED$/\\1/' | LC_ALL=C sort -u
 }}
 ran() {{
-  grep -q '^test result: ' "$1"
+  [ -f "$1" ] && grep -q '^test result: ' "$1"
+}}
+base_run_seed() {{
+  CARGO_TARGET_DIR={TREE}/seed/target cargo test --offline --manifest-path {TREE}-base/seed/Cargo.toml --test $1 > $2 2>&1 || true
+}}
+base_run_stage3() {{
+  out={TREE}-base/build/stage-targets
+  rm -rf $out
+  (cd {TREE}-base && tooling/run-stage-targets.sh --stage 3 --out $out --jobs 3 --compiler {SEED} --cargo-target {TREE}/seed/target $1) > $2.runner 2>&1 || true
+  if [ -f $out/$1.log ]; then cp $out/$1.log $2; else cp $2.runner $2; fi
+  rm -f $2.runner
 }}
 base_failed() {{
-  f=$BASES/$BASE/$1.failed
+  f=$BASES/$BASE/$1-$2.failed
   [ -f "$f" ] && return 0
   mkdir -p $BASES/$BASE
   find $BASES -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {{}} + 2>/dev/null || true
-  if ! $G cat-file -e "$BASE:seed/tests/$1.rs" 2>/dev/null; then
+  if ! $G cat-file -e "$BASE:seed/tests/$2.rs" 2>/dev/null; then
     : > $f.$$ && mv $f.$$ $f && return 0
   fi
   [ -d {TREE}-base ] || $G worktree add -q --detach {TREE}-base $BASE
-  CARGO_TARGET_DIR={TREE}/seed/target cargo test --offline --manifest-path {TREE}-base/seed/Cargo.toml --test $1 > $f.$$.log 2>&1 || true
+  base_run_$1 $2 $f.$$.log
   if ! ran $f.$$.log; then
-    echo "suite $1 did not run on the base; last lines:"; tail -n 20 $f.$$.log; rm -f $f.$$.log; return 1
+    echo "suite $2 did not run on the base ($1); last lines:"; tail -n 20 $f.$$.log; rm -f $f.$$.log; return 1
   fi
   failed_tests $f.$$.log > $f.$$ && mv $f.$$ $f && rm -f $f.$$.log
 }}
+judge() {{
+  if ! ran $3; then
+    [ -f $3 ] && tail -n 40 $3; echo "suite $2 did not run ($1)"; return 1
+  fi
+  failed_tests $3 > $3.failed
+  if [ -s $3.failed ]; then
+    base_failed $1 $2 || return 1
+    both=$(LC_ALL=C comm -12 $3.failed $BASES/$BASE/$1-$2.failed | tr '\\n' ' ')
+    new=$(LC_ALL=C comm -23 $3.failed $BASES/$BASE/$1-$2.failed | tr '\\n' ' ')
+    [ -z "$both" ] || echo "suite $2 ($1): failing on the base too: $both"
+    if [ -n "$new" ]; then echo "suite $2 ($1): failing with the item, not on the base: $new"; return 1; fi
+  fi
+  echo "suite $2 ($1): $(grep -c '^test .* \\.\\.\\. ok$' $3) passed"
+}}
 suites() {{
   for t in $SUITES; do
-    out={LOGS}/suite-$t.log
-    cargo test --offline --manifest-path seed/Cargo.toml --test $t > $out 2>&1 || true
-    if ! ran $out; then tail -n 40 $out; echo "suite $t did not run"; return 1; fi
-    failed_tests $out > $out.failed
-    if [ -s $out.failed ]; then
-      base_failed $t || return 1
-      both=$(LC_ALL=C comm -12 $out.failed $BASES/$BASE/$t.failed | tr '\\n' ' ')
-      new=$(LC_ALL=C comm -23 $out.failed $BASES/$BASE/$t.failed | tr '\\n' ' ')
-      [ -z "$both" ] || echo "suite $t: failing on the base too: $both"
-      if [ -n "$new" ]; then echo "suite $t: failing with the item, not on the base: $new"; return 1; fi
-    fi
-    echo "suite $t: $(grep -c '^test .* \\.\\.\\. ok$' $out) passed"
+    cargo test --offline --manifest-path seed/Cargo.toml --test $t > {LOGS}/suite-$t.log 2>&1 || true
+    judge seed $t {LOGS}/suite-$t.log || return 1
+  done
+}}
+suites3() {{
+  rm -rf $STO
+  tooling/run-stage-targets.sh --stage 3 --out $STO --jobs 3 $SUITES || true
+  for t in $SUITES; do
+    judge stage3 $t $STO/$t.log || return 1
   done
 }}
 """
@@ -231,7 +254,7 @@ corpus() {{
     echo "case $c held"
   done
 }}
-""" + SUITES_SEED + """[ -z "$CASES" ] || gate corpus-seed corpus
+""" + SUITES_GATE + """[ -z "$CASES" ] || gate corpus-seed corpus
 [ -z "$SUITES" ] || gate suites-seed suites
 [ -z "$SUITES" ] || grep -h "failing on the base too" {LOGS}/suites-seed.log || true
 STO={TREE}/build/stage-targets
@@ -243,12 +266,9 @@ corpus3() {{
     echo "case $c held"
   done
 }}
-suites3() {{
-  rm -rf $STO
-  tooling/run-stage-targets.sh --stage 3 --out $STO --jobs 3 $SUITES || {{ tail -n 40 $STO/*.log; return 1; }}
-}}
 [ -z "$CASES" ] || gate corpus-stage3 corpus3
 [ -z "$SUITES" ] || gate suites-stage3 suites3
+[ -z "$SUITES" ] || grep -h "failing on the base too" {LOGS}/suites-stage3.log || true
 [ "$LIB" = 1 ] && gate seed-lib cargo test --offline --release --manifest-path seed/Cargo.toml --lib
 for t in $SEEDTESTS; do gate seed-test-$t cargo test --offline --release --manifest-path seed/Cargo.toml --test $t --no-fail-fast; done
 $G diff --quiet $BASE -- tools/cinch-bootstrap || gate crate-lib cargo test --offline --manifest-path tools/cinch-bootstrap/Cargo.toml --lib
