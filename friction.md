@@ -24,6 +24,7 @@ the hub for the next one rather than taking a gap.
   expects compiled package objects).
 - i. 70 to 79: the trust-base session's block; 70 to 74 written (the trust base,
   held/trust-base.md).
+- j. 82 and 83: the cinch-ports kit's effects check (the interface it reads).
 
 1. **`process-args` documents a call shape its type refuses.** Its doc comment in
     `packages/stdlib/effect/process.cinch` and the generated library page say "call it
@@ -772,6 +773,22 @@ the hub for the next one rather than taking a gap.
     seed's omega and Alethe checkers are tested against forged evidence; Stage 3's
     `check-proof` (`proof.cinch`) and `check-goal` (`bit-vector-proof.cinch`) are not.
     *Change:* the same forged-certificate tests, run against Stage 3.
+82. **Stage 3's command line has no `iface dump`, which the reference documents.** Chapter 18
+    and chapter 01's table give `cinch iface dump --json build/main.cpk` for reading a
+    `.cpk` interface as JSON, but Stage 3's `cinch` answers "invalid arguments" and its help
+    lists no such command; the seed's help sends interface tooling to Stage 3. The interface
+    can be read with `tools/cinch-bootstrap`'s `inspect-package FILE module NAME`, a build
+    tool, so anything that checks a package's exported effects or foreign symbols depends on
+    the bootstrap tree rather than the compiler users install. *Change:* `cinch iface dump
+    --json` in Stage 3, printing what `inspect-package` prints.
+83. **A function that writes into a `Bytes` it is given looks pure in its interface.** A
+    `Bytes` is a reference-counted handle, and `bytes-set` writes through it, so
+    `fill: Bytes -> Bytes` may change its argument in place while its scheme says nothing of
+    it; only foreign imports record a parameter's `role`. Whether a library writes only into
+    buffers its caller lent it cannot be read from its interface, so the kit's
+    effects/bounded-writes key reports "unanswered". *Change:* the interface records, per
+    export, which `Bytes` parameters it may write (a `mutates` list beside the scheme, or a
+    borrow mode in the type), as foreign parameters already record a role.
 
 ## To recheck on Stage 3
 
