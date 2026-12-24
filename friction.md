@@ -31,7 +31,8 @@ the hub for the next one rather than taking a gap.
 - m. 86: upstream's codemod outside upstream's tree (cinch-parquet).
 - n. 87: a `prim`'s row does not cover its `uses` rows (the effects audit).
 - o. 88: two imports exporting one short name, refused at the import line (cinch-postgres).
-- p. 89 onward: free; the hub gives the next.
+- p. 89: no tactic proves a three-term wrapping-add identity (compression's checksum lemmas).
+- q. 90 onward: free; the hub gives the next.
 
 1. **`process/args` documents a call shape its type refuses.** Its doc comment in
     `packages/stdlib/effect/process.cinch` and the generated library page say "call it
@@ -985,6 +986,23 @@ the hub for the next one rather than taking a gap.
     `compiler/cinch/parse/retired`); a hidden name is gone under the qualifier too. *Change:*
     none needed now the alias form is known; a clash reported at an ambiguous bare use rather
     than at the imports would spare the files that never use the name bare.
+
+89. **No tactic proves a three-term identity of wrapping additions.** At `078988572`
+    `bv_decide` proves `wrapping-add-i64 (wrapping-add-i64 a b) c == wrapping-add-i64 a
+    (wrapping-add-i64 b c)` but not the same law over three additions, `a + ((b0 + b1) + b2) ==
+    ((a + b0) + b1) + b2` in wrapping I64; it reports "could not produce an independently
+    checked certificate for this actual Core goal: disproved: actual Core projection succeeded;
+    the checked bitvector certificate was not derived", for a goal that holds. `ring` and
+    `grind` refuse it too, since neither reads `wrapping-add-i64` as ring addition modulo 2^64.
+    It stops cinch-compression's checksum lemmas (deflate:kernel/matches-reference): Adler-32's
+    eight-byte step against eight byte steps, both sums, and mod-base's folds modulo 65521
+    (`x == fold16 x + (x >> 16) * 65521` for `x >= 0`; three folds and a subtraction landing
+    below 65521 for `x < 2^48`), all refused by all three tactics; the CRC-32 table step against
+    eight bit steps, a single XOR-and-shift identity, is proved (chatg, 2026-12-24).
+    *Workaround:* none in the language found; the lemmas stay in the proof set as stated
+    assumptions, labelled so, and conformance tests them on every zlib and gzip stream.
+    *Change:* `ring` over `wrapping-add-i64` and `wrapping-mul-i64` as the ring Z/2^64, or a
+    `bv_decide` whose certificate covers a few dozen additions.
 
 ## To recheck on Stage 3
 
