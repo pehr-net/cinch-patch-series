@@ -1,4 +1,4 @@
--- expect: refuse
+-- expect: refuse "function precondition is not established" "(q + 4) <= (data/bytes.len idx)"
 -- | The gather probe with a false bound: its precondition lets the index read run one
 -- word past the buffer. The prover must refuse it; this file must not compile.
 import data/core
