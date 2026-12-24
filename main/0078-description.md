@@ -33,3 +33,10 @@ buffer, 8 bytes at a time (whole run, instructions):
 
 An inflate built on the same two trees does not change: 6,314,914,275 instructions on Silesia's
 `dickens` with and without it.
+
+Checked on main `dd48b4847` (x86-64 Linux):
+- `tooling/bootstrap.sh --seed-stage3 check`;
+- `bytes_header_tbaa` through `cargo test` on the seed, and on Stage 3 through
+  `tooling/run-stage-targets.sh --stage 3`;
+- the test alone, without the change: it fails on the seed built from `dd48b4847`, and on a Stage 3
+  built from `078988572`.
