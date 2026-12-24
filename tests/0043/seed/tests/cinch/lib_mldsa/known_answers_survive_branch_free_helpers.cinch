@@ -1,4 +1,5 @@
 -- expect: run 0
+-- passes on base: the helpers change how the arithmetic runs, not what it computes, so the base gives these digests too; this holds them unchanged under the branch-free forms, and ct/branches in cinch-ml-dsa is what fails without the change.
 -- Keys and signatures are unchanged by the branch-free modular helpers: for each
 -- parameter set, SHA3-256 of pk || sk || deterministic signature || hedged signature
 -- (randomness SHA3-256 of "rnd") for the key from the zero seed equals the digest the
