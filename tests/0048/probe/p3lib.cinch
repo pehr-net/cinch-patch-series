@@ -1,0 +1,55 @@
+-- Probe for patch 0048: data/array's own walks, each over a 1000-element
+-- Array I64 a thousand times. Exit 0 when every result is the expected one.
+import data/array
+import data/list
+
+xs: Unit -> Array I64
+xs _ = array-tabulate 1000 (\i -> 1)
+
+#[decreases(k)]
+rounds: Nat -> (Unit -> I64) -> I64 -> I64
+rounds k f acc = if k == 0 then acc else rounds (k - 1) f (wrapping-add-i64 acc (f ()))
+
+#[noinline]
+by-foldl: Array I64 -> Unit -> I64
+by-foldl a _ = array-foldl (\s x -> wrapping-add-i64 s x) 0 a
+
+#[noinline]
+by-foldr: Array I64 -> Unit -> I64
+by-foldr a _ = array-foldr (\x s -> wrapping-add-i64 s x) 0 a
+
+#[noinline]
+by-all: Array I64 -> Unit -> I64
+by-all a _ = if array-all (\x -> eq-i64 x 1) a then 1 else 0
+
+#[noinline]
+by-any: Array I64 -> Unit -> I64
+by-any a _ = if array-any (\x -> eq-i64 x 2) a then 0 else 1
+
+#[noinline]
+by-find: Array I64 -> Unit -> I64
+by-find a _ = case array-find (\x -> eq-i64 x 2) a of
+  None -> 1
+  Some x -> 0
+
+#[noinline]
+by-map: Array I64 -> Unit -> I64
+by-map a _ = if array-is-empty (array-map (\x -> wrapping-add-i64 x 1) a) then 0 else 1000
+
+#[noinline]
+by-list: Array I64 -> Unit -> I64
+by-list a _ = list-sum (array-to-list a)
+
+#[decreases(l)]
+list-sum: List I64 -> I64
+list-sum l = case l of
+  Nil -> 0
+  Cons x rest -> wrapping-add-i64 x (list-sum rest)
+
+main: [IO] Int
+main =
+  let a = xs () in
+  if eq-i64 (rounds 1000 (by-foldl a) 0) 1000000 && eq-i64 (rounds 1000 (by-foldr a) 0) 1000000
+     && eq-i64 (rounds 1000 (by-all a) 0) 1000 && eq-i64 (rounds 1000 (by-any a) 0) 1000
+     && eq-i64 (rounds 1000 (by-find a) 0) 1000 && eq-i64 (rounds 1000 (by-map a) 0) 1000000
+     && eq-i64 (rounds 1000 (by-list a) 0) 1000000 then 0 else 1

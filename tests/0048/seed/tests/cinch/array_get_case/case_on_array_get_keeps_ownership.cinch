@@ -1,0 +1,43 @@
+-- expect: run 0
+-- `case array-get a i of None -> n; Some x -> s` with each kind of operand:
+-- a local array, an array built for the lookup alone, an index past the end,
+-- a counted element kept after its array is gone, and a self tail call in
+-- the Some arm.
+import data/array
+
+data R = { n: I64, s: String }
+
+rs: Unit -> Array R
+rs _ = array-from-list [R { n = 1, s = "one" }, R { n = 2, s = "two" }, R { n = 3, s = "three" }]
+
+#[decreases(k)]
+total: Array R -> Nat -> Nat -> I64 -> I64
+total a k i acc = if k == 0 then acc else
+  case array-get a i of
+    None -> acc
+    Some r -> total a (k - 1) (i + 1) (wrapping-add-i64 acc r.n)
+
+#[noinline]
+kept: Unit -> R
+kept _ = let a = rs () in
+  case array-get a 2 of
+    None -> R { n = 0, s = "" }
+    Some r -> r
+
+#[noinline]
+fresh-read: Nat -> I64
+fresh-read i = case array-get (rs ()) i of
+  None -> (-1)
+  Some r -> r.n
+
+#[noinline]
+words: Array I64 -> Nat -> I64
+words a i = case array-get a i of
+  None -> 0
+  Some x -> wrapping-add-i64 x x
+
+main: [IO] Int
+main =
+  let a = rs () in
+  let ok = eq-i64 (total a 5 0 0) 6 && eq-i64 (kept ()).n 3 && eq-i64 (fresh-read 1) 2 && eq-i64 (fresh-read 3) (-1) && eq-i64 (words (array-from-list [5, 7]) 1) 14 && eq-i64 (words (array-from-list [5, 7]) 2) 0 in
+  if ok && eq-i64 (total a 2 1 0) 5 then 0 else 1

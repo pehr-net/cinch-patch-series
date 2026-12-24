@@ -1,0 +1,31 @@
+-- Probe for P3: `case array-get a i of` on an array of boxed records, and on an
+-- array of I64, 1,000,000 lookups each. Exit 0 when the sums are as expected.
+import data/array
+import data/core
+import data/nat
+import protobuf/wire (nat-of)
+
+data R = { ra: I64, rb: String }
+
+recs: Unit -> Array R
+recs _ = array-from-list [R { ra = 1, rb = "a" }, R { ra = 2, rb = "b" }, R { ra = 3, rb = "c" }, R { ra = 4, rb = "d" }]
+
+ints: Unit -> Array I64
+ints _ = array-from-list [1, 2, 3, 4]
+
+#[decreases(k)]
+sum-recs: Array R -> Nat -> I64 -> I64 -> I64
+sum-recs a k j acc = if k == 0 then acc else
+  case array-get a (nat-of (bit-and-i64 j 3)) of
+    None -> acc
+    Some r -> sum-recs a (k - 1) (wrapping-add-i64 j 1) (wrapping-add-i64 acc r.ra)
+
+#[decreases(k)]
+sum-ints: Array I64 -> Nat -> I64 -> I64 -> I64
+sum-ints a k j acc = if k == 0 then acc else
+  case array-get a (nat-of (bit-and-i64 j 3)) of
+    None -> acc
+    Some x -> sum-ints a (k - 1) (wrapping-add-i64 j 1) (wrapping-add-i64 acc x)
+
+main: [IO] Int
+main = if eq-i64 (sum-ints (ints ()) 1000000 0 0) 2500000 then 0 else 1

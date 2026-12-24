@@ -1,0 +1,7 @@
+tests: a case on array-get keeps each operand's ownership
+
+The case lowers `case array-get a i of None -> n; Some x -> s` with each
+kind of operand: a local array, an array built for the lookup alone, an
+index past the end, a counted element kept after its array is gone, and a
+self tail call in the Some arm. It exits 0 on the seed and on Stage 3,
+with the change and without it, and under CINCH_RC_DEBUG=1.
