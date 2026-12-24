@@ -28,7 +28,8 @@ the hub for the next one rather than taking a gap.
 - k. 81: a redeclared runtime intrinsic does I/O with no effect in any type (the effects
   audit).
 - l. 82 and 83: the cinch-ports kit's effects check (the interface it reads).
-- m. 84 onward: free; the hub gives the next.
+- m. 86: upstream's codemod outside upstream's tree (cinch-parquet).
+- n. 87 onward: free; the hub gives the next.
 
 1. **`process-args` documents a call shape its type refuses.** Its doc comment in
     `packages/stdlib/effect/process.cinch` and the generated library page say "call it
@@ -819,6 +820,56 @@ the hub for the next one rather than taking a gap.
     effects/bounded-writes key reports "unanswered". *Change:* the interface records, per
     export, which `Bytes` parameters it may write (a `mutates` list beside the scheme, or a
     borrow mode in the type), as foreign parameters already record a role.
+
+86. **Upstream's codemod renames only inside upstream's own tree, and leaves a program the build
+    refuses.** #352's `cinch fix codemod tooling/codemod/renames.json` is how a program moves to
+    the qualified library names, but run on a port's tree at `078988572` it fails three ways
+    (chatg, 2026-12-24, the gather probe and a test case):
+    - a. It checks each rename against the module that declares it under `--root`, and on the
+      new tree no module declares an old name, so every op fails "module not found" (12,960 of
+      them for one file). The library as it stood before #352 has to be put under the root.
+    - b. With that library under the root (`e90a92023`, #352's first parent), the whole manifest
+      is still refused on six ops, and nothing is written: three destination collisions in
+      `category/traversable` (`sequence-a` to `sequence`, `map-m` to `traverse`, `for-m` to
+      `for`) and three on `meta/codemod`, a module #352 itself adds. The manifest grew over many
+      commits of `lane/names`, merges among them, and matches no single earlier tree.
+    - c. Cut to the ops on modules the files import, it runs (58 of 13,147 ops, 15,155 edits
+      across 581 files, 38 s, 2.8 GB), and writes the new names unqualified under the file's
+      existing whole imports (`len idx`, `new 1024`, `load-le32-at dv j`). Modules that now share
+      a name (`len`, `new`, `concat`) are left for the build, which refused the probe (exit 4;
+      its diagnostics were not kept, so the ambiguity is the likely cause, not a shown one).
+
+    Reproduction, in the kit's build sandbox (`run.py --sh`), where `tar` cannot make
+    directories ("Function not implemented"), so the old library comes out by `git checkout`:
+    ```
+    T=/var/lib/cinch-arrow/work/cinch-stage3-combined; U=/var/lib/cinch-arrow/src/cinch-upstream
+    stage=$T/build/bootstrap/stage3
+    mkdir -p root/packages/mine/app && cp FILES root/packages/mine/app/
+    GIT_INDEX_FILE=$PWD/old.idx git -c safe.directory='*' -C $U --work-tree=$PWD/root checkout e90a92023 -- packages
+    python3 -I subset.py $T/tooling/codemod/renames.json root/rules.json root/packages/mine
+    (cd root && $stage/cinch fix codemod rules.json --root . --write)
+    ```
+    `subset.py`, the manifest cut to the modules the files import, each op as upstream wrote it:
+    ```python
+    """Upstream's renames.json cut to the ops on modules that the .cinch files under the given
+    directories import, every op kept as upstream wrote it."""
+    import json, re, sys, pathlib
+    rules, out, dirs = sys.argv[1], sys.argv[2], sys.argv[3:]
+    mods = set()
+    for d in dirs:
+        for f in pathlib.Path(d).rglob('*.cinch'):
+            mods |= set(re.findall(r'^import\s+([a-z0-9/-]+)', f.read_text(), re.M))
+    doc = json.load(open(rules))
+    ops = [o for o in doc['operations'] if o.get('module') in mods]
+    json.dump({**doc, 'operations': ops}, open(out, 'w'), indent=2)
+    print(f'subset: {len(ops)} of {len(doc["operations"])} ops, modules {sorted(mods & {o["module"] for o in ops})}')
+    ```
+    No `package.toml` is needed beside the files. Without step c's cut, step b refuses; without
+    the old library, step a does. Every port therefore applies `renames.json` by hand, in the
+    spelling upstream's code uses (`bytes/len-i64`, the module's last segment then the new name),
+    and checks with a build and `portkit/oldnames.py --code`. *Change:* the codemod run against
+    the new library from a manifest of old names (or from the interfaces), and qualifying or
+    adding `hiding` where its renames meet, so a program it writes builds.
 
 ## To recheck on Stage 3
 
