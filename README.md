@@ -138,6 +138,25 @@ the change makes work. Sending each one stays Pehr's decision, item by item.
   (`tooling/bootstrap.sh --seed-stage3 auto check`), `cargo test --lib`, smokes and leak
   checks. Upstream's lanes are `lane/<name>` branches landed by its integration train; a
   pull request from a fork waits for a maintainer to board it.
+- **Every pull request is prepared for `train:ready`** (Pehr, 2026-12-24). Upstream lands work
+  only through its integration train (`tooling/integration-train.sh`), which takes the pull
+  requests a maintainer has labelled `train:ready`. We cannot set the label, so each pull
+  request is one a maintainer can label without asking us anything. Before it is posted, and
+  again before it leaves draft:
+  - it targets `main`, and merges cleanly with upstream's newest `main`, fetched that hour;
+  - upstream's quick steps (`layout`, `diagnostics`) pass on that merge, since the merge is
+    what upstream builds: `python3 pr.py merge N`. A compiler file at its line ceiling
+    (`tools/cinch-tooling/src/layout.rs`) is split first, in a commit of its own, never
+    raised;
+  - it changes none of the files the train keeps for `main` (`MAIN_ONLY_FILES` in that
+    script: the stage 0 and library provider locks and the telemetry baseline). A fix that
+    needs a pin to move leaves that part to upstream and says so;
+  - the full check has passed on the code as sent.
+
+  Once posted, upstream's own compiler builds on it have to go green. If one fails for a
+  reason of ours, the pull request goes back to draft until the fix has passed a full check.
+  `train:conflict` or `train:failed` on it is ours to fix the same day. We never ask for the
+  label.
 - **A branch holds one improvement and nothing else:** its commits and the cases that show
   it. Each message stands on its own: it names no repository of ours, and every claim in it
   is one a maintainer can see from the branch, a test case or a reproducer in the message.
