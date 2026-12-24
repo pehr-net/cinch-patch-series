@@ -144,7 +144,10 @@ def seed(stage3, stack, rev):
 # built only when the item's run has a failure, from a worktree of the base beside the check's
 # tree sharing its target directory: on the seed by cargo test, on Stage 3 by the base's own
 # run-stage-targets.sh with the plain Stage 3 SEED as its compiler. Base revisions untouched for
-# 14 days are removed. The tests failing on both are reported by name.
+# 14 days are removed. The tests failing on both are reported by name. Each suite's whole output
+# is kept in {LOGS}/suite-KIND-SUITE.log, the Stage 3 one copied out of the build tree the check
+# removes, so a failing test's own lines can be read after the check ends; a check replaces the
+# logs of the suites it runs.
 SUITES_GATE = """BASES={WORK}/pr-base-suites
 failed_tests() {{
   grep -E '^test .+ \\.\\.\\. FAILED$' "$1" | sed -E 's/^test (.+) \\.\\.\\. FAILED$/\\1/' | LC_ALL=C sort -u
@@ -193,15 +196,18 @@ judge() {{
 }}
 suites() {{
   for t in $SUITES; do
-    cargo test --offline --manifest-path seed/Cargo.toml --test $t > {LOGS}/suite-$t.log 2>&1 || true
-    judge seed $t {LOGS}/suite-$t.log || return 1
+    rm -f {LOGS}/suite-seed-$t.log*
+    cargo test --offline --manifest-path seed/Cargo.toml --test $t > {LOGS}/suite-seed-$t.log 2>&1 || true
+    judge seed $t {LOGS}/suite-seed-$t.log || return 1
   done
 }}
 suites3() {{
   rm -rf $STO
   tooling/run-stage-targets.sh --stage 3 --out $STO --jobs 3 ${{LIBART:+--library-artifact $LIBART}} $SUITES || true
   for t in $SUITES; do
-    judge stage3 $t $STO/$t.log || return 1
+    rm -f {LOGS}/suite-stage3-$t.log*
+    [ ! -f $STO/$t.log ] || cp $STO/$t.log {LOGS}/suite-stage3-$t.log
+    judge stage3 $t {LOGS}/suite-stage3-$t.log || return 1
   done
 }}
 """

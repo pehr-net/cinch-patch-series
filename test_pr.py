@@ -311,6 +311,26 @@ class SuitesAgainstTheBase(unittest.TestCase):
         self.assertEqual(done.returncode, 1, done.stdout)
         self.assertEqual(self.base_runs(), 2)
 
+    def test_each_suites_whole_output_is_kept_in_the_logs(self):
+        item = results(a=False, b=True) + 'thread b panicked: expected exit 71, got 1\n'
+        self.run_suites('ffi', item, results(a=False, b=True), step='suites3')
+        self.run_suites('ffi', item, results(a=False, b=True))
+        for kind in ('seed', 'stage3'):
+            self.assertIn('expected exit 71, got 1', (self.logs / f'suite-{kind}-ffi.log').read_text())
+
+    def test_stage3_keeps_its_log_after_the_build_tree_goes(self):
+        self.run_suites('ffi', results(a=True), step='suites3')
+        shutil.rmtree(self.tree / 'build')
+        self.assertIn('test a ... ok', (self.logs / 'suite-stage3-ffi.log').read_text())
+
+    def test_a_suite_that_leaves_no_log_shows_none_from_an_earlier_check(self):
+        self.run_suites('ffi', results(a=True, stale=True), step='suites3')
+        (self.tree / 'tooling/run-stage-targets.sh').write_text('#!/bin/sh\necho refusing\nexit 2\n')
+        done = self.run_suites('ffi', results(a=True), step='suites3')
+        self.assertEqual(done.returncode, 1)
+        self.assertNotIn('stale', done.stdout)
+        self.assertFalse((self.logs / 'suite-stage3-ffi.log').exists())
+
     def test_stage3_a_suite_with_no_log_fails(self):
         (self.tree / 'tooling/run-stage-targets.sh').write_text('#!/bin/sh\necho refusing\nexit 2\n')
         done = self.run_suites('ffi', results(a=True), step='suites3')
