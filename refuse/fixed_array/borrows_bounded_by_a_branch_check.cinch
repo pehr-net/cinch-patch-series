@@ -1,0 +1,22 @@
+-- expect: run 0
+-- needs: friction-75
+-- The control for both borrows: a branch bounds the index, up to the last element.
+import data/core
+import data/machine
+
+peek: Usize -> U64
+peek i = withLocal (fixedArrayRepeat 4 (5: U64)) (\buf -> do
+    if i < 4 then copyOut (fixedArrayRef buf i) else 0
+  )
+
+poke: Usize -> U64
+poke i = withLocal (fixedArrayRepeat 4 (0: U64)) (\buf -> do
+    if i < 4 then do
+        let m = fixedArrayMut buf i
+        refSet m 9
+      else ()
+    fixedArrayGet buf 3
+  )
+
+main: Unit -> Int
+main _ = if eq-u64 (peek 3) 5 && eq-u64 (peek 4) 0 && eq-u64 (poke 3) 9 && eq-u64 (poke 4) 0 then 0 else 1
