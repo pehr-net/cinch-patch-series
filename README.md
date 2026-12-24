@@ -200,7 +200,11 @@ add the line here when it is given. Each line names the change and the workspace
 - z. 0073: an import form opening no bare names; dropped, since `import X as x` already is one
   (workspace imports, held/0073-evidence-whole-module-imports.md).
 
-0071 is the next free number.
+- za. 0071: a finalized block's reclaimer on the fast free (the relgraph session).
+- zb. 0072: `String` as an export parameter, deferred (the export routes).
+- zc. 0074 to 0079: taken.
+
+0080 is the next free number.
 
 The `crates` and `pypi` routes (cinch-bindings' project/README.md, "Calling Rust and Python") need no patch
 and have none: a foreign import's symbol is any string and Stage 3 emits it as written, so
@@ -596,6 +600,7 @@ face, with the table of all three.
 | `friction-rust-seed.md` | The friction log's parked seed items |
 | `cinch-upstream.md` | What Cinch's repository has done since our pin |
 | `pr.py` | An item made into a pull-request branch and checked on a build machine, through the private runner |
+| `stage3/0071-*` | none | The small heap's fast free leaves a finalized block (`Managed`, `LocalManaged`, `Owned`) to the slow path that runs its reclaimer, in `dispose_fast` (rc.rs) and `cinch_free` (abi.rs) | At `078988572`, on Stage 3 with a base artifact built from the tree, a program whose reclaimer sets a byte exits 0 without the change and 1 with it; `seed/runtime/tests/finalized_fast_free.rs` fails without it and passes with it. The kit's check at `dd48b4847` is running (`stage3/0071-description.md`) | A `Managed` value's reclaimer never ran with the fast free on, the default since 54af62faa, so a program holding a file or a foreign handle never released it |
 
 ## Licence
 
