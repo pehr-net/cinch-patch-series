@@ -1,0 +1,4 @@
+{
+  "comment": "The items the runner's fleet.py builds and tests at once, in priority order: each a number, or {\"n\": NUMBER, \"args\": [further pr.py check arguments]}.",
+  "items": ["0057", "0071", "0052", "0056", "0002", "0074", "0078", "0043", "0003"]
+}

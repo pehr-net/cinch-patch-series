@@ -92,6 +92,16 @@ class CheckLine(unittest.TestCase):
         self.calls.append((properties, script, kw))
         return f'echo unit; {script}'
 
+    def test_a_check_seeding_from_the_base_asset_holds_its_lock_shared(self):
+        pr.check_line(self.unit, '/w/in', 'check 0071', 'echo gates', reads=['/w/base-stage3/abc.lock'])
+        _, _, kw = self.calls[0]
+        self.assertEqual(kw['lock'], [(pr.LANE_LOCK, 'x', 'check 0071'), ('/w/base-stage3/abc.lock', 's', 'check 0071')])
+        self.assertNotIn('slot', kw)
+
+    def test_the_test_phase_takes_no_build_slot(self):
+        pr.check_line(self.unit, '/w/in', 'check 0071', 'echo gates', slot=False)
+        self.assertIs(self.calls[0][2]['slot'], False)
+
     def test_the_unit_takes_the_lanes_lock_exclusive_naming_the_check(self):
         pr.check_line(self.unit, '/w/pr-input-in-1-lane', 'check 0049 from here', 'echo gates')
         properties, script, kw = self.calls[0]
@@ -656,7 +666,8 @@ class LibraryArtifact(unittest.TestCase):
         lines = pr.CHECK.splitlines()
         start = next(i for i, x in enumerate(lines) if x == 'LIBART=')
         end = next(i for i, x in enumerate(lines) if x.startswith('gate bootstrap-check'))
-        self.step = '\n'.join(lines[start:end + 1]).replace('{{', '{').replace('}}', '}')
+        # The build phase's closing `fi` follows the gate.
+        self.step = '\n'.join(lines[start:end + 2]).replace('{{', '{').replace('}}', '}')
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -671,7 +682,7 @@ class LibraryArtifact(unittest.TestCase):
             '{SEED}', '/plain/stage3/cinch')
         gate = ('gate() { name=$1; shift; echo "gate $name $*"; '
                 'if [ $name = base-artifact ]; then "$@" > ' + str(self.logs) + '/$name.log; fi; }\n')
-        script = f'G="git -C {self.repo}"\nBASE={self.base}\ncd {self.repo}\n{gate}{step}\n'
+        script = f'G="git -C {self.repo}"\nBASE={self.base}\nPHASE=both\nJOBS=3\ncd {self.repo}\n{gate}{step}\n'
         return subprocess.run(['bash', '-c', script], capture_output=True, text=True, check=True).stdout
 
     def test_a_library_item_builds_the_artifact_and_bootstrap_reads_it(self):
@@ -830,3 +841,42 @@ class NewCrateTestsFailOnTheBase(GateTree, unittest.TestCase):
         self.run_gate(crate_base=results(fast_free_runs_the_reclaimer=False),
                       crate_item=results(fast_free_runs_the_reclaimer=True))
         self.assertFalse((Path(f'{self.tree}-base') / 'seed/runtime/tests/finalized_fast_free.rs').exists())
+
+
+class Phases(unittest.TestCase):
+    """CHECK's opening: the test phase runs on a tree the build phase kept, on the same base, or
+    refuses; the build phase records what the test phase reads."""
+
+    def opening(self):
+        lines = pr.CHECK.splitlines()
+        start = next(i for i, x in enumerate(lines) if x.startswith('if [ "$PHASE" = test ]; then'))
+        end = next(i for i in range(start, len(lines)) if lines[i] == 'else')
+        return '\n'.join(lines[start:end]).replace('{{', '{').replace('}}', '}') + '\nfi\n'
+
+    def run_test_phase(self, built):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            if built is not None:
+                (tree / '.pr-built').write_text(built)
+            script = (f'G=git\nN=0071\nBASE=abc\nBUILT={tree}/.pr-built\nPHASE=test\n'
+                      + self.opening().replace('{TREE}', str(tree)).replace('$G log -1 --format=%h $BASE', 'echo abc')
+                      .replace("$G log -1 --format='%h %cs' $BASE", 'echo abc'))
+            return subprocess.run(['bash', '-c', script], capture_output=True, text=True, check=False)
+
+    def test_a_tree_with_no_build_is_refused(self):
+        done = self.run_test_phase(None)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('run --phase build first', done.stdout)
+
+    def test_a_tree_built_on_another_base_is_refused(self):
+        self.assertEqual(self.run_test_phase('other\n\n').returncode, 1)
+
+    def test_a_tree_built_on_the_base_is_tested(self):
+        done = self.run_test_phase('abc\n/w/provider.json\n')
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn('built tree', done.stdout)
+
+    def test_the_build_phase_keeps_its_tree_and_records_base_and_artifact(self):
+        self.assertIn("printf '%s\\n%s\\n' \"$BASE\" \"$LIBART\" > $BUILT\n  KEEP=1", pr.CHECK)
+        self.assertIn('[ "$KEEP" = 1 ] || rm -rf', pr.CHECK)
+        self.assertIn('LIBART=$(sed -n 2p $BUILT)', pr.CHECK)

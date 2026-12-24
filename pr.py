@@ -62,6 +62,19 @@ The commits a check makes carry the committer date of the item's last series com
 patches and tests), so rechecking an unchanged item on the same upstream base gives the same
 hash; an item with uncommitted changes gets the check's own clock, and the check says so.
 
+--base REV puts the item on another revision of the watch clone than its main; the check names
+the full commit it used. Its SEED is the runner's shared base asset for that commit (stage3.py
+build --asset, work/base-stage3/BASE, held shared while the check runs) when one is whole on the
+VM, so the seed is plain upstream at the item's own base and base results on Stage 3 come from
+it; otherwise the plain Stage 3 at the pin, as above.
+--phase build stops after bootstrap-check, compiles the test binaries the remaining gates run (the
+seed's corpus and suite tests, those --lib and --seed-test name, the bootstrap crate's when the
+item changes it, and the Stage 3 runner) and keeps the tree, recording its base and base artifact
+in TREE/.pr-built. --phase test runs the remaining gates on that tree, on the same base or not
+at all, in a unit that takes no build slot, writes the bundle and removes the tree. The runner's
+fleet.py runs the two phases for a whole priority list, each item in a lane of its own; --jobs N
+sets the build's cargo and bootstrap jobs (default 3).
+
 --branch REF checks a branch someone else wrote, as it stands: REF names a ref of the fork's
 push-only copy (`fork/pr/0014` after `git fetch fork`), its commits from main shipped as a
 bundle and checked on upstream main, authorship untouched. The gates and the bundle are the
@@ -133,12 +146,36 @@ def sent(inbox):
             f'|| {{ rm -rf {q}; echo "could not send the item"; exit 1; }}')
 
 
-def check_line(unit, inbox, holder, script):
+def check_line(unit, inbox, holder, script, reads=(), slot=None):
     """The line a check runs as root on the VM: the item into `inbox`, then the lane's own unit
     (`unit`, the runner's sandbox.unit), which takes the lane's lock exclusive and only then
-    replaces INPUT with the inbox."""
+    replaces INPUT with the inbox. `reads` are lock files the unit holds shared to its end (the base
+    asset it seeds from); `slot` False runs it without a build slot (the test phase)."""
     take = f'rm -rf {INPUT} && mv {shlex.quote(inbox)} {INPUT}\n'
-    return sent(inbox) + '\n' + unit(sandbox.BUILD, take + script, owned=True, lock=(LANE_LOCK, 'x', holder))
+    lane = (LANE_LOCK, 'x', holder)
+    lock = [lane, *((path, 's', holder) for path in reads)] if reads else lane
+    kw = {} if slot is None else {'slot': slot}
+    return sent(inbox) + '\n' + unit(sandbox.BUILD, take + script, owned=True, lock=lock, **kw)
+
+
+def resolve(stage3, stack, rev):
+    """`rev` of the VM's watch clone as a full commit hash, or exit naming the VM."""
+    got = hosts.ssh(stack, f'sudo -u cinch git -c safe.directory=* -C {stage3.WATCH} rev-parse --verify -q '
+                           + shlex.quote(f'{rev}^{{commit}}'), capture_output=True, text=True)
+    full = got.stdout.strip()
+    if got.returncode or not re.fullmatch(r'[0-9a-f]{40}', full):
+        sys.exit(f'{stack}: the watch clone has no commit {rev}; run the runner\'s upstream.py --watch --stack {stack}')
+    return full
+
+
+def base_asset(stage3, stack, base):
+    """The shared base asset's tree for `base` (the runner's stage3.asset) when it is whole on the VM,
+    else None: a runner without assets, or a base no fleet build has made, seeds as before."""
+    if not hasattr(stage3, 'asset'):
+        return None
+    tree = stage3.asset(base)
+    whole = hosts.ssh(stack, f'test -f {tree}/{stage3.ASSET_WHOLE}')
+    return tree if whole.returncode == 0 else None
 
 
 def seed(stage3, stack, rev):
@@ -429,8 +466,19 @@ G="git -c safe.directory=*"
 sweep_cache() {{
 @SWEEP@
 }}
-trap 'sweep_cache || true; rm -rf {TREE}/build {TREE}/seed/target {TREE}/tools/*/target {TREE}-base' EXIT
-BASE=$($G -C {WATCH} rev-parse --verify 'origin/main^{{commit}}')
+# PHASE both checks in one unit; build stops after bootstrap-check with its tree kept (KEEP=1,
+# its state in BUILT), and test runs the remaining gates on that tree, in a unit of its own that
+# takes no build slot, and removes it.
+KEEP=0
+BUILT={TREE}/.pr-built
+trap 'sweep_cache || true; [ "$KEEP" = 1 ] || rm -rf {TREE}/build {TREE}/seed/target {TREE}/tools/*/target {TREE}-base $BUILT' EXIT
+BASE=$($G -C {WATCH} rev-parse --verify "$BASE_REV^{{commit}}")
+if [ "$PHASE" = test ]; then
+  cd {TREE}
+  [ -f $BUILT ] && [ "$(sed -n 1p $BUILT)" = "$BASE" ] \
+    || {{ echo "FAIL tree: {TREE} holds no build of $N on $($G log -1 --format=%h $BASE): run --phase build first"; exit 1; }}
+  echo "base $($G log -1 --format='%h %cs' $BASE), built tree {TREE}"
+else
 rm -rf {TREE}
 $G clone -q --shared --no-checkout {WATCH} {TREE}
 cd {TREE}
@@ -457,9 +505,10 @@ if [ -d {INPUT}/tests/tree ]; then
   $G commit -q -F {INPUT}/tests/MESSAGE.txt
   echo "commit $($G log -1 --format='%h %s')"
 fi
+fi
 CASES=$($G diff --name-only --diff-filter=A $BASE -- 'seed/tests/cinch/*.cinch' | xargs -r grep -l '^-- expect:' || true)
 SUITES=$($G diff --name-only $BASE -- 'seed/tests/*.rs' | xargs -r -n1 basename | sed 's/[.]rs$//')
-export CINCH_SHARED_CACHE={CACHE} CINCH_HEAP_LIMIT=2G CINCH_CARGO_JOBS=3 CARGO_NET_OFFLINE=true
+export CINCH_SHARED_CACHE={CACHE} CINCH_HEAP_LIMIT=2G CINCH_CARGO_JOBS=$JOBS CARGO_NET_OFFLINE=true
 # The seed's test builds carry the whole compiler: without debug info and incremental state
 # they take a fraction of the disk.
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
@@ -469,7 +518,7 @@ export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
 # it ends when it is over its cap, taking its turn at the cache's gate.
 @TAKE@
 free=$(df --output=avail -BG {WORK} | tail -1 | tr -dc 0-9)
-[ "${{free:-0}}" -ge 12 ] || {{ echo "FAIL disk: {WORK} has ${{free:-no}} GB free, a check needs 12"; exit 1; }}
+[ "$PHASE" = test ] || [ "${{free:-0}}" -ge 12 ] || {{ echo "FAIL disk: {WORK} has ${{free:-no}} GB free, a check needs 12"; exit 1; }}
 mkdir -p {LOGS}
 gate() {{
   name=$1; shift
@@ -485,13 +534,34 @@ else
 # lane do (the pinned library provider is main's). The builder compiles the base with the
 # seed, which it builds in release into seed/target, and prints the receipt as its last line.
 LIBART=
+if [ "$PHASE" = test ]; then
+  LIBART=$(sed -n 2p $BUILT)
+else
 if ! $G diff --quiet $BASE -- packages/stdlib seed/runtime; then
   rm -rf {TREE}/build/pr-base-artifact
   gate base-artifact tooling/build_base_artifact.sh --output {TREE}/build/pr-base-artifact \\
     --cargo-target {TREE}/seed/target
   LIBART=$(tail -n 1 {LOGS}/base-artifact.log)
 fi
-gate bootstrap-check tooling/bootstrap.sh --seed-stage3 {SEED} ${{LIBART:+--library-artifact $LIBART}} check -j 3
+gate bootstrap-check tooling/bootstrap.sh --seed-stage3 {SEED} ${{LIBART:+--library-artifact $LIBART}} check -j $JOBS
+fi
+prebuild() {{
+  cargo test --no-run --offline --manifest-path seed/Cargo.toml --test cinch_corpus
+  for t in $SUITES; do cargo test --no-run --offline --manifest-path seed/Cargo.toml --test $t; done
+  [ "$LIB" = 1 ] && cargo test --no-run --offline --release --manifest-path seed/Cargo.toml --lib
+  for t in $SEEDTESTS; do cargo test --no-run --offline --release --manifest-path seed/Cargo.toml --test $t; done
+  $G diff --quiet $BASE -- tools/cinch-bootstrap || cargo test --no-run --offline --manifest-path tools/cinch-bootstrap/Cargo.toml --lib
+  cargo build --release --offline --quiet --manifest-path tools/cinch-bootstrap/Cargo.toml -j $JOBS
+}}
+if [ "$PHASE" = build ]; then
+  # What the test phase runs, compiled now while the build holds its slot: the seed's corpus and
+  # suite test binaries, the item's crate tests, and the Stage 3 runner's own binary.
+  gate test-binaries prebuild
+  printf '%s\\n%s\\n' "$BASE" "$LIBART" > $BUILT
+  KEEP=1
+  echo "built: {TREE} kept for --phase test"
+  exit 0
+fi
 # Every corpus case, the item's and the rest, on each compiler: an item that changes how every
 # program is emitted or linked is held to the whole corpus, judged against the base's failures.
 corpus() {{
@@ -641,10 +711,18 @@ def main():
                     help="check: the fork copy's REF as it stands, in place of the item's patches")
     ap.add_argument('--seed-test', action='append', default=[], metavar='NAME',
                     help="check: also run the seed's existing test file seed/tests/NAME.rs, in release (repeatable)")
+    ap.add_argument('--base', default='origin/main', metavar='REV',
+                    help="check: the upstream revision of the VM's watch clone the item goes on (default its main)")
+    ap.add_argument('--phase', choices=('both', 'build', 'test'), default='both',
+                    help='check: build stops after bootstrap-check and keeps the tree (takes a build slot); test runs '
+                         'the remaining gates on that kept tree without a slot and removes it; both does all in one unit')
+    ap.add_argument('--jobs', type=int, default=3, metavar='N', help='check: cargo and bootstrap jobs of the build (default 3)')
     hosts.add_argument(ap)
     args = ap.parse_args()
     n = 'd' + args.n[1:].zfill(4) if args.n.startswith('d') else args.n.zfill(4)
     stack = hosts.pick(args.stack)
+    if args.phase != 'both' and n.startswith('d'):
+        sys.exit('a docs item builds nothing: check it whole, without --phase')
     if args.step == 'take':
         fork = os.path.expanduser(conf.PR['fork'])
         local = Path(fork) / f'pr-{n}.bundle'
@@ -680,15 +758,20 @@ def main():
         print('date:', date or "none fixed: the item has uncommitted changes, so this check's commits will not be reproduced")
     inbox = f'{sandbox.WORK}/pr-input-in-{os.getpid()}{secrets.token_hex(2)}{sandbox.LANE}'
     author, email = conf.PR['author']
-    compiler = seed(stage3, stack, conf.CINCH['commit'])
-    print('seed:', compiler)
+    base = resolve(stage3, stack, args.base)
+    asset = base_asset(stage3, stack, base)
+    compiler = f'{asset}/build/bootstrap/stage3/cinch' if asset else seed(stage3, stack, conf.CINCH['commit'])
+    print('base:', base)
+    print('seed:', compiler, '(the shared base asset)' if asset else '')
     script = with_cache(CHECK, sandbox, stage3).format(
                           CACHE_GB=stage3.CACHE_GB, TREE=TREE, WATCH=stage3.WATCH, INPUT=INPUT, CACHE=stage3.CACHE, LOGS=f'{sandbox.TARGET}/pr-logs{sandbox.LANE}',
                           BUNDLES=BUNDLES, WORK=sandbox.WORK, SEED=compiler)
-    head = f'N={n}\nSEEDTESTS={shlex.quote(" ".join(args.seed_test))}\nLIB={int(args.lib)}\nDOCS={int(n.startswith("d"))}\nAUTHOR={shlex.quote(author)}\nEMAIL={shlex.quote(email)}\nBRANCH={shlex.quote(branch)}\nDATE={shlex.quote(date)}\nPIN={shlex.quote(conf.CINCH['commit'])}\n'
+    head = (f'N={n}\nSEEDTESTS={shlex.quote(" ".join(args.seed_test))}\nLIB={int(args.lib)}\nDOCS={int(n.startswith("d"))}\nAUTHOR={shlex.quote(author)}\nEMAIL={shlex.quote(email)}\nBRANCH={shlex.quote(branch)}\nDATE={shlex.quote(date)}\nPIN={shlex.quote(base if asset else conf.CINCH['commit'])}\n'
+            f'BASE_REV={base}\nPHASE={args.phase}\nJOBS={args.jobs}\n')
     holder = (f'pr.py check {n} from {socket.gethostname()}:{REPO}, pid {os.getpid()}, '
               f'since {time.strftime("%Y-%m-%d %H:%M:%S %Z")}')
-    line = check_line(sandbox.unit, inbox, holder, head + script)
+    line = check_line(sandbox.unit, inbox, holder, head + script, reads=[f'{asset}.lock'] if asset else [],
+                      slot=False if args.phase == 'test' else None)
     code = hosts.ssh(stack, 'sudo bash -c ' + shlex.quote(line), input=payload).returncode
     if code == BUSY:
         hosts.ssh(stack, f'sudo rm -rf {shlex.quote(inbox)}')
