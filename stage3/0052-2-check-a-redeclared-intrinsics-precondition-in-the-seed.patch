@@ -1,0 +1,97 @@
+From 5508bd7a03e98958cfa16f246c22735031273ac5 Mon Sep 17 00:00:00 2001
+From: Pehr Anderson <pehr@pehr.net>
+Date: Thu, 24 Dec 2026 02:00:24 -0600
+Subject: [PATCH] Check a redeclared byte or Nat intrinsic's precondition in
+ the seed too
+
+The seed checks a compiler intrinsic's declaration by its shape with
+parameter refinements erased, so a declaration of a byte access, natSub
+or natToI64 that drops or weakens the precondition its runtime word
+relies on was accepted and reached the runtime's range test. The seed
+now compares such a declaration's obligations with the precondition the
+base library gives it and refuses one that differs, with Stage 3's
+message. The twenty symbols and preconditions mirror Stage 3's table.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ seed/src/check_decls.rs | 57 +++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 57 insertions(+)
+
+diff --git a/seed/src/check_decls.rs b/seed/src/check_decls.rs
+index 826e1a748..6ff5ddcd1 100644
+--- a/seed/src/check_decls.rs
++++ b/seed/src/check_decls.rs
+@@ -108,6 +108,52 @@ fn prim_scheme(op: PrimOp) -> Scheme {
+     scheme.sync_legacy_quantifiers()
+ }
+ 
++/// The precondition a guarded runtime intrinsic's word relies on, which every declaration of it
++/// must state, as its scheme's obligations over `$a{i}` (the i-th argument) and as the text a
++/// refusal names. The runtime's own range test is a backstop a checked program never reaches, so
++/// a declaration without the precondition would let a program reach it. These are the twenty
++/// symbols and preconditions of Stage 3's `guarded-runtime-contract`
++/// (`compiler/cinch/infer/alloc.cinch`), kept in step with it.
++fn guarded_runtime_contract(symbol: &str) -> Option<(&'static str, Vec<PropOblig>)> {
++    let arg = |i: usize| ITerm::Var(format!("$a{i}").into());
++    let num = |n: &str| ITerm::Num(n.into());
++    let len = || ITerm::App(Box::new(ITerm::Fn(BYTE_LENGTH_INDEX.into())), vec![arg(0)]);
++    let cmp = |op: IdxCmp, a: ITerm, b: ITerm| PropOblig::Pred(PTerm::Cmp(op, Box::new(a), Box::new(b)));
++    let plus = |width: &str| ITerm::Bin(IdxOp::Add, Box::new(arg(1)), Box::new(num(width)));
++    // A `Nat` index below the length; an `I64` index also at least zero.
++    let below = || vec![cmp(IdxCmp::Lt, arg(1), len())];
++    let below_at = || vec![cmp(IdxCmp::Le, num("0"), arg(1)), cmp(IdxCmp::Lt, arg(1), len())];
++    // A `Nat` or `I64` index with `width` bytes after it inside the buffer.
++    let within = |width: &str| vec![cmp(IdxCmp::Le, plus(width), len())];
++    let within_at = |width: &str| vec![cmp(IdxCmp::Le, num("0"), arg(1)), cmp(IdxCmp::Le, plus(width), len())];
++    Some(match symbol {
++        "cinch.runtime.bytesGet" => ("(i < data/bytes.len b) => (b: Bytes) -> (i: Nat) -> InRange 0 255 Nat", below()),
++        "cinch.runtime.bytesSet" => ("(i < data/bytes.len b) => (b: Bytes) -> (i: Nat) -> InRange 0 255 Nat -> Unit", below()),
++        "cinch.runtime.bytesGetU8" => ("(i < data/bytes.len b) => (b: Bytes) -> (i: Nat) -> U8", below()),
++        "cinch.runtime.bytesSetU8" => ("(i < data/bytes.len b) => (b: Bytes) -> (i: Nat) -> U8 -> Unit", below()),
++        "cinch.runtime.bytesGetU8At" => ("(0 <= i, i < data/bytes.len-i64 b) => (b: Bytes) -> (i: I64) -> U8", below_at()),
++        "cinch.runtime.bytesSetU8At" => ("(0 <= i, i < data/bytes.len-i64 b) => (b: Bytes) -> (i: I64) -> U8 -> Unit", below_at()),
++        "cinch.runtime.bytesLoadLe32" => ("(i + 4 <= data/bytes.len b) => (b: Bytes) -> (i: Nat) -> U32", within("4")),
++        "cinch.runtime.bytesStoreLe32" => ("(i + 4 <= data/bytes.len b) => (b: Bytes) -> (i: Nat) -> U32 -> Unit", within("4")),
++        "cinch.runtime.bytesLoadLe32At" => ("(0 <= i, i + 4 <= data/bytes.len-i64 b) => (b: Bytes) -> (i: I64) -> U32", within_at("4")),
++        "cinch.runtime.bytesStoreLe32At" => ("(0 <= i, i + 4 <= data/bytes.len-i64 b) => (b: Bytes) -> (i: I64) -> U32 -> Unit", within_at("4")),
++        "cinch.runtime.bytesLoadLe64" => ("(i + 8 <= data/bytes.len b) => (b: Bytes) -> (i: Nat) -> U64", within("8")),
++        "cinch.runtime.bytesStoreLe64" => ("(i + 8 <= data/bytes.len b) => (b: Bytes) -> (i: Nat) -> U64 -> Unit", within("8")),
++        "cinch.runtime.bytesLoadLe64At" => ("(0 <= i, i + 8 <= data/bytes.len-i64 b) => (b: Bytes) -> (i: I64) -> U64", within_at("8")),
++        "cinch.runtime.bytesStoreLe64At" => ("(0 <= i, i + 8 <= data/bytes.len-i64 b) => (b: Bytes) -> (i: I64) -> U64 -> Unit", within_at("8")),
++        "cinch.runtime.bytesLoadU128" => ("(i + 16 <= data/bytes.len b) => (b: Bytes) -> (i: Nat) -> U128", within("16")),
++        "cinch.runtime.bytesStoreU128" => ("(i + 16 <= data/bytes.len b) => (b: Bytes) -> (i: Nat) -> U128 -> Unit", within("16")),
++        "cinch.runtime.bytesLoadU128At" => ("(0 <= i, i + 16 <= data/bytes.len-i64 b) => (b: Bytes) -> (i: I64) -> U128", within_at("16")),
++        "cinch.runtime.bytesStoreU128At" => ("(0 <= i, i + 16 <= data/bytes.len-i64 b) => (b: Bytes) -> (i: I64) -> U128 -> Unit", within_at("16")),
++        "cinch.runtime.natSub" => ("(b <= a) => (a: Nat) -> (b: Nat) -> Nat", vec![cmp(IdxCmp::Le, arg(1), arg(0))]),
++        "cinch.runtime.natToI64" => (
++            "(n <= 9223372036854775807) => (n: Nat) -> { x: I64 | x == n }",
++            vec![cmp(IdxCmp::Le, arg(0), num("9223372036854775807"))],
++        ),
++        _ => return None,
++    })
++}
++
+ /// What a compiler intrinsic guarantees of its result, over `$it` (the
+ /// result) and `$a{i}` (the i-th argument), with the precondition over
+ /// the arguments the guarantee needs (`None` when it holds for every
+@@ -8710,6 +8756,17 @@ impl Checker {
+                                 ),
+                             ));
+                         }
++                        if let Some((text, wanted)) = guarded_runtime_contract(&f.symbol) {
++                            if s.obligs != wanted {
++                                return Err(Error::at(
++                                    f.span,
++                                    crate::diagnostic!(
++                                        "{} is checked only by its precondition, so its declaration must state the precondition the base library gives it: {}",
++                                        f.symbol, text
++                                    ),
++                                ));
++                            }
++                        }
+                         if let Some(rv) = promised {
+                             self.check_intrinsic_promise(op, &s.ty, &rv)
+                                 .map_err(|m| Error::at(f.span, crate::diagnostic!("intrinsic {} is declared {}, but {}", f.symbol, s.ty, m)))?;
+-- 
+2.53.0
+

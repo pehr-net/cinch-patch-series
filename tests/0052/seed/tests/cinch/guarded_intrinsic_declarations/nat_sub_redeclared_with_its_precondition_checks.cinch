@@ -1,0 +1,8 @@
+-- expect: check
+-- `nat/sub` declared again with its precondition checks where the precondition is proved.
+import data/core
+
+foreign import ccall "cinch.runtime.natSub" raw-sub: (b <= a) => (a: Nat) -> (b: Nat) -> Nat
+
+main: Int
+main = if raw-sub 5 2 == 3 then 0 else 1

@@ -17,7 +17,7 @@ the hub for the next one rather than taking a gap.
 - c. 61: inflate's grow leak (compression).
 - d. 62 to 64: the verifier's (the UTF-8 validator not exported, `decreases` refusing an
   `i + w` step, `nat/to-i64` evidence).
-- e. 65: reserved for the FlatBuffers proof session.
+- e. 65: a refinement alias indexed by `Nat` (the FlatBuffers proof session); not a defect.
 - f. 66: table invariants as refinements (DEFLATE).
 - g. 67: SIMD lanes (ML-DSA).
 - h. 68 and 69: `cinch pkg` (Stage 3's cinch-project does not search `vendor/`; the seed
@@ -28,14 +28,16 @@ the hub for the next one rather than taking a gap.
 - k. 81: a redeclared runtime intrinsic does I/O with no effect in any type (the effects
   audit).
 - l. 82 and 83: the cinch-ports kit's effects check (the interface it reads).
-- m. 86: upstream's codemod outside upstream's tree (cinch-parquet).
-- n. 87: a `prim`'s row does not cover its `uses` rows (the effects audit).
-- o. 88: two imports exporting one short name, refused at the import line (cinch-postgres).
-- p. 89: no tactic proves a three-term wrapping-add identity (compression's checksum lemmas).
-- q. 90: under `import X as Y`, the seed refuses X's full path as a qualifier and Stage 3
+- m. 84: a fact a tail-recursive loop proves cannot leave it (FlatBuffers).
+- n. 85: a `case decide` in one match arm breaks the arms after it (FlatBuffers).
+- o. 86: upstream's codemod outside upstream's tree (cinch-parquet).
+- p. 87: a `prim`'s row does not cover its `uses` rows (the effects audit).
+- q. 88: two imports exporting one short name, refused at the import line (cinch-postgres).
+- r. 89: no tactic proves a three-term wrapping-add identity (compression's checksum lemmas).
+- s. 90: under `import X as Y`, the seed refuses X's full path as a qualifier and Stage 3
   accepts it (workspace imports).
-- r. 91: an imported indexed type alias (`InRange`) is unknown to Stage 3 (workspace imports).
-- s. 92 onward: free; the hub gives the next.
+- t. 91: an imported indexed type alias (`InRange`) is unknown to Stage 3 (workspace imports).
+- u. 92 onward: free; the hub gives the next.
 
 1. **`process/args` documents a call shape its type refuses.** Its doc comment in
     `packages/stdlib/effect/process.cinch` and the generated library page say "call it
@@ -818,6 +820,16 @@ the hub for the next one rather than taking a gap.
     total `nat-to-i64-saturating` in the stdlib, or a refinement that a `Nat` obtained from
     a list index or length is below 2^63.
     *On 078988572, 2026-12-23:* open. tests/friction/64 is refused "no evidence for `(data/list.length-nat xs) <= 9223372036854775807`".
+65. **A refinement alias indexed by `Nat` was reported as not checking; the probes misused it.**
+    `type In4 (n: Nat) = { p: Nat | p + 4 <= n }`, in the shape of reference 06's `InRange`,
+    was applied like a constructor to a value and its evidence (`In4 p w`), which the reference
+    never shows: a value takes a refinement type from the facts in force where it is returned
+    (`if p + 4 <= n then Some p else None` at `Option (In4 n)`). Written that way, the alias
+    over an `Int` index, over a `Nat` index (`type T (n: Nat) = { x: Nat | x < n }`) and the
+    reader's own `In4` all check and build. cinch-flatbuffers' `proofs/probes`, Stage 3 at
+    078988572, chatg, 2026-12-24.
+    *On 078988572, 2026-12-24:* not a defect. Kept as the number the FlatBuffers session was
+    given; the reader may name its bounds with an alias rather than restating each one.
 66. **A decode table's invariants cannot be stated, so a Huffman decoder's loop has no measure.**
     DEFLATE's inflate decodes with packed lookup tables in a `Bytes` (libdeflate's layout):
     each entry holds a code length, extra bits, a kind and a value. `build` writes them, and
@@ -931,6 +943,40 @@ the hub for the next one rather than taking a gap.
     export, which `Bytes` parameters it may write (a `mutates` list beside the scheme, or a
     borrow mode in the type), as foreign parameters already record a role.
     *On 078988572, 2026-12-23:* not probed; design question.
+84. **A fact a tail-recursive loop proves cannot leave it.** cinch-flatbuffers' `verify`
+    walks a buffer in one tail-recursive loop (`run`, `#[decreases(fuel)]`), checking each
+    table, vtable, string and vector it reaches against the buffer's length. Inside the loop
+    each check is a branch fact. When the loop returns `Ok`, every object reachable from the
+    root has been checked, but nothing can say so: the result is `Unit`, a refinement on it
+    can mention only the arguments, and no type states "every object reachable from this
+    root lies inside `b`", a fact over the buffer's contents rather than over one value. So
+    the reader that follows `verify` (`flatbuffers/view`) checks each object again on entry
+    to get the extent its proved loads need, and parser/verify-implies-safe-read is partial:
+    that those re-checks never fail on a verified buffer is tested (every one-byte mutation
+    of the example that verifies), not proved. Met by cinch-flatbuffers' verified reader,
+    Stage 3 at e5cec2255 with the series, chatg, 2026-12-23. The cause is the one in 66: no
+    refinement quantifies over what a `Bytes` holds, so a property of a buffer's structure
+    can be neither stated where a loop establishes it (here) nor read where a loop relies on
+    it (66). *Change:* a refinement that can quantify over positions in a `Bytes` (`forall
+    p in reachable b r. extent-ok b p`), or a proof-carrying result type a loop builds as it
+    checks, which the caller holds as evidence. A validator in any format that a reader
+    follows (FlatBuffers, Cap'n Proto, protobuf's lazy views) meets the same wall.
+    *On 078988572, 2026-12-23:* not probed; design question, as 66.
+85. **A `case decide` in one match arm breaks the arms after it.** In a function that matches
+    on an ordinary data type, an arm whose body is `case decide (p + k <= bytes/len b) of
+    Yes _ -> ...; No _ -> ...` makes the arms after it fail to check: a complete `Option`
+    match in the next arm is reported as "non-exhaustive patterns: a scrutinee value is not
+    covered by an unguarded row", and a binder there gets an internal type ("type mismatch:
+    expected Nat, found $gadt_174"). Moving each `decide` into a function of its own clears
+    it, and the error moves to the next arm that still holds one. Met by cinch-flatbuffers'
+    `flatbuffers/view` (`field-value`, a match on `FieldType`), Stage 3 at e5cec2255 with
+    the series, chatg, 2026-12-23; a nine-line candidate for the smallest program is with
+    the prover session to confirm on 078988572. *Change:* scope the evidence a `decide`
+    arm introduces to that arm, so later arms elaborate as if it were not there.
+    *Status:* fixed upstream, 078988572. The prover session's three versions of the
+    program (dl0 to dl2) check and build on plain 078988572 (Stage 3, chatg), the later
+    arm's binder no longer coming out as `$gadt_N`; the FlatBuffers session's own candidate
+    (`decide-leak.cinch`) builds there too.
 
 86. **Upstream's codemod renames only inside upstream's own tree, and leaves a program the build
     refuses.** #352's `cinch fix codemod tooling/codemod/renames.json` is how a program moves to

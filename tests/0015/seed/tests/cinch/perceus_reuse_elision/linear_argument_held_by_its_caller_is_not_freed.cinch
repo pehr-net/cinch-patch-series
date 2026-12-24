@@ -2,6 +2,8 @@
 -- `clear` gets a `%1` record that the tuple from `step` still holds, so its
 -- count is two and the arm must not free the cell. Freed, the cell goes to
 -- the records `churn` builds while `r` still points at it.
+import data/bytes (new)
+
 data %1 B = { buf: Bytes, head: I64 }
 
 #[noinline]
@@ -24,11 +26,11 @@ clear b = case b of
 #[noinline]
 total: B %1 -> I64
 total b = case b of
-  B { buf = buf, head = h } -> wrapping-add-i64 h (bytes-len-i64 buf)
+  B { buf = buf, head = h } -> wrapping-add-i64 h (len-i64 buf)
 
 #[noinline]
 make: I64 -> B
-make h = B { buf = bytes-new 4, head = h }
+make h = B { buf = new 4, head = h }
 
 #[noinline]
 one: Unit -> B

@@ -1,0 +1,10 @@
+-- expect: refuse "must state the precondition the base library gives it"
+-- A bound weaker than data/bytes' (no lower bound on the position) is refused too.
+import data/core
+import data/bytes
+import data/machine
+
+foreign import ccall "cinch.runtime.bytesLoadLe32At" raw-load-le32-at: (i + 4 <= len-i64 b) => (b: Bytes) -> (i: I64) -> U32
+
+main: Int
+main = let b = new 16 in if eq-i64 (u32-to-i64 (raw-load-le32-at b 0)) 0 then 0 else 1

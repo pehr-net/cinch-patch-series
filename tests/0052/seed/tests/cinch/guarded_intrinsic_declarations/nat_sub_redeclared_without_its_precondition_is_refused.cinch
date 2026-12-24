@@ -1,0 +1,8 @@
+-- expect: refuse "must state the precondition the base library gives it"
+-- `nat/sub` declared again without b <= a would let a call reach the runtime's compiler-bug trap.
+import data/core
+
+foreign import ccall "cinch.runtime.natSub" raw-sub: Nat -> Nat -> Nat
+
+main: Int
+main = if raw-sub 5 2 == 3 then 0 else 1
