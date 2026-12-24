@@ -1006,4 +1006,5 @@ speed: seed log items 1, 2, 3, 4, 5, 17, 18, 20, 21, 29, 35 and 40.
     without its callees, so their effects appear nowhere. *Change:* a prim's row includes every
     label of its `uses` entries, on both compilers (Stage 3 `foreign.cinch` `contained-ir`, the
     seed's `uses` check); held/effects-soundness.md, section c3.
-    *On 078988572, 2026-12-24:* open; built on e5cec2255 only, to be rerun on this pin.
+    *On 078988572, 2026-12-24:* open. Rerun on cincha: the pure `prim` over the `[IO]` `uses`
+    entry still compiles.
