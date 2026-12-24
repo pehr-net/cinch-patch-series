@@ -1,36 +1,21 @@
-Subject: [PATCH] A module's library roots are its own definitions only
+Subject: [PATCH] Keep a module's library roots to its own definitions
 
-A module whose proof names a function imported from another module holds
-that function's body, and the default-roots export filter let it through as
-a root, because definitions of a module with
-no export context were allowed. The module then published the imported
-function as its own unit, and the object pass refused it: "unit lib/a.sub-of
-is already provided by the library object". When the contexts name this
-compile's modules, a definition of any other module is no longer a root.
+A module whose proof names a function imported from another module
+holds that function's body after checking. The default-roots export
+filter let any definition of a module with no export context through as
+a root, so the importing module published the imported function as one
+of its own units, and the object pass refused the build: "source and
+provider symbols collide". When the export contexts name this compile's
+modules, a definition of any other module is no longer a root; with no
+contexts every definition is still a candidate.
 
-The design keeps such a body logical: "A retained logical unit is erased
-after proof checking and supplies neither runtime templates nor runtime call
-summaries" (design/interface-checking.md). Through
-`tooling/run-stage-targets.sh --stage 3`, on main, the build of `seven`
-below fails with "source and provider symbols collide" whether its proof
-needs `sub-of` unfolded or not (`x - 0 == x` needs nothing of it); a proof
-over a primitive alone, or a runtime call of `sub-of`, builds. The test
-`staged_proof_imports` is that program.
+The proof does not need to unfold the function for this to happen
+(`x - 0 == x` needs nothing of it); naming it is enough. A proof over a
+primitive alone, or a runtime call of the imported function, already
+builds. design/interface-checking.md keeps such a body logical: "A
+retained logical unit is erased after proof checking and supplies
+neither runtime templates nor runtime call summaries".
 
-Reproducer (three files; the seed builds and runs it, exit 7):
-
-    lib/a.cinch:  export sub-of
-                  sub-of: I64 -> I64 -> I64
-                  sub-of a b = wrapping-sub-i64 a b
-    lib/b.cinch:  import lib/a
-                  export seven
-                  proof same: (a: I64) -> wrapping-sub-i64 (sub-of a 3) 0 == sub-of a 3
-                  same a = by bv_decide
-                  seven: Int
-                  seven = 7
-    main.cinch:   import lib/b
-                  main: Int
-                  main = seven
 ---
 diff --git a/compiler/cinch/runtime-ir.cinch b/compiler/cinch/runtime-ir.cinch
 index d6d4e9a68..c3758469f 100644
