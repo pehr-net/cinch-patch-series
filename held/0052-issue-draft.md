@@ -20,6 +20,19 @@ under `cinch_stage4`.
 A failed test in the runtime still stops the program, so what is at stake is the promise that a
 program that checks never reaches that trap, not memory safety.
 
+## If upstream wants the change: what the review found first
+
+- a. The seed asks only that a `natToI64` declaration promise a true result (`promised.is_some()`),
+  so `{ x: I64 | x <= n }` checks there and Stage 3 refuses it. Compare the predicate in the seed,
+  and test that case. The description must not say both compilers accept the same declarations.
+- b. The library guards other words this change leaves out: `natToU128`, `intToNat`, `intToI64`,
+  `intToI128`, `processArg`, and the four divisions through `NonZero`. The seed erases those guards
+  the same way; Stage 3 is not traced. Include them, or say why not.
+- c. `bytesGet` has its own comparison on Stage 3 and no test: add one refused without its guard and
+  one accepted with it.
+- d. The description and the Stage 3 commit message both say only `data/bytes` and `data/nat`
+  declare these symbols. Correct both.
+
 ## Issue text
 
 Title: Should a module be able to declare a byte intrinsic without its bound?
@@ -41,6 +54,6 @@ same way. `bytes/copy-range` and `nat/from-i64` do not: `exact-runtime-intrinsic
 declaration of those match the library's guard.
 
 Several test fixtures declare the accesses with no bound, `bootstrap_codegen_parity/parity.cinch`
-for one, so this may be intended as the raw form. If it is not, I have a change that gives the other
-twenty symbols the rule `bytes/copy-range` has, on both compilers; those fixtures would then need
-their bounds stated.
+for one, so this may be intended as the raw form. If it is not, I have a change that gives twenty
+symbols the rule `bytes/copy-range` has, on both compilers: the byte accesses, `natSub` and
+`natToI64`. Those fixtures would then need their bounds stated.
