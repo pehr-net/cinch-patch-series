@@ -1,0 +1,106 @@
+From e535f31e7322592195107fc74c979e9bd291a2e4 Mon Sep 17 00:00:00 2001
+From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 22:10:55 -0600
+Subject: [PATCH] Copy an export's Bytes parameter in from C's pointer and
+ length
+
+A `foreign export` with a `Bytes` parameter was refused: "Bytes has no C
+representation at the foreign boundary". A library called from C, Rust
+or Python then has to take its input as a `RawPtr U8` and a length and
+read it through an `[IO]` prim, so even a pure function's export is
+effectful and C's pointer reaches Cinch code.
+
+An export's `Bytes` parameter now crosses as C's pointer and length
+(`const uint8_t *`, `int64_t`). The export's bridge copies them into a
+fresh `Bytes` with the runtime's `cinch_bytes_from_data`, which faults
+on a negative length or a null pointer with a positive length, and
+hands it to the export's worker, which owns and consumes it. C keeps its
+buffer; the parameter is classified as a pointer whose role is
+`copied`. An import's `Bytes` arguments keep the refusal.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ compiler/cinch/foreign.cinch              | 12 ++++++++++-
+ compiler/cinch/runtime-ir/post-pass.cinch | 25 +++++++++++++++++++++--
+ 2 files changed, 34 insertions(+), 3 deletions(-)
+
+diff --git a/compiler/cinch/foreign.cinch b/compiler/cinch/foreign.cinch
+index d3c07f007..2759bf457 100644
+--- a/compiler/cinch/foreign.cinch
++++ b/compiler/cinch/foreign.cinch
+@@ -254,13 +254,23 @@ parameters-for importing symbol is-jpl trust word-bits abstracts aggregates ty b
+         Err (concat-all ["`#[trust-contract]` on foreign import `", symbol, "` requires a refined return type; parameter preconditions are checked statically by Cinch without `#[trust-contract]`"])
+       else
+         (case parameter-for word-bits abstracts aggregates res-carrier of Err error -> Err error; Ok result -> Ok (reverse backwards, result))
++-- An export's `Bytes` parameter crosses as C's pointer and length (`const uint8_t *`,
++-- `int64_t`), which the export's bridge copies into a fresh `Bytes` the export then owns,
++-- so no C pointer reaches Cinch code. An import's arguments keep the carriers
++-- `parameter-for` gives.
++argument-for: Bool -> Nat -> list/List String -> list/List (String, Nat, Nat) -> UType -> Result String ForeignParameter
++argument-for importing word-bits abstracts aggregates ty = case ty of
++  UCon name KType -> if bool/not importing && name == "Bytes" then
++      (let pb = ptr-byte-width word-bits in Ok (ForeignParameter ty "ptr" "copied" pb pb False False))
++    else parameter-for word-bits abstracts aggregates ty
++  other -> parameter-for word-bits abstracts aggregates ty
+ add-parameter-for: Bool -> String -> Bool -> Option (Option String) -> Nat -> list/List String -> list/List (String, Nat, Nat) -> UType -> UType -> list/List ForeignParameter -> Result String (list/List ForeignParameter, ForeignParameter)
+ add-parameter-for importing symbol is-jpl trust word-bits abstracts aggregates domain result backwards =
+   if bool/not importing && is-refined-type domain then
+     Err "a foreign export cannot have a refined parameter: C callers cannot be statically checked to satisfy Cinch preconditions; accept the plain C carrier type and validate it in Cinch"
+   else
+     let carrier = if importing then unwrap-refinement domain else domain in
+-    case parameter-for word-bits abstracts aggregates carrier of
++    case argument-for importing word-bits abstracts aggregates carrier of
+       Err error -> Err error
+       Ok argument -> parameters-for importing symbol is-jpl trust word-bits abstracts aggregates result (argument : backwards)
+ -- The intrinsic namespaces are reserved: a symbol there without a checked
+diff --git a/compiler/cinch/runtime-ir/post-pass.cinch b/compiler/cinch/runtime-ir/post-pass.cinch
+index ef936a59c..2cd38ab4a 100644
+--- a/compiler/cinch/runtime-ir/post-pass.cinch
++++ b/compiler/cinch/runtime-ir/post-pass.cinch
+@@ -385,20 +385,41 @@ foreign-export-declarations: list/List ForeignParameter -> Nat -> list/List Stri
+ foreign-export-declarations parameters index = case parameters of
+   [] -> []
+   first : rest -> let tail = foreign-export-declarations rest (index + 1) in
+-    if first.class == "unit" then tail else (cat [foreign-c-type first, " %c", nat-to-string index]) : tail
++    if first.class == "unit" then tail
++    else if first.role == "copied" then (cat ["ptr %c", nat-to-string index, ", i64 %c", nat-to-string index, ".n"]) : tail
++    else (cat [foreign-c-type first, " %c", nat-to-string index]) : tail
+ 
+ -- C supplies the incoming bits. Freeze them before a pointer check or
+ -- conversion can use them in the checked worker. Unit has only a Cinch slot.
+ foreign-export-arguments: Writer -> list/List ForeignParameter -> Nat -> (Writer, list/List (String, String))
+ foreign-export-arguments w parameters index = case parameters of
+   [] -> (w, [])
+-  first : rest -> let ty = foreign-llvm-type first in
++  first : rest -> if first.role == "copied" then
++      (case foreign-bytes-argument w index of
++        (copied, value) -> case foreign-export-arguments copied rest (index + 1) of
++          (done, tail) -> (done, ("i64", value) : tail))
++    else let ty = foreign-llvm-type first in
+     let (converted, value) = if ty == "void" then (w, "0") else
+           (let (ready, safe) = fresh w "%foreign" in
+             foreign-result-word (insn6 ready "  " safe " = freeze " ty " %c" (nat-to-string index)) first safe) in
+     (case foreign-export-arguments converted rest (index + 1) of
+       (done, tail) -> (done, (if ty == "i128" then "i128" else if ty == "ptr" && foreign-pointer (base (first.parameter-type)) then "ptr" else "i64", value) : tail))
+ 
++-- An export's `Bytes` argument, C's pointer `%cN` and length `%cN.n`, copied into a fresh
++-- `Bytes` the export's worker owns and consumes. The runtime's copy is the checked fault for
++-- a negative length or a null pointer with a positive length.
++foreign-bytes-argument: Writer -> Nat -> (Writer, String)
++foreign-bytes-argument w index =
++  let c = cat ["%c", nat-to-string index] in
++  let (w1, address) = fresh w "%foreign" in
++  let w2 = line w1 (cat ["  ", address, " = ptrtoint ptr ", c, " to i64"]) in
++  let (w3, frozen) = fresh w2 "%foreign" in
++  let w4 = line w3 (cat ["  ", frozen, " = freeze i64 ", address]) in
++  let (w5, len) = fresh w4 "%foreign" in
++  let w6 = line w5 (cat ["  ", len, " = freeze i64 ", c, ".n"]) in
++  let (w7, bytes) = fresh w6 "%foreign" in
++  (line w7 (cat ["  ", bytes, " = call i64 @cinch_bytes_from_data(i64 ", frozen, ", i64 ", len, ")"]), bytes)
++
+ foreign-export-roots: list/List (String, ForeignPlan) -> list/List (String, list/List Nat)
+ foreign-export-roots exports = map (\pair -> case pair of (name, plan) -> (name, [])) exports
+ 
+-- 
+2.53.0
+
