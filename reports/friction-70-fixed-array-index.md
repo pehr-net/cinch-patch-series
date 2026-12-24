@@ -118,16 +118,16 @@ each one compiles:
 | `mutable_borrow_without_a_bound_is_refused` | `fixedArrayMut buf i`, written with `refSet` |
 | `index_one_past_the_branch_is_refused` | read under `if i <= 4` on a length-4 array |
 
-What they do at run time, built by bare Stage 3 at `078988572` on x86-64, at `--opt 0` and
-`--opt 2` alike. Two programs read and write index `i`, the argument count, of a four-word
-array, so no optimiser can fold the index; each exits 0 when the out-of-range access went
-uncaught (programs: the pull-request description):
+What they do at run time, built by bare Stage 3 at `dd48b4847` on x86-64; `--opt 0` and
+`--opt 2` give the same exit codes. Two programs read and write index `i`, the argument count, of a four-word
+array, so no optimiser can fold the index; the read exits 0 if it gets 7, the write if the four
+words still sum to 0 (programs: the pull-request description):
 
 | `i` | read | write |
 | --- | --- | --- |
 | 3 (in range) | 7, exit 0 | sum 9, exit 3 |
 | 4 | not 7, exit 3; valgrind: conditional jump on an uninitialised value | sum 0, exit 0; valgrind silent |
-| 16 | not 7, exit 3; valgrind silent | sum 0, exit 0; valgrind silent |
+| 16 | not 7, exit 3; valgrind: the same at `--opt 0`, silent at `--opt 2` | sum 0, exit 0; valgrind silent |
 
 With 0057 both are refused at the index. The seed refuses both. An index under
 `if i < 4` is accepted by Stage 3 with 0057, and by the seed when it is a `Nat`; the seed

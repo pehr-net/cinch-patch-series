@@ -20,16 +20,15 @@ compilers refuse.
 Two programs show what this does at run time. One reads index `i` of
 `fixedArrayRepeat 4 (7: U64)` and exits 0 if it gets 7. The other sets index `i` of a
 four-word `withLocal` array to 9 and exits 0 if the four words still sum to 0. `i` is the
-program's argument count, so no optimisation folds it. Built by Stage 3 at `078988572` on
-x86-64 Linux, at `--opt 0` and `--opt 2` alike. Each program exits 0 when the out-of-range
-access was not caught: the read returned 7, or the write left the array's four words
-untouched.
+program's argument count, so no optimisation folds it. Built by Stage 3 at `dd48b4847` on
+x86-64 Linux; `--opt 0` and `--opt 2` give the same exit codes. Nothing stops either program
+at an index out of range.
 
 | `i` | read | write |
 | --- | --- | --- |
 | 3 (in range) | 7, exit 0 | sum 9, exit 3 |
 | 4 | not 7, exit 3; valgrind: conditional jump on an uninitialised value | sum 0, exit 0: the store landed outside the array; valgrind reports nothing |
-| 16 | not 7, exit 3; valgrind reports nothing | sum 0, exit 0; valgrind reports nothing |
+| 16 | not 7, exit 3; valgrind: the same at `--opt 0`, nothing at `--opt 2` | sum 0, exit 0; valgrind reports nothing |
 
 <details><summary>The two programs</summary>
 
