@@ -44,6 +44,9 @@ the bundle is written; a second check in the same lane refuses at once, naming t
 exits 75. Gate logs are the lane's own, in target/pr-logs-LANE. The check runs as the
 lane's own unit, so the runner's infra/stop.py lists and stops it, and the
 lock ends with it.
+The commits a check makes carry the committer date of the item's last series commit (its
+patches and tests), so rechecking an unchanged item on the same upstream base gives the same
+hash; an item with uncommitted changes gets the check's own clock, and the check says so.
 
 --branch REF checks a branch someone else wrote, as it stands: REF names a ref of the fork's
 push-only copy (`fork/pr/0014` after `git fetch fork`), its commits from main shipped as a
@@ -131,6 +134,7 @@ cd {TREE}
 $G checkout -q -b pr/$N $BASE
 echo "base $($G log -1 --format='%h %cs' $BASE)"
 export GIT_AUTHOR_NAME="$AUTHOR" GIT_AUTHOR_EMAIL="$EMAIL" GIT_COMMITTER_NAME="$AUTHOR" GIT_COMMITTER_EMAIL="$EMAIL"
+[ -z "$DATE" ] || export GIT_AUTHOR_DATE="$DATE" GIT_COMMITTER_DATE="$DATE"
 if [ -f {INPUT}/branch.bundle ]; then
   $G fetch -q {INPUT}/branch.bundle "+$BRANCH:refs/heads/given"
   $G merge-base --is-ancestor $BASE given || {{ echo "FAIL base: the branch is not on upstream main $($G log -1 --format=%h $BASE)"; exit 1; }}
@@ -255,6 +259,21 @@ def item(n):
     return patches, tests
 
 
+def item_date(patches, tests):
+    """The date a check gives the commits it makes: the committer date of the last series commit
+    touching the item's patches or tests, so a recheck of an unchanged item on the same upstream
+    base makes the same commits, and the hash approved is the hash checked, whichever check it
+    came from. An item with uncommitted changes gets no fixed date (the check's own clock), since
+    its hash will not be reproduced."""
+    paths = [str(p.relative_to(REPO)) for p in patches] + ([str(tests.relative_to(REPO))] if tests.is_dir() else [])
+    git = ['git', '-C', str(REPO)]
+    dirty = subprocess.run([*git, 'status', '--porcelain', '--', *paths], capture_output=True, text=True, check=True).stdout
+    if dirty.strip():
+        return ''
+    return subprocess.run([*git, 'log', '-1', '--format=%cI', '--', *paths],
+                          capture_output=True, text=True, check=True).stdout.strip()
+
+
 def pack(patches, tests):
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode='w:gz') as tar:
@@ -313,18 +332,21 @@ def main():
             info.size = len(bundle)
             tar.addfile(info, io.BytesIO(bundle))
         payload, branch = buf.getvalue(), ref
+        date = ''
         print('branch:', args.branch, ref)
     else:
         patches, tests = item(n)
         print('item:', ', '.join(f'{p.parent.name}/{p.name}' for p in patches), '+ tests' if tests.is_dir() else '(no tests)')
         payload, branch = pack(patches, tests), ''
+        date = item_date(patches, tests)
+        print('date:', date or "none fixed: the item has uncommitted changes, so this check's commits will not be reproduced")
     put = f'rm -rf {INPUT} && install -d -o cinch -g cinch {INPUT} && sudo -u cinch tar -xz --no-same-owner -C {INPUT}'
     author, email = conf.PR['author']
     compiler = seed(stage3, stack, conf.CINCH['commit'])
     print('seed:', compiler)
     script = CHECK.format(TREE=TREE, WATCH=stage3.WATCH, INPUT=INPUT, CACHE=stage3.CACHE, LOGS=f'{sandbox.TARGET}/pr-logs{sandbox.LANE}',
                           BUNDLES=BUNDLES, WORK=sandbox.WORK, SEED=compiler)
-    head = f'N={n}\nSEEDTESTS={shlex.quote(" ".join(args.seed_test))}\nLIB={int(args.lib)}\nDOCS={int(n.startswith("d"))}\nAUTHOR={shlex.quote(author)}\nEMAIL={shlex.quote(email)}\nBRANCH={shlex.quote(branch)}\n'
+    head = f'N={n}\nSEEDTESTS={shlex.quote(" ".join(args.seed_test))}\nLIB={int(args.lib)}\nDOCS={int(n.startswith("d"))}\nAUTHOR={shlex.quote(author)}\nEMAIL={shlex.quote(email)}\nBRANCH={shlex.quote(branch)}\nDATE={shlex.quote(date)}\n'
     holder = (f'pr.py check {n} from {socket.gethostname()}:{REPO}, pid {os.getpid()}, '
               f'since {time.strftime("%Y-%m-%d %H:%M:%S %Z")}')
     line = guarded(f'{INPUT}.lock', holder, put, sandbox.unit(sandbox.BUILD, head + script, owned=True))

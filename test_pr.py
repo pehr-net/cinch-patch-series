@@ -123,5 +123,63 @@ class Lock(unittest.TestCase):
         self.assertNotIn('ran', done.stdout)
 
 
+@unittest.skipUnless(shutil.which('git'), 'needs git')
+class ItemDate(unittest.TestCase):
+    """item_date on a throwaway series checkout, and the commits a check makes with it."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = Path(self.tmp.name)
+        self.saved, pr.REPO = pr.REPO, self.repo
+        self.git(['init', '-q'])
+
+    def tearDown(self):
+        pr.REPO = self.saved
+        self.tmp.cleanup()
+
+    def git(self, words, date=None):
+        env = {**os.environ, 'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t', 'GIT_COMMITTER_NAME': 't',
+               'GIT_COMMITTER_EMAIL': 't@t', **({'GIT_AUTHOR_DATE': date, 'GIT_COMMITTER_DATE': date} if date else {})}
+        return subprocess.run(['git', '-C', str(self.repo), *words], capture_output=True, text=True, check=True,
+                              env=env).stdout.strip()
+
+    def commit(self, rel, text, date):
+        path = self.repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        self.git(['add', '-A'])
+        self.git(['commit', '-q', '-m', rel], date=date)
+
+    def test_the_date_is_the_items_last_commit_and_ignores_other_files(self):
+        self.commit('stage3/0099-x.patch', 'a', '2026-12-20T10:00:00-06:00')
+        self.commit('tests/0099/case.cinch', 'b', '2026-12-21T10:00:00-06:00')
+        self.commit('friction.md', 'c', '2026-12-22T10:00:00-06:00')
+        patches, tests = pr.item('0099')
+        self.assertEqual(pr.item_date(patches, tests), '2026-12-21T10:00:00-06:00')
+
+    def test_a_change_to_the_item_moves_the_date(self):
+        self.commit('main/0099-x.patch', 'a', '2026-12-20T10:00:00-06:00')
+        self.commit('main/0099-x.patch', 'a2', '2026-12-23T10:00:00-06:00')
+        self.assertEqual(pr.item_date(*pr.item('0099')), '2026-12-23T10:00:00-06:00')
+
+    def test_an_uncommitted_item_has_no_fixed_date(self):
+        self.commit('stage3/0099-x.patch', 'a', '2026-12-20T10:00:00-06:00')
+        (self.repo / 'stage3/0099-x.patch').write_text('edited')
+        self.assertEqual(pr.item_date(*pr.item('0099')), '')
+        (self.repo / 'stage3/0098-y.patch').write_text('new')
+        self.assertEqual(pr.item_date(*pr.item('0098')), '')
+
+    def test_two_checks_with_the_fixed_date_make_the_same_commit(self):
+        line = next(x for x in pr.CHECK.splitlines() if 'GIT_AUTHOR_DATE' in x)
+        hashes = []
+        for name in ('one', 'two'):
+            work = self.repo / name
+            script = (f'set -e\nDATE=2026-12-21T10:00:00-06:00\n{line}\nexport GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t '
+                      f'GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t\ngit init -q {work}\ncd {work}\necho x > f\n'
+                      'git add f\ngit commit -q -m item\nsleep 1\ngit rev-parse HEAD\n')
+            hashes.append(subprocess.run(['bash', '-c', script], capture_output=True, text=True, check=True).stdout.strip())
+        self.assertEqual(hashes[0], hashes[1])
+
+
 if __name__ == '__main__':
     unittest.main()
