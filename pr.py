@@ -39,6 +39,9 @@ Each gate prints its wall time. On success the branch is written as a git bundle
 target/pr-bundles/N.bundle (the product, a few kilobytes). However the check ends, the tree's
 build outputs are removed (working state, several gigabytes); upstream's `cache gc` keeps
 the shared build cache under 6 GiB; and it refuses to start with less than 12 GB free.
+A check holds its lane's lock (work/pr-input-LANE.lock) from before it sends the item until
+the bundle is written; a second check in the same lane refuses at once, naming the holder, and
+exits 75. Gate logs are the lane's own, in target/pr-logs-LANE.
 
 --branch REF checks a branch someone else wrote, as it stands: REF names a ref of the fork's
 push-only copy (`fork/pr/0014` after `git fetch fork`), its commits from main shipped as a
@@ -52,9 +55,11 @@ import io
 import re
 import os
 import shlex
+import socket
 import subprocess
 import sys
 import tarfile
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent
@@ -81,6 +86,29 @@ def runner():
     TREE = f'{sandbox.WORK}/cinch-pr{sandbox.LANE}'
     INPUT = f'{sandbox.WORK}/pr-input{sandbox.LANE}'
     BUNDLES = f'{sandbox.TARGET}/pr-bundles{sandbox.LANE}'
+
+# A check holds its lane's lock on the VM from before it writes the lane's input until its bundle
+# is written (the run line returns), so a second check in the same lane can never replace the
+# first one's input or tree. The second refuses at once, naming the holder, rather than wait an
+# hour unseen; BUSY is its exit status. The lock is fd 7 of the shell that runs PUT and RUN, so
+# it ends with that shell: when the check ends, or when the workstation's ssh is cut.
+BUSY = 75
+GUARD = """exec 7>>{LOCK}
+if ! flock -n 7; then
+  echo "busy: a check already holds this lane: $(cat {LOCK}.holder 2>/dev/null || echo 'unknown holder')"
+  exit {BUSY}
+fi
+printf '%s\\n' {HOLDER} > {LOCK}.holder
+{PUT}
+{RUN}"""
+
+
+def guarded(lock, holder, put, run):
+    """GUARD's shell text: take `lock` (refusing if it is held), name `holder` beside it, run
+    `put` (which reads the item from stdin) and then `run`, holding the lock until `run` ends."""
+    return GUARD.format(LOCK=shlex.quote(lock), HOLDER=shlex.quote(holder), BUSY=BUSY,
+                        PUT=f'{put} || {{ echo "could not send the item"; exit 1; }}', RUN=run)
+
 
 def seed(stage3, stack, rev):
     """The SEED compiler for a check: the plain Stage 3 tree stage3.py chooses for this lane at
@@ -288,16 +316,18 @@ def main():
         patches, tests = item(n)
         print('item:', ', '.join(f'{p.parent.name}/{p.name}' for p in patches), '+ tests' if tests.is_dir() else '(no tests)')
         payload, branch = pack(patches, tests), ''
-    put = f'sudo rm -rf {INPUT} && sudo install -d -o cinch -g cinch {INPUT} && sudo -u cinch tar -xz --no-same-owner -C {INPUT}'
-    if hosts.ssh(stack, put, input=payload).returncode:
-        sys.exit(f'could not send the item to {stack}')
+    put = f'rm -rf {INPUT} && install -d -o cinch -g cinch {INPUT} && sudo -u cinch tar -xz --no-same-owner -C {INPUT}'
     author, email = conf.PR['author']
     compiler = seed(stage3, stack, conf.CINCH['commit'])
     print('seed:', compiler)
-    script = CHECK.format(TREE=TREE, WATCH=stage3.WATCH, INPUT=INPUT, CACHE=stage3.CACHE, LOGS=f'{sandbox.TARGET}/pr-logs',
+    script = CHECK.format(TREE=TREE, WATCH=stage3.WATCH, INPUT=INPUT, CACHE=stage3.CACHE, LOGS=f'{sandbox.TARGET}/pr-logs{sandbox.LANE}',
                           BUNDLES=BUNDLES, WORK=sandbox.WORK, SEED=compiler)
     head = f'N={n}\nSEEDTESTS={shlex.quote(" ".join(args.seed_test))}\nLIB={int(args.lib)}\nDOCS={int(n.startswith("d"))}\nAUTHOR={shlex.quote(author)}\nEMAIL={shlex.quote(email)}\nBRANCH={shlex.quote(branch)}\n'
-    sys.exit(hosts.ssh(stack, sandbox.unit(sandbox.BUILD, head + script)).returncode)
+    holder = (f'pr.py check {n} from {socket.gethostname()}:{REPO}, pid {os.getpid()}, '
+              f'since {time.strftime("%Y-%m-%d %H:%M:%S %Z")}')
+    line = guarded(f'{INPUT}.lock', holder, put, sandbox.unit(sandbox.BUILD, head + script))
+    code = hosts.ssh(stack, 'sudo bash -c ' + shlex.quote(line), input=payload).returncode
+    sys.exit(code)
 
 
 if __name__ == '__main__':
