@@ -37,7 +37,7 @@ behaviour. The rest of this page is what "Stage 3 accepts" depends on.
 | b7. The compilers themselves | The seed (Rust, built by rustc) builds Stage 3; b1, b3 and b4 are Stage 3 code compiled by it | The bootstrap ladder: seed, Stage 1 to 3, each building the next | Yes: every compiled checker trusts the compiler that compiled it |
 | b8. Passes after erasure | Lowering to runtime IR (`runtime-ir/`), the LLVM text, LLVM's optimiser, the linker | Gold and the ports' test suites, by running programs; translation validation only for `prim` bodies (`llvm-sem@21.1`, b5) | Yes, wholly |
 | b9. The runtime | `seed/runtime` (cinchruntime, Rust): allocation, reference counts, bytes, Nat, argv; it re-checks every byte and Nat bound and exits 71 | Its Rust tests; that a check exists is read from the code | Yes. Its checks turn a missed obligation into exit 71 rather than undefined behaviour, where it has them |
-| b10. The standard library's declared bounds | Each runtime intrinsic is declared in the stdlib with a precondition (`bytes-load-le32-at: (0 <= i, i + 4 <= bytes-len-i64 b) => ...`) and the runtime is trusted to need no more | Section b2 below | Yes |
+| b10. The standard library's declared bounds | Each runtime intrinsic is declared in the stdlib with a precondition (`bytes/load-le32-at: (0 <= i, i + 4 <= bytes/len-i64 b) => ...`) and the runtime is trusted to need no more | Section b2 below | Yes |
 | b11. Foreign code and assumed `prim` bodies | `foreign import` with `#[trust-contract]`; a `prim` with an LLVM body and no `justify verify` is tier "assumed" | Recorded in the manifest (`assumptions`, the tier field); the JPL profile forbids `#[trust-contract]` | Declared, by design |
 
 ### b1. The pieces nobody checks a proof of
@@ -55,14 +55,14 @@ on chatg's Stage 3 (2026-12-23).
 
 | Built-in | Runtime | Violated | Redeclared without the bound |
 |---|---|---|---|
-| bytes-get, bytes-set, bytes-get-u8, set-u8, and the `-at` forms | inline worker (`runtime-ir/array.cinch`), `cinch_bytes_get/set` | exit 71 | refused for `bytesGet` only; compiles for the rest (friction 60) |
+| bytes/get, bytes/set, bytes/get-u8, bytes/set-u8, and the `-at` forms | inline worker (`runtime-ir/array.cinch`), `cinch_bytes_get/set` | exit 71 | refused for `bytesGet` only; compiles for the rest (friction 60) |
 | load and store le32, le64, u128, Nat and `-at` forms | inline: `idx >= 0` and `idx + w <= len`, else exit 71 | exit 71 | compiles (friction 60; 0052 refuses it) |
-| bytes-copy-range | `cinch_bytes_copy`, checked adds | exit 71 | refused (exact guard required) |
-| nat-sub | inline, underflow to the slow path, `cinch_nat_sub` | exit 71 | compiles |
-| nat-from-i64 | `cinch_nat_from_i64` | exit 71 | refused |
-| nat-to-i64 | `cinch_nat_to_i64` | exit 71 | compiles |
+| bytes/copy-range | `cinch_bytes_copy`, checked adds | exit 71 | refused (exact guard required) |
+| nat/sub | inline, underflow to the slow path, `cinch_nat_sub` | exit 71 | compiles |
+| nat/from-i64 | `cinch_nat_from_i64` | exit 71 | refused |
+| nat/to-i64 | `cinch_nat_to_i64` | exit 71 | compiles |
 | nat and int div and rem by `NonZero` | inline, `cinch_nat_div`, `cinch_int_div` | exit 71 | not redeclarable |
-| int-to-i64, int-to-i128, nat-to-u128, nat-from-int | `abi.rs` conversions | exit 71 | not redeclarable |
+| int/to-i64, int-to-i128, nat-to-u128, nat/from-int | `abi.rs` conversions | exit 71 | not redeclarable |
 | raw-arg | `cinch_argv_get` | exit 71 | not redeclarable |
 | **fixedArrayGet, Set, Ref, Mut** | `mul` then `getelementptr inbounds` and a load or store on a stack array (`runtime-ir/prim.cinch`) | **undefined behaviour** | n/a: no declaration; the elaborator checks literal indices only |
 | raw-div, raw-rem (signed and unsigned, every width) by `{ r \| r /= 0 }` | LLVM `udiv`, `sdiv` | **undefined behaviour** if the refinement is false | n/a; reachable through b2-h2 |
@@ -90,6 +90,12 @@ on chatg's Stage 3 (2026-12-23).
   only `bytesGet`, `bytesCopy` and `natFromI64` must state their exact guard. The runtime
   re-checks all of them, so the effect is a reachable exit 71, not memory unsafety: a broken
   promise of a2, not of memory safety. 0052 closes the bytes half.
+- b2-h5. **Friction 81, from the effects audit (held/effects-soundness.md).** The same
+  declaration path keeps an intrinsic's type and drops its effect row: a module may declare
+  any OS-reaching `cinch.runtime.*` intrinsic under its canonical pure contract and do I/O
+  from `main: Int`, on both compilers, and the manifest lists it as an intrinsic, not an
+  import. Guards (b2-h4), bounds (b2-h1) and effects are three obligations the declaration
+  path has dropped; the effects session holds the patch (0066).
 
 The runtime's own checks are what keep b2-h4 from being worse: everywhere the runtime
 re-checks, a missed obligation costs a compiler-bug exit. The two holes that reach undefined
@@ -165,3 +171,6 @@ Friction numbers from the block 70 to 79 the hub assigned.
   (a question for upstream's design before a patch).
 - e4. **Friction 73.** c2, no refusal test runs on Stage 3 in CI; the series' `refuse/` runs on our builds.
 - e5. **Friction 74.** c4, no forged-certificate test for Stage 3's `check-proof` and `check-goal`.
+- e6. **Friction 75.** Found by 70's tests: Stage 3 refuses any `fixedArrayRef` or
+  `fixedArrayMut` on a `withLocal` buffer ("independent Core typing disagrees"), which masks
+  the borrow forms of b2-h1 on Stage 3 today. Offered apart from 0057.

@@ -2,19 +2,19 @@
 -- | The gather probe with a false bound: its precondition lets the index read run one
 -- word past the buffer. The prover must refuse it; this file must not compile.
 import data/core
-import data/bytes
+import data/bytes as bytes
 import data/machine
 import data/nat
 
 -- | `k` steps of the gather; 0 when every index was in the dictionary, else 1. Positions
 -- are `Nat`, whose `+` is exact, so each step's bound follows from the one before.
 #[decreases(k)]
-gather-proved: (q + 4 * k <= bytes-len idx + 4, o + 4 * k <= bytes-len out) => (out: Bytes) -> (o: Nat) -> (dv: Bytes) -> (idx: Bytes) -> (q: Nat) -> (k: Nat) -> I64
+gather-proved: (q + 4 * k <= bytes/len idx + 4, o + 4 * k <= bytes/len out) => (out: Bytes) -> (o: Nat) -> (dv: Bytes) -> (idx: Bytes) -> (q: Nat) -> (k: Nat) -> I64
 gather-proved out o dv idx q k =
   if k == 0 then 0 else
-    let j = wrapping-mul-i64 (u32-to-i64 (bytes-load-le32 idx q)) 4 in
-    if 0 <= j && j <= wrapping-sub-i64 (bytes-len-i64 dv) 4 then
-        let _ = bytes-store-le32 out o (bytes-load-le32-at dv j) in
+    let j = wrapping-mul-i64 (u32-to-i64 (bytes/load-le32 idx q)) 4 in
+    if 0 <= j && j <= wrapping-sub-i64 (bytes/len-i64 dv) 4 then
+        let _ = bytes/store-le32 out o (bytes/load-le32-at dv j) in
         gather-proved out (o + 4) dv idx (q + 4) (k - 1)
       else 1
 
@@ -23,10 +23,10 @@ gather-proved out o dv idx q k =
 gather-guarded: Bytes -> I64 -> Bytes -> Bytes -> I64 -> Nat -> I64
 gather-guarded out o dv idx q k =
   if k == 0 then 0 else
-    if 0 <= q && q <= wrapping-sub-i64 (bytes-len-i64 idx) 4 then
-        let j = wrapping-mul-i64 (u32-to-i64 (bytes-load-le32-at idx q)) 4 in
-        if 0 <= j && j <= wrapping-sub-i64 (bytes-len-i64 dv) 4 then
-            let _ = if 0 <= o && o <= wrapping-sub-i64 (bytes-len-i64 out) 4 then bytes-store-le32-at out o (bytes-load-le32-at dv j) else () in
+    if 0 <= q && q <= wrapping-sub-i64 (bytes/len-i64 idx) 4 then
+        let j = wrapping-mul-i64 (u32-to-i64 (bytes/load-le32-at idx q)) 4 in
+        if 0 <= j && j <= wrapping-sub-i64 (bytes/len-i64 dv) 4 then
+            let _ = if 0 <= o && o <= wrapping-sub-i64 (bytes/len-i64 out) 4 then bytes/store-le32-at out o (bytes/load-le32-at dv j) else () in
             gather-guarded out (wrapping-add-i64 o 4) dv idx (wrapping-add-i64 q 4) (k - 1)
           else 1
       else 1
@@ -36,14 +36,14 @@ gather-guarded out o dv idx q k =
 fill: Bytes -> I64 -> I64 -> Nat -> Unit
 fill b i m k = if k == 0 then () else
   let p = wrapping-mul-i64 i 4 in
-  let _ = if 0 <= p && p <= wrapping-sub-i64 (bytes-len-i64 b) 4 then bytes-store-le32-at b p (wrapping-i64-to-u32 (wrapping-mul-i64 i m)) else () in
+  let _ = if 0 <= p && p <= wrapping-sub-i64 (bytes/len-i64 b) 4 then bytes/store-le32-at b p (wrapping-i64-to-u32 (wrapping-mul-i64 i m)) else () in
   fill b (wrapping-add-i64 i 1) m (k - 1)
 
 -- | The sum of the first `k` words of `b`.
 #[decreases(k)]
 sum-words: Bytes -> I64 -> Nat -> I64 -> I64
 sum-words b p k acc = if k == 0 then acc else
-  let v = if 0 <= p && p <= wrapping-sub-i64 (bytes-len-i64 b) 4 then u32-to-i64 (bytes-load-le32-at b p) else 0 in
+  let v = if 0 <= p && p <= wrapping-sub-i64 (bytes/len-i64 b) 4 then u32-to-i64 (bytes/load-le32-at b p) else 0 in
   sum-words b (wrapping-add-i64 p 4) (k - 1) (wrapping-add-i64 acc v)
 
 -- | Index `i` names dictionary entry (i * 37) mod 256.
@@ -51,7 +51,7 @@ sum-words b p k acc = if k == 0 then acc else
 fill-indices: Bytes -> I64 -> Nat -> Unit
 fill-indices b i k = if k == 0 then () else
   let p = wrapping-mul-i64 i 4 in
-  let _ = if 0 <= p && p <= wrapping-sub-i64 (bytes-len-i64 b) 4 then bytes-store-le32-at b p (wrapping-i64-to-u32 (bit-and-i64 (wrapping-mul-i64 i 37) 255)) else () in
+  let _ = if 0 <= p && p <= wrapping-sub-i64 (bytes/len-i64 b) 4 then bytes/store-le32-at b p (wrapping-i64-to-u32 (bit-and-i64 (wrapping-mul-i64 i 37) 255)) else () in
   fill-indices b (wrapping-add-i64 i 1) (k - 1)
 
 #[decreases(r)]
@@ -63,7 +63,7 @@ repeat-proved out dv idx r acc = if r == 0 then acc else
 -- the loop that needs none.
 gather-all: Bytes -> Bytes -> Bytes -> I64
 gather-all out dv idx =
-  if bytes-len idx == 16384 && bytes-len out == 16384 then gather-proved out 0 dv idx 0 4096 else 1
+  if bytes/len idx == 16384 && bytes/len out == 16384 then gather-proved out 0 dv idx 0 4096 else 1
 
 #[decreases(r)]
 repeat-guarded: Bytes -> Bytes -> Bytes -> Nat -> I64 -> I64
@@ -72,10 +72,10 @@ repeat-guarded out dv idx r acc = if r == 0 then acc else
 
 main: Int
 main =
-  let dv = bytes-new 1024 in
-  let idx = bytes-new 16384 in
-  let a = bytes-new 16384 in
-  let b = bytes-new 16384 in
+  let dv = bytes/new 1024 in
+  let idx = bytes/new 16384 in
+  let a = bytes/new 16384 in
+  let b = bytes/new 16384 in
   let _ = fill dv 0 2654435761 256 in
   let _ = fill-indices idx 0 4096 in
   let fa = repeat-proved a dv idx 2000 0 in
