@@ -1,0 +1,15 @@
+-- expect: check
+-- passes on base: the control: a plain function in a precondition already checks, as the quantified one now does
+-- A precondition may call a word-valued function with a plain signature.
+import data/core
+
+data Box = { count: I64 }
+
+len: Box -> I64
+len b = b.count
+
+get: (0 <= i, i < len b) => (b: Box) -> (i: I64) -> I64
+get b i = i
+
+main: Int
+main = 0

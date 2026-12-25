@@ -44,8 +44,6 @@ and guard. The canonical reading of a contract resolves
 The backends read a fast byte operation's name, not its scheme, so code
 generation is unchanged; only data/bytes and data/nat declare these
 symbols, and they already state these guards.
-
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  compiler/cinch/builtin.cinch     | 43 ++++++++++++++++++--------------
  compiler/cinch/core/bytes.cinch  | 12 ++++++++-
