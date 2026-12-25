@@ -79,6 +79,10 @@ at all, in a unit that takes no build slot, writes the bundle and removes the tr
 build side by side and be tested as each is ready, each in a lane of its own; --jobs N sets the
 build's cargo and bootstrap jobs (default 3).
 
+A check that ends, passed or failed, removes its tree, the base's and what both built; its logs,
+bundle and base results stay. --keep leaves them all, to look into a failure; the lane's next
+check removes them.
+
 --branch REF checks a branch someone else wrote, as it stands: REF names a ref of the fork's
 push-only copy (`fork/pr/0014` after `git fetch fork`), its commits from main shipped as a
 bundle and checked on upstream main, authorship untouched. The gates and the bundle are the
@@ -257,6 +261,20 @@ unnamed() {{
 ran() {{
   [ -f "$1" ] && grep -q '^test result: ' "$1"
 }}
+# once FILE: holds when a base result FILE is there, else takes its lock, waiting for another check
+# that is making it, and looks again; the caller then makes it, in a subshell whose end frees the lock.
+once() {{
+  local lock
+  [ -f $1 ] && return 0
+  mkdir -p $(dirname $1)
+  exec {{lock}}>>$1.lock
+  flock -n $lock || {{ echo "waiting for another check making $1" >&2; flock $lock; }}
+  [ -f $1 ]
+}}
+# base_tree: the base's worktree, made once.
+base_tree() {{
+  [ -d {TREE}-base ] || $G worktree add -q --detach {TREE}-base $BASE
+}}
 base_run_seed() {{
   CARGO_TARGET_DIR={TREE}-base-target cargo test --offline --manifest-path {TREE}-base/seed/Cargo.toml --test $1 > $2 2>&1 || true
 }}
@@ -267,21 +285,20 @@ base_run_stage3() {{
   if [ -f $out/$1.log ]; then cp $out/$1.log $2; else cp $2.runner $2; fi
   rm -f $2.runner
 }}
-base_failed() {{
+base_failed() (
   f=$BASES/$BASE-own/$1-$2.fails
-  [ -f "$f" ] && return 0
-  mkdir -p $BASES/$BASE-own
+  once $f && return 0
   find $BASES -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {{}} + 2>/dev/null || true
   if ! $G cat-file -e "$BASE:seed/tests/$2.rs" 2>/dev/null; then
     : > $f.$$ && mv $f.$$ $f && return 0
   fi
-  [ -d {TREE}-base ] || $G worktree add -q --detach {TREE}-base $BASE
+  base_tree
   base_run_$1 $2 $f.$$.log
   if ! ran $f.$$.log; then
     echo "suite $2 did not run on the base ($1); last lines:"; tail -n 20 $f.$$.log; rm -f $f.$$.log; return 1
   fi
   failed_tests $f.$$.log > $f.$$ && mv $f.$$ $f && rm -f $f.$$.log
-}}
+)
 judge() {{
   if ! ran $3; then
     [ -f $3 ] && tail -n 40 $3; echo "suite $2 did not run ($1)"; return 1
@@ -304,18 +321,17 @@ judge() {{
 # run that fails without naming as many cases as it counts, or by another test, fails the gate;
 # one_corpus_case does not count, since the Stage 3 runner runs it (--include-ignored) without the
 # case it needs.
-base_corpus_failed() {{
+base_corpus_failed() (
   f=$BASES/$BASE-own/$1-corpus.failed
-  [ -f "$f" ] && return 0
-  mkdir -p $BASES/$BASE-own
+  once $f && return 0
   find $BASES -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {{}} + 2>/dev/null || true
-  [ -d {TREE}-base ] || $G worktree add -q --detach {TREE}-base $BASE
+  base_tree
   base_run_$1 cinch_corpus $f.$$.log
   if ! ran $f.$$.log; then
     echo "the corpus did not run on the base ($1); last lines:"; tail -n 20 $f.$$.log; rm -f $f.$$.log; return 1
   fi
   failed_cases $f.$$.log > $f.$$ && mv $f.$$ $f && rm -f $f.$$.log
-}}
+)
 judge_corpus() {{
   if ! ran $2; then
     [ -f $2 ] && tail -n 40 $2; echo "the corpus did not run ($1)"; return 1
@@ -395,17 +411,16 @@ new_rust() {{
 }}
 base_with_tests() {{
   local f
-  [ -d {TREE}-base ] || $G worktree add -q --detach {TREE}-base $BASE
+  base_tree
   $G -C {TREE}-base reset -q --hard && $G -C {TREE}-base clean -fdq -- seed/tests $CRATE_DIRS
   for f in $($G diff --name-only --diff-filter=AM $BASE -- seed/tests $CRATE_DIRS); do
     mkdir -p {TREE}-base/$(dirname $f) && cp $f {TREE}-base/$f
   done
 }}
-case_on_base() {{
+case_on_base() (
   local f out v
   f=$BASES/$BASE-own/new-$1-$(sha256sum $2 | cut -c1-16)
-  if [ ! -f $f ]; then
-    mkdir -p $BASES/$BASE-own
+  if ! once $f; then
     out={TREE}-base/build/stage-targets
     if [ "$1" = seed ]; then
       CARGO_TARGET_DIR={TREE}-base-target CINCH_CORPUS_CASE={TREE}-base/$2 cargo test --offline \\
@@ -424,24 +439,22 @@ case_on_base() {{
     echo $v > $f.$$ && mv $f.$$ $f && rm -f $f.$$.log
   fi
   cat $f
-}}
-suite_on_base() {{
+)
+suite_on_base() (
   local f
   f=$BASES/$BASE-own/new-$1-$2-$($G diff $BASE -- seed/tests | sha256sum | cut -c1-16)
-  if [ ! -f $f ]; then
-    mkdir -p $BASES/$BASE-own
+  if ! once $f; then
     base_run_$1 $2 $f.$$.log
     if ran $f.$$.log; then failed_tests $f.$$.log > $f.$$
     elif grep -q 'could not compile' $f.$$.log; then echo unbuilt > $f.$$
     else echo "suite $2 did not run on the base ($1); last lines:"; tail -n 20 $f.$$.log; rm -f $f.$$.log; return 1; fi
     mv $f.$$ $f && rm -f $f.$$.log
   fi
-}}
-crate_on_base() {{
+)
+crate_on_base() (
   local f
   f=$BASES/$BASE-own/new-crate-$(echo $1 | tr / _)-$2-$($G diff $BASE -- $1/tests | sha256sum | cut -c1-16)
-  if [ ! -f $f ]; then
-    mkdir -p $BASES/$BASE-own
+  if ! once $f; then
     CARGO_TARGET_DIR={TREE}-base-target/crates cargo test --offline --release \
       --manifest-path {TREE}-base/$1/Cargo.toml --test $2 > $f.$$.log 2>&1 || true
     if ran $f.$$.log; then failed_tests $f.$$.log > $f.$$
@@ -450,7 +463,7 @@ crate_on_base() {{
     mv $f.$$ $f && rm -f $f.$$.log
   fi
   cat $f
-}}
+)
 crate_with_item() {{
   local log={LOGS}/crate-$(echo $1 | tr / _)-$2.log
   CARGO_TARGET_DIR={TREE}/seed/target/crates cargo test --offline --release --manifest-path $1/Cargo.toml \
@@ -599,10 +612,9 @@ sweep_cache() {{
 }}
 # PHASE both checks in one unit; build stops after bootstrap-check with its tree kept (KEEP=1,
 # its state in BUILT), and test runs the remaining gates on that tree, in a unit of its own that
-# takes no build slot, and removes it.
-KEEP=0
+# takes no build slot, and removes it. A check run with --keep starts at KEEP=1.
 BUILT={TREE}/.pr-built
-trap '[ "$PHASE" = merge ] && rm -rf {TREE} {TREE}-merge {INPUT}; [ "$PHASE" = merge ] || sweep_cache || true; rm -rf {TREE}-merge; [ "$KEEP" = 1 ] || rm -rf {TREE}/build {TREE}/seed/target {TREE}/tools/*/target {TREE}-base {TREE}-base-target $BUILT' EXIT
+trap '[ "$PHASE" = merge ] && rm -rf {TREE} {TREE}-merge {INPUT}; [ "$PHASE" = merge ] || sweep_cache || true; rm -rf {TREE}-merge; [ "$KEEP" = 1 ] || {{ cd /; rm -rf {TREE} {TREE}-base {TREE}-base-target; }}' EXIT
 BASE=$($G -C {WATCH} rev-parse --verify "$BASE_REV^{{commit}}")
 if [ "$PHASE" = wide ]; then KEEP=1; fi
 if [ "$PHASE" = test ] || [ "$PHASE" = wide ]; then
@@ -971,6 +983,8 @@ def main():
                          'changes a compiler is reported as owing that run')
     ap.add_argument('--first', action='append', default=[], metavar='SUITE',
                     help='the wide run and base: run this suite right after the corpus (repeatable)')
+    ap.add_argument('--keep', action='store_true',
+                    help="check: leave its trees and what they built when it ends, to look into a failure")
     ap.add_argument('--jobs', type=int, default=3, metavar='N', help='check: cargo and bootstrap jobs of the build (default 3)')
     hosts.add_argument(ap)
     args = ap.parse_args()
@@ -1037,7 +1051,7 @@ def main():
                           CACHE_GB=stage3.CACHE_GB, TREE=TREE, WATCH=stage3.WATCH, INPUT=INPUT, CACHE=stage3.CACHE, LOGS=LOGS,
                           BUNDLES=BUNDLES, WORK=sandbox.WORK, SEED=compiler)
     head = (f'N={n}\nSEEDTESTS={shlex.quote(" ".join(args.seed_test))}\nLIB={int(args.lib)}\nDOCS={int(n.startswith("d"))}\nAUTHOR={shlex.quote(author)}\nEMAIL={shlex.quote(email)}\nBRANCH={shlex.quote(branch)}\nDATE={shlex.quote(date)}\nPIN={shlex.quote(base if own else conf.CINCH['commit'])}\n'
-            f'BASE_MAIN=origin/main\nNEWEST={newest_main()}\nBASE_REV={base}\nPHASE={args.phase}\nJOBS={args.jobs}\nWIDE={int(args.wide)}\nFIRST={shlex.quote(' '.join(f'--first {f}' for f in args.first))}\nSIDE={shlex.quote(args.n)}\n')
+            f'BASE_MAIN=origin/main\nNEWEST={newest_main()}\nBASE_REV={base}\nPHASE={args.phase}\nJOBS={args.jobs}\nWIDE={int(args.wide)}\nKEEP={int(args.keep)}\nFIRST={shlex.quote(' '.join(f'--first {f}' for f in args.first))}\nSIDE={shlex.quote(args.n)}\n')
     holder = (f'pr.py {args.step} {n} from {socket.gethostname()}:{REPO}, pid {os.getpid()}, '
               f'since {time.strftime("%Y-%m-%d %H:%M:%S %Z")}')
     line = check_line(sandbox.unit, inbox, holder, head + script, reads=[f'{own}.lock'] if own else [],
