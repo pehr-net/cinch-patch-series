@@ -266,6 +266,7 @@ add the line here when it is given. Each line names the change and the workspace
   2026-12-24 as iand675/cinch#389, at `cda0f3456`.
 - zb. 0072: `String` as an export parameter, deferred (the export routes).
 - zc. 0074 to 0079: taken; 0080: the line of an imported declaration in its errors (0056's sister).
+- zg. 0084: a `case` on a call with a computed argument, friction 110 (workspace deflate-proofs).
 
 0081 is the next free number.
 

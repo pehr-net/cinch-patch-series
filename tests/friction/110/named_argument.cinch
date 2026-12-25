@@ -1,0 +1,12 @@
+-- expect: check
+-- Friction 110's control: the same argument bound by `let` first. Builds today.
+cap: (n: I64) -> Option { r: I64 | r <= n }
+cap n = Some n
+
+f: I64 -> I64
+f n = let k = wrapping-sub-i64 n 1 in case cap k of
+  Some r -> r
+  None -> 0
+
+main: Int
+main = if f 1 <= 1 then 0 else 1

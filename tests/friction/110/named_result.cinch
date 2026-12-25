@@ -1,0 +1,12 @@
+-- expect: check
+-- Friction 110's second control: the computed argument stays and the call's result is bound by `let`.
+cap: (n: I64) -> Option { r: I64 | r <= n }
+cap n = Some n
+
+f: I64 -> I64
+f n = let v = cap (wrapping-sub-i64 n 1) in case v of
+  Some r -> r
+  None -> 0
+
+main: Int
+main = if f 1 <= 1 then 0 else 1
