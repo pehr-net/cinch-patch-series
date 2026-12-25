@@ -1,0 +1,7 @@
+import tests/friction/118/lib
+
+proof p: (m: I64) -> (n: I64) -> f m n == n
+p m n = by bv_decide
+
+main: Int
+main = if f 10 100 == 9 then 9 else if f 10 100 == 100 then 100 else 1

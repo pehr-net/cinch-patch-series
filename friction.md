@@ -1340,6 +1340,53 @@ the hub for the next one rather than taking a gap.
     equality as a hypothesis of a helper lemma, and rewrite with it.
     *Change:* compare the two spellings as equal, or spell both one way.
 
+118. **A `let` inside a value takes over an outer variable of its name, and the answer is silently
+    wrong.** With
+
+    ```
+    cap: (n: I64) -> Option { r: I64 | r <= n }
+    cap n = Some n
+
+    f: I64 -> I64 -> I64
+    f m n =
+      let v = (let n = wrapping-sub-i64 m 1 in cap n)
+      in n
+    ```
+
+    `f 10 100` is 9 from plain Stage 3 at `dd48b4847` (cincha, 2026-12-24), and 100 from the seed at
+    `078988572`. No error is reported. Renaming the inner variable, or a result type that does not
+    name the argument, gives 100 on both. The two compilers were at different commits, so the seed
+    is still to be run at `dd48b4847`.
+
+    *Forms.* Wrong: a `let`, a `let` whose value is checked against a refined type, a `do` step
+    (`v <- ...`), a second line of a `let` group, a `let` two deep, and a `where`. Refused instead: a case
+    pattern, a tuple pattern, a lambda's variable, a nested `do`, a `do` step with a `let` line, a tuple
+    holding the value, and a `case` on it. Right: a `let` line of a `do`. Not tried: a `where` inside the
+    value itself.
+
+    *What the checker accepts.* It reads the same variable as the compiled program, so in the module
+    that defines the function a false statement passes and its true counterpart is refused: a result
+    or an argument bounded by 9 where the source passes `n`, and `f m n == wrapping-sub-i64 m 1` by
+    `bv_decide`. A module that imports `f` reads the source's meaning: there `f m n == n` is proved, the
+    other is refused, and `f 10 100` is 100, though a wrapper beside `f` still gives 9. So one function
+    has two contradictory proved facts, one in each module. They were not joined into one false
+    statement: citing an imported lemma about an I64 function is refused, honest or not ("ill-sorted
+    proof predicate"). The seed refuses the false bound and the false equation.
+
+    *Memory.* No fault seen. A false bound relied on by another module, for a load with no other guard,
+    held of the compiled value each time: the value was the wrong one, within the bound.
+
+    *Cause.* A `let` whose variable the value's type mentions is moved outward, to keep the type in
+    scope. `check-refined-binding`, `infer-let-binding` and `bind-do-value` (`infer/expr.cinch`) bind it
+    there under its source name, and names are looked up by name.
+
+    *Here:* nowhere. A text search of every version of every `.cinch` file on every branch of our ports
+    (2026-12-24) found no function with the form. It does not see names a macro makes, nor Cinch text
+    held in other files.
+    *Workaround:* give the inner variable a name of its own.
+    *Change:* item 0086, which binds the moved `let` under a hidden name. The programs are in
+    tests/friction/118.
+
 ## To recheck on Stage 3
 
 What the seed's parser and checker accepted or reported, which Stage 3 decides with its

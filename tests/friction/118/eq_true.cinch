@@ -1,0 +1,13 @@
+same: (n: I64) -> { r: I64 | r <= n }
+same n = n
+
+f: I64 -> I64 -> I64
+f m n =
+  let v = (let n = wrapping-sub-i64 m 1 in same n)
+  in n
+
+proof good: (m: I64) -> (n: I64) -> f m n == n
+good m n = by bv_decide
+
+main: Int
+main = if f 10 100 == 9 then 9 else 0
