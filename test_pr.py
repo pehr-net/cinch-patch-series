@@ -1,6 +1,7 @@
 """Which patches pr.py takes for an item: `python3 -m unittest test_pr` from this checkout."""
 import io
 import json
+import fcntl
 import os
 import shutil
 import subprocess
@@ -99,6 +100,19 @@ class BaseCompiler(unittest.TestCase):
     def test_the_named_tree_comes_before_the_runners(self):
         self.assertEqual(self.pick('/c/tree', SimpleNamespace(base_compiler=lambda *_: '/r')), '/c/tree')
 
+    def test_a_base_without_its_own_compiler_is_refused(self):
+        bare = SimpleNamespace(plain_tree=lambda stack, rev: f'/pin/{rev[:3]}')
+        none = SimpleNamespace(base_compiler=lambda *_: None, plain_tree=bare.plain_tree)
+        for runner in (bare, none):
+            with self.assertRaises(SystemExit) as e:
+                pr.seed_tree(runner, 'm', self.BASE, None, 'b' * 40)
+            self.assertIn(f'no plain compiler of the base {self.BASE} on m', str(e.exception))
+            self.assertEqual(pr.seed_tree(runner, 'm', self.BASE, None, self.BASE)[0], None)
+            self.assertEqual(pr.seed_tree(runner, 'm', self.BASE, None, 'a' * 9)[0], None)   # a pin given short
+            self.assertIn('/pin/bbb/', pr.seed_tree(runner, 'm', self.BASE, None, 'b' * 40, docs=True)[1])
+        own = SimpleNamespace(base_compiler=lambda stack, base: f'/r/{base[:3]}')
+        self.assertEqual(pr.seed_tree(own, 'm', self.BASE, None, 'b' * 40), ('/r/aaa', '/r/aaa/build/bootstrap/stage3/cinch'))
+
     def test_a_check_records_what_it_used_beside_the_bundle(self):
         with tempfile.TemporaryDirectory() as tmp:
             script = pr.CHECK[pr.CHECK.index("printf '{{\"item\""):].format(BUNDLES=tmp, SEED='/c/tree/cinch')
@@ -106,6 +120,42 @@ class BaseCompiler(unittest.TestCase):
             got = json.loads(Path(tmp, '0071.json').read_text())
         self.assertEqual((got['item'], got['base'], got['compiler']), ('0071', self.BASE, '/c/tree/cinch'))
         self.assertEqual((got['commit'], got['compiler_commit']), ('pr/0071', 'pcommit'))
+
+
+class Forget(unittest.TestCase):
+    """The script that removes one record of a base, run here."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.own = Path(self.tmp.name) / 'pr-base-suites' / ('a' * 40 + '-own')
+        self.own.mkdir(parents=True)
+        for name in ('seed-corpus.failed', 'stage3@aaaaaaaaa-corpus.failed'):
+            (self.own / name).write_text('a/one.cinch\n')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def forget(self, record):
+        script = 'set -eu\n' + pr.FORGET.format(WORK=self.tmp.name, BASE='a' * 40, RECORD=record)
+        return subprocess.run(['bash', '-c', script], capture_output=True, text=True, check=False)
+
+    def test_the_record_named_goes_and_no_other(self):
+        done = self.forget('seed-corpus.failed')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertRegex(done.stdout, r'which listed 1:\na/one.cinch')
+        self.assertEqual([p.name for p in self.own.glob('*.failed')], ['stage3@aaaaaaaaa-corpus.failed'])
+
+    def test_a_record_being_made_or_not_there_is_refused(self):
+        with (self.own / 'seed-corpus.failed.lock').open('w') as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            self.assertEqual(self.forget('seed-corpus.failed').returncode, 1)
+        self.assertTrue((self.own / 'seed-corpus.failed').exists())
+        self.assertIn('it has:', self.forget('seed-ffi.fails').stdout)
+
+    def test_only_a_record_of_a_full_commit_can_be_named(self):
+        for record, base in [('../x', 'a' * 40), ('wide', 'a' * 40), ('seed-corpus.failed.lock', 'a' * 40), ('seed-corpus.failed', 'aaaa')]:
+            with self.subTest(record), self.assertRaises(SystemExit):
+                pr.forget('vm', record, base)
 
 
 class CheckLine(unittest.TestCase):
@@ -135,7 +185,11 @@ class CheckLine(unittest.TestCase):
         self.assertEqual(kw['lock'], [(pr.LANE_LOCK, 'x', 'check 0071'), ('/w/base-stage3/abc.lock', 's', 'check 0071')])
         self.assertNotIn('slot', kw)
 
-    def test_the_test_phase_takes_no_build_slot(self):
+    def test_what_runs_a_whole_corpus_takes_a_build_slot(self):
+        got = {(p, n): pr.takes_slot(p, n) for p in ('both', 'build', 'test', 'wide', 'merge') for n in ('0071', 'd02')}
+        self.assertEqual([k for k, v in got.items() if not v], [('test', 'd02'), ('merge', '0071'), ('merge', 'd02')])
+
+    def test_a_short_phase_runs_without_a_build_slot(self):
         pr.check_line(self.unit, '/w/in', 'check 0071', 'echo gates', slot=False)
         self.assertIs(self.calls[0][2]['slot'], False)
 
@@ -275,6 +329,13 @@ def corpus(total, *failing):
             'test result: FAILED. 1 passed; 1 failed\n')
 
 
+def marked_corpus(*repaired):
+    """A passing run of a corpus that holds marked cases, listing those that pass, as cargo prints it."""
+    said = '\nThese cases pass now, so you can remove their `-- expect-broken: seed` line and its comment:\n' \
+        + '\n'.join(repaired) + '\n' if repaired else ''
+    return f'running 1 test\n{said}test corpus_cases_hold_under_the_selected_frontend ... ok\n\ntest result: ok. 1 passed; 0 failed\n'
+
+
 def results(**tests):
     """cargo test's lines for `tests` (name=True for ok), with its summary line."""
     lines = [f'test {name} ... {"ok" if ok else "FAILED"}' for name, ok in tests.items()]
@@ -313,8 +374,8 @@ class SuitesAgainstTheBase(unittest.TestCase):
         self.tmp.cleanup()
 
     def run_suites(self, suites, item, base='', step='suites', seed='/plain/stage3/cinch'):
-        (self.logs / 'item.txt').write_text(item)
-        (self.logs / 'base.txt').write_text(base)
+        (self.logs / 'item.txt').write_text(item, errors='surrogateescape')
+        (self.logs / 'base.txt').write_text(base, errors='surrogateescape')
         funcs = pr.SUITES_GATE.format(TREE=self.tree, LOGS=self.logs, WORK=self.work, SEED=seed)
         script = (f'G="git -C {self.tree}"\nBASE={self.base}\nSUITES="{suites}"\nSTO={self.tree}/build/stage-targets\n'
                   f'cd {self.tree}\n{funcs}{step}\n')
@@ -360,6 +421,24 @@ class SuitesAgainstTheBase(unittest.TestCase):
         self.assertIn('waiting for another check', done.stderr)
         self.assertEqual(self.base_runs(), 0)
 
+    def test_a_stage3_record_names_the_compiler_that_made_it(self):
+        """A record another commit's compiler made is not read as the base's own."""
+        done = self.run_suites('', '', step='PIN=$BASE; rec seed; rec stage3; PIN=$BASE~0; rec stage3')
+        self.assertEqual(done.stdout.split(), ['seed', f'stage3@{self.base[:9]}', f'stage3@{self.base[:9]}'])
+        own = [x for x in pr.SUITES_GATE.splitlines() + pr.NEW_TESTS_GATE.splitlines() if '$BASE-own/' in x and 'crate' not in x]
+        self.assertEqual([x for x in own if '$(rec ' not in x], [])
+
+    def test_the_base_tree_gets_a_copy_of_its_compilers_library(self):
+        boot = self.tree.parent / 'plain' / 'bootstrap'
+        for name, whole in (('key', True), ('half', False)):
+            (boot / 'library-provider' / name).mkdir(parents=True)
+            (boot / 'library-provider' / name / '.build.lock').write_text('')
+            if whole:
+                (boot / 'library-provider' / name / 'provider.json').write_text('{}')
+        self.assertEqual(self.run_suites('', '', step='base_tree', seed=boot / 'stage3' / 'cinch').returncode, 0)
+        got = self.tree.parent / 'tree-base' / 'build/bootstrap/library-provider'
+        self.assertEqual([str(p.relative_to(got)) for p in got.rglob('*')], ['key', 'key/provider.json'])
+
     def test_the_base_runs_once_per_revision(self):
         self.run_suites('ffi', results(a=False), results(a=False))
         done = self.run_suites('ffi', results(a=False), results(a=True))
@@ -368,7 +447,7 @@ class SuitesAgainstTheBase(unittest.TestCase):
 
     def judge_corpus(self, kind, item, base=''):
         log = self.logs / f'corpus-{kind}-all.log'
-        log.write_text(item)
+        log.write_text(item, errors='surrogateescape')
         return self.run_suites('', item, base, step=f'judge_corpus {kind} {log}')
 
     def test_corpus_cases_failing_on_the_base_too_pass_and_are_counted(self):
@@ -385,6 +464,65 @@ class SuitesAgainstTheBase(unittest.TestCase):
         self.assertIn('corpus (stage3): failing with the item, not on the base: linking/all_programs.cinch',
                       done.stdout)
         self.assertRegex(self.calls.read_text(), r'--compiler /plain/stage3/cinch .* cinch_corpus\n')
+
+    def mark(self, *cases, on='seed', text='-- expect: check\n'):
+        """Writes `cases`, marked as known bugs of `on`, and commits them; the commit."""
+        for case in cases:
+            path = self.tree / 'seed/tests/cinch' / case
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text + (f'-- expect-broken: {on}\n' if on else ''))
+        git = ['git', '-C', str(self.tree), '-c', 'user.name=t', '-c', 'user.email=t@t']
+        subprocess.run([*git, 'add', 'seed/tests/cinch'], check=True)
+        subprocess.run([*git, 'commit', '-q', '-m', 'marks'], check=True)
+        return subprocess.run([*git, 'rev-parse', 'HEAD'], capture_output=True, text=True, check=True).stdout.strip()
+
+    def test_known_bugs_the_base_marks_do_not_fail_the_item(self):
+        self.base = self.mark('a/one.cinch', 'a/two.cinch')
+        done = self.judge_corpus('seed', marked_corpus(), marked_corpus())
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn('2 cases failing on the base too', done.stdout)
+        self.assertIn('every case held, 2 known bugs marked', done.stdout)
+        [record] = (self.work / 'pr-base-suites').glob('*/seed-corpus.failed')
+        self.assertEqual(record.read_text(), 'a/one.cinch\na/two.cinch\n')
+
+    def test_a_case_newly_failing_shows_beside_the_marked_ones(self):
+        self.base = self.mark('a/one.cinch')
+        done = self.judge_corpus('seed', corpus(4000, 'b/new.cinch'), marked_corpus())
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn('failing with the item, not on the base: b/new.cinch', done.stdout)
+
+    def test_an_item_that_breaks_a_marked_case_the_base_passes_fails(self):
+        self.base = self.mark('a/one.cinch', 'a/two.cinch')
+        done = self.judge_corpus('seed', marked_corpus(), marked_corpus('a/two.cinch'))
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn('not on the base: a/two.cinch', done.stdout)
+
+    def test_a_new_mark_hides_no_failure_except_on_the_items_own_case(self):
+        self.base = self.mark('a/one.cinch', on='')
+        self.mark('a/one.cinch', 'a/own.cinch')
+        done = self.judge_corpus('seed', marked_corpus(), corpus(4000))
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn('not on the base: a/one.cinch \n', done.stdout)
+        self.assertIn("the item's own cases, marked broken: a/own.cinch", done.stdout)
+
+    def test_an_item_that_repairs_a_marked_case_passes_and_says_so(self):
+        self.base = self.mark('a/one.cinch', 'a/two.cinch')
+        done = self.judge_corpus('seed', marked_corpus('a/one.cinch'), marked_corpus())
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn('marked broken, and passing with the item: a/one.cinch', done.stdout)
+
+    def test_a_mark_removed_without_a_repair_fails(self):
+        self.base = self.mark('a/one.cinch')
+        self.mark('a/one.cinch', on='')
+        done = self.judge_corpus('seed', corpus(4000, 'a/one.cinch'), marked_corpus())
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn('though the item removes the mark: a/one.cinch', done.stdout)
+
+    def test_a_mark_for_one_compiler_says_nothing_of_the_other(self):
+        self.base = self.mark('a/one.cinch', on='seed')
+        done = self.judge_corpus('stage3', marked_corpus(), marked_corpus())
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertEqual(self.base_runs(), 0)
 
     def test_a_whole_corpus_that_holds_needs_no_base(self):
         done = self.judge_corpus('seed', corpus(4000))
@@ -414,6 +552,47 @@ class SuitesAgainstTheBase(unittest.TestCase):
         done = self.judge_corpus('stage3', log)
         self.assertEqual(done.returncode, 0, done.stdout)
         self.assertIn('every case held', done.stdout)
+
+    def base_records(self):
+        return sorted(p.name for p in (self.work / 'pr-base-suites').glob('*/*') if not p.name.endswith('.lock'))
+
+    def test_a_log_with_bytes_that_are_no_text_is_read_as_text(self):
+        """A test may print a NUL or any other byte, for which grep calls the log binary and names nothing."""
+        for odd in ('\0', '\udcff\udcfe'):
+            with self.subTest(odd):
+                both = odd + '\n' + corpus(9, 'a/one.cinch', 'b/two.cinch')
+                done = self.judge_corpus('seed', both, both)
+                self.assertEqual(done.returncode, 0, done.stdout)
+                self.assertIn('2 cases failing on the base too', done.stdout)
+                done = self.run_suites('ffi', odd + '\n' + results(a=False), odd + '\n' + results(a=True))
+                self.assertEqual(done.returncode, 1, done.stdout)
+                self.assertIn('not on the base: a', done.stdout)
+                shutil.rmtree(self.work / 'pr-base-suites')
+
+    def test_no_record_is_made_of_a_base_run_that_does_not_name_its_failures(self):
+        mute = '31 of 4000 corpus cases failed:\ntest corpus_cases_hold ... FAILED\ntest result: FAILED. 0 passed; 1 failed\n'
+        done = self.judge_corpus('seed', corpus(4000, 'a/one.cinch'), mute)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('no record is made of the base', done.stdout)
+        [log] = self.base_records()
+        self.assertRegex(log, r'^seed-corpus[.]failed[.]\w+[.]log$')
+        self.assertEqual((self.work / 'pr-base-suites' / f'{self.base}-own' / log).read_text(), mute)
+
+    def test_a_suite_that_counts_a_failure_it_does_not_name_fails_and_makes_no_record(self):
+        mute = 'test a ... noise\nFAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored\n'
+        done = self.run_suites('ffi', mute)
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn('counts 1 failing tests and does not name them all', done.stdout)
+        done = self.run_suites('ffi', results(a=False), mute)
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertEqual([x for x in self.base_records() if x.endswith('.fails')], [])
+
+    def test_two_checks_never_share_a_file(self):
+        """Every unit's shell may have the process id 1, so no name rests on it."""
+        gates = pr.SUITES_GATE + pr.NEW_TESTS_GATE
+        self.assertNotIn('$' * 2, gates)
+        got = self.run_suites('', '', step=f'own {self.work}/x; own {self.work}/x').stdout.split()
+        self.assertEqual(len(set(got)), 2)
 
     def test_a_corpus_that_did_not_run_fails(self):
         done = self.judge_corpus('seed', 'error: could not compile `cinch`\n')
@@ -489,12 +668,15 @@ class SuitesAgainstTheBase(unittest.TestCase):
 # committed in the base: a case fails when named in $FAKE_S3_FAIL; a suite's log is $FAKE_S3_SUITE.
 # Each base run appends a line to $FAKE_CALLS.
 NEW_CARGO = """#!/bin/sh
+CASE=one_corpus_case GIVEN=$CINCH_CORPUS_CASE
+grep -q '"CINCH_CORPUS_CASE"' "$FAKE_CORPUS_RS" || { CASE=corpus_cases_hold_under_the_selected_frontend GIVEN=$CORPUS_CASE; }
+case " $* " in *" $CASE "*) RAN=1;; *) RAN=0;; esac
 echo "seed $*" >> "$FAKE_CALLS"
 case "$*" in
   *cinch_corpus*)
-    case " $FAKE_SEED_FAIL " in *" $(basename "$CINCH_CORPUS_CASE") "*)
-      echo "test one_corpus_case ... FAILED"; echo "test result: FAILED"; exit 101;; esac
-    echo "test one_corpus_case ... ok"; echo "test result: ok"; exit 0;;
+    case " $FAKE_SEED_FAIL " in *" $(basename "$GIVEN") "*)
+      echo "test $CASE ... FAILED"; echo "test result: FAILED. 0 passed; 1 failed"; exit 101;; esac
+    echo "test $CASE ... ok"; echo "test result: ok. $RAN passed; 0 failed"; exit 0;;
   *runtime/Cargo.toml*)
     case "$*" in *-base/*) out="$FAKE_CRATE_BASE";; *) out="$FAKE_CRATE_ITEM";; esac
     cat "$out"; grep -q FAILED "$out" && exit 101; exit 0;;
@@ -502,6 +684,9 @@ case "$*" in
 esac
 """
 NEW_RUNNER = """#!/bin/sh
+CASE=one_corpus_case GIVEN=$CINCH_CORPUS_CASE
+grep -q '"CINCH_CORPUS_CASE"' "$FAKE_CORPUS_RS" || { CASE=corpus_cases_hold_under_the_selected_frontend GIVEN=$CORPUS_CASE; }
+case " $* " in *" $CASE "*) RAN=1;; *) RAN=0;; esac
 echo "stage3 $*" >> "$FAKE_CALLS"
 case " $* " in *" --allow-dirty "*) ;; *)
   [ -z "$(git status --porcelain)" ] || { echo "refusing to measure a dirty tree"; exit 2; };; esac
@@ -509,9 +694,9 @@ out=; for a in "$@"; do [ "$prev" = --out ] && out=$a; prev=$a; done
 for t in "$@"; do :; done
 mkdir -p "$out"
 if [ "$t" = cinch_corpus ]; then
-  case " $FAKE_S3_FAIL " in *" $(basename "$CINCH_CORPUS_CASE") "*)
-    printf 'test one_corpus_case ... FAILED\\ntest result: FAILED\\n' > "$out/cinch_corpus.log"; exit 1;; esac
-  printf 'test one_corpus_case ... ok\\ntest result: ok\\n' > "$out/cinch_corpus.log"; exit 0
+  case " $FAKE_S3_FAIL " in *" $(basename "$GIVEN") "*)
+    printf 'test one ... FAILED\\ntest result: FAILED. 0 passed; 1 failed\\n' > "$out/cinch_corpus.log"; exit 1;; esac
+  printf "test one ... ok\\ntest result: ok. $RAN passed; 0 failed\\n" > "$out/cinch_corpus.log"; exit 0
 fi
 cp "$FAKE_S3_SUITE" "$out/$t.log"
 """
@@ -548,6 +733,8 @@ class GateTree:
     """NEW_TESTS_GATE run locally on a two-commit tree: the base, and an item that adds a corpus
     case and #[test] fns, with stand-ins for cargo and the base's Stage 3 runner."""
 
+    CORPUS_RS = 'const CASE_ENV: &str = "CINCH_CORPUS_CASE";\n'
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
@@ -557,6 +744,7 @@ class GateTree:
         (self.tree / 'seed/Cargo.toml').write_text('')
         (self.tree / 'seed/tests/ffi.rs').write_text(BASE_SUITE)
         (self.tree / 'seed/tests/cinch/.keep').write_text('')
+        (self.tree / 'seed/tests/cinch_corpus.rs').write_text(self.CORPUS_RS)
         runner = self.tree / 'tooling/run-stage-targets.sh'
         runner.write_text(NEW_RUNNER)
         runner.chmod(0o755)
@@ -599,7 +787,7 @@ class GateTree:
                   "SUITES=$($G diff --name-only $BASE -- 'seed/tests/*.rs' | xargs -r -n1 basename | sed 's/[.]rs$//')\n"
                   f'{funcs}CRATES=$(crate_tests)\n{step}\n')
         env = {**os.environ, 'PATH': f'{self.bin}:{os.environ["PATH"]}', 'FAKE_CALLS': str(self.calls),
-               'FAKE_SEED_FAIL': seed_fail, 'FAKE_S3_FAIL': s3_fail, 'FAKE_SEED_SUITE': str(self.seed_suite),
+               'FAKE_CORPUS_RS': str(self.tree / 'seed/tests/cinch_corpus.rs'), 'FAKE_SEED_FAIL': seed_fail, 'FAKE_S3_FAIL': s3_fail, 'FAKE_SEED_SUITE': str(self.seed_suite),
                'FAKE_S3_SUITE': str(self.s3_suite), 'FAKE_CRATE_BASE': str(crate_base_f),
                'FAKE_CRATE_ITEM': str(crate_item_f)}
         return subprocess.run(['bash', '-c', script], capture_output=True, text=True, env=env, check=False)
@@ -682,41 +870,6 @@ class NewTestsFailOnTheBase(GateTree, unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which('git'), 'needs git')
-class PinNote(unittest.TestCase):
-    """CHECK's note before suites-stage3, run on a throwaway repository with two commits."""
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.repo = Path(self.tmp.name)
-        git = ['git', '-C', str(self.repo), '-c', 'user.name=t', '-c', 'user.email=t@t']
-        subprocess.run(['git', 'init', '-q', str(self.repo)], check=True)
-        self.revs = []
-        for text in ('pin', 'base'):
-            subprocess.run([*git, 'commit', '-q', '--allow-empty', '-m', text], check=True)
-            self.revs.append(subprocess.run([*git, 'rev-parse', 'HEAD'], capture_output=True, text=True,
-                                            check=True).stdout.strip())
-        lines = pr.CHECK.splitlines()
-        start = next(i for i, x in enumerate(lines) if x.startswith('if ') and 'PIN^{{commit}}' in x)
-        self.note = '\n'.join(lines[start:start + 3]).replace('{{', '{').replace('}}', '}')
-
-    def tearDown(self):
-        self.tmp.cleanup()
-
-    def run_note(self, pin, base):
-        script = f'G="git -C {self.repo}"\nSUITES=ffi\nPIN={pin}\nBASE={base}\n{self.note}\n'
-        return subprocess.run(['bash', '-c', script], capture_output=True, text=True, check=True).stdout
-
-    def test_a_base_past_the_pin_is_noted(self):
-        pin, base = self.revs
-        self.assertIn(f"from the pin's plain Stage 3 ({pin[:7]}", self.run_note(pin, base))
-
-    def test_a_base_at_the_pin_says_nothing(self):
-        self.assertEqual(self.run_note(self.revs[1], self.revs[1]), '')
-
-    def test_a_short_pin_at_the_base_says_nothing(self):
-        self.assertEqual(self.run_note(self.revs[1][:9], self.revs[1]), '')
-
-
 class LibraryArtifact(unittest.TestCase):
     """CHECK's base-artifact step and the bootstrap gate after it, run on a throwaway repository
     with a stub `gate` and a stub builder; the Stage 3 gates read from the script's text."""
@@ -982,6 +1135,21 @@ fn fast_free_runs_the_reclaimer() {}
 
 
 @unittest.skipUnless(shutil.which('git') and shutil.which('sha256sum'), 'needs git and sha256sum')
+class NewTestsThroughTheNewHook(NewTestsFailOnTheBase):
+    """The same gate on a base whose corpus test runs one case by CORPUS_CASE, through its main test."""
+    CORPUS_RS = 'const CASE_ENV: &str = "CORPUS_CASE";\n'
+
+    def test_a_single_case_run_that_ran_no_test_is_no_pass(self):
+        gate = pr.NEW_TESTS_GATE
+        try:
+            pr.NEW_TESTS_GATE = gate.replace('one_case {TREE}-base', 'CASE_ENV=CINCH_CORPUS_CASE CASE_TEST=one_corpus_case')
+            done = self.run_gate()
+        finally:
+            pr.NEW_TESTS_GATE = gate
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('did not run on the base (seed)', done.stdout)
+
+
 class NewCrateTestsFailOnTheBase(GateTree, unittest.TestCase):
     """The new-tests gate over a crate's own tests: the item also adds seed/runtime/tests/*.rs
     to the runtime crate (and test files the discovery must pass over)."""

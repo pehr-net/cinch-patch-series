@@ -39,7 +39,8 @@ the tree (`tooling/build_base_artifact.sh`, as AGENTS.md has a lane do) when the
 gate, so Stage 3 sees the item's library rather than main's; the same for every
 `seed/tests/*.rs` it adds or changes; the corpus and a suite each pass when the item fails no test that
 plain upstream passes, on the seed and on Stage 3 alike (SUITES_GATE; the tests failing on both
-are named); every test the item adds, corpus case or #[test], must fail on plain upstream on
+are named; a corpus case marked `-- expect-broken:`, whose failure upstream's test does not report, counts as
+failing unless the run lists it as passing); every test the item adds, corpus case or #[test], must fail on plain upstream on
 at least one compiler unless it says why it passes there, and the check prints where each fails
 (NEW_TESTS_GATE); an item that changes `tools/cinch-bootstrap` runs that crate's `cargo test --lib`;
 the series' refusal corpus, `refuse/`, goes through the same Stage 3 runner, every case but
@@ -69,13 +70,15 @@ the full commit it used. --compiler TREE (or CINCH_SERIES_COMPILER) names a tree
 plain upstream at exactly that commit, whose built Stage 3 is the SEED, so the seed stands at the
 item's own base and base results on Stage 3 come from it; the check holds TREE.lock shared while
 it runs. Without one the runner's stage3.base_compiler(stack, base) may give such a tree;
-otherwise the SEED is the plain Stage 3 at the pin, as above. The check writes what it used, item
+otherwise the SEED is the plain Stage 3 at the pin, as above, and the base must be the pin: the
+check refuses to start on another base without that base's own compiler (NOT_THE_BASES). The check writes what it used, item
 commit, base, compiler and the compiler's commit, to target/pr-bundles/N.json beside the bundle.
 --phase build stops after bootstrap-check, compiles the test binaries the remaining gates run (the
 seed's corpus and suite tests, those --lib and --seed-test name, the bootstrap crate's when the
 item changes it, and the Stage 3 runner) and keeps the tree, recording its base and base artifact
 in TREE/.pr-built. --phase test runs the remaining gates on that tree, on the same base or not
-at all, in a unit that takes no build slot, writes the bundle and removes the tree. So many items can
+at all, in a unit and a build slot of its own (a documentation item takes none),
+writes the bundle and removes the tree. So many items can
 build side by side and be tested as each is ready, each in a lane of its own; --jobs N sets the
 build's cargo and bootstrap jobs (default 3).
 
@@ -172,11 +175,17 @@ def sent(inbox):
             f'|| {{ rm -rf {q}; echo "could not send the item"; exit 1; }}')
 
 
+def takes_slot(phase, n):
+    """Whether a phase waits for a build slot. A code item's test phase runs the whole corpus on both
+    compilers, as much work as a build; the merge onto main and a documentation item (dNN) are short."""
+    return phase != 'merge' and not (phase == 'test' and n.startswith('d'))
+
+
 def check_line(unit, inbox, holder, script, reads=(), slot=None):
     """The line a check runs as root on the VM: the item into `inbox`, then the lane's own unit
     (`unit`, the runner's sandbox.unit), which takes the lane's lock exclusive and only then
     replaces INPUT with the inbox. `reads` are lock files the unit holds shared to its end (the base
-    asset it seeds from); `slot` False runs it without a build slot (the test phase)."""
+    asset it seeds from); `slot` False runs it without a build slot (takes_slot)."""
     take = f'rm -rf {INPUT} && mv {shlex.quote(inbox)} {INPUT}\n'
     lane = (LANE_LOCK, 'x', holder)
     lock = [lane, *((path, 's', holder) for path in reads)] if reads else lane
@@ -215,6 +224,23 @@ def base_compiler(stage3, stack, base, given=None):
     return tree
 
 
+NOT_THE_BASES = """no plain compiler of the base {base} on {stack}, and the pin's is of {pin}.
+What fails on the base is judged with the base's own compiler: another commit's lacks what the base's
+tests came with, so its failures would excuse the item's. Have the runner make the base's plain
+Stage 3, or name a tree of it with --compiler."""
+
+
+def seed_tree(stage3, stack, base, given, pin, docs=False):
+    """(the base's own compiler tree or None, the SEED): the base's own, else the pin's where the pin
+    is the base, or for a documentation item, which runs no compiler. Anything else ends the check."""
+    own = base_compiler(stage3, stack, base, given)
+    if own:
+        return own, f'{own}/build/bootstrap/stage3/cinch'
+    if not base.startswith(pin) and not docs:
+        sys.exit(NOT_THE_BASES.format(base=base, stack=stack, pin=pin))
+    return None, seed(stage3, stack, pin)
+
+
 def seed(stage3, stack, rev):
     """The SEED compiler for a check: the plain Stage 3 tree stage3.py chooses for this lane at
     `rev` (the lane's own, or the main lane's read only), or the lane's own tree with a runner
@@ -229,7 +255,7 @@ def seed(stage3, stack, rev):
 # whole file. A suite passes when the item fails no test the base passes; a test the base lacks
 # (one the item adds, or every test of a suite it adds) must pass, and a suite that does not run
 # fails. Base results are kept per base revision in {WORK}/pr-base-suites/BASE-own/KIND-SUITE.fails
-# (KIND seed or stage3; a cache: the failing test names, one per line, written whole by rename),
+# (KIND seed, or stage3@COMMIT for the compiler that made it; a cache: the failing test names, one per line, written whole by rename),
 # built only when the item's run has a failure, from a worktree of the base beside the check's
 # tree with a target directory of its own, TREE-base-target. cargo takes two checkouts in one
 # target directory for one package and serves either's build to both, so a base run sharing the
@@ -241,25 +267,62 @@ def seed(stage3, stack, rev):
 # logs of the suites it runs. A corpus case a test lists as failing counts beside the test, by its
 # SUITE/CASE.cinch, so a case newly broken shows behind one the base fails.
 SUITES_GATE = """BASES={WORK}/pr-base-suites
+# rec KIND: the kind as a base record's name carries it. A Stage 3 record names the commit of the
+# compiler that made it: another commit's compiler lacks what the base's own tests came with, so its
+# failures are not the base's.
+rec() {{
+  if [ "$1" = stage3 ]; then echo "stage3@$($G rev-parse "$PIN^{{commit}}" | cut -c1-9)"; else echo $1; fi
+}}
+# Every grep of a log takes it as text (-a): a test may print any byte, and grep names nothing in a
+# file it takes for binary.
 failed_cases() {{
-  grep -oE '^[^/ :]+/[^ :]+[.]cinch: ' "$1" | sed 's/: $//' | LC_ALL=C sort -u
+  grep -aoE '^[^/ :]+/[^ :]+[.]cinch: ' "$1" | sed 's/: $//' | LC_ALL=C sort -u
+}}
+# marked KIND REV: the corpus cases that REV of the item's clone marks `-- expect-broken: KIND`, known bugs
+# whose failure upstream's corpus test does not report.
+marked() {{
+  $G grep -hlE "^[[:space:]]*--[[:space:]]*expect-broken:[[:space:]]*$1[[:space:]]*\\$" $2 -- 'seed/tests/cinch/*/*.cinch' \
+    | sed 's|.*seed/tests/cinch/||' | LC_ALL=C sort -u
+}}
+# repaired LOG: the marked cases that passed, which the corpus test lists under a line of its own.
+repaired() {{
+  awk '/^These cases pass now, so you can remove/ {{ p = 1; next }}
+    p && !/^[^\\/ :]+\\/[^ :]+[.]cinch$/ {{ p = 0 }} p' "$1" | LC_ALL=C sort -u
+}}
+# corpus_failing KIND LOG REV: every case that failed in LOG, a run of REV: those named, and the marked
+# ones not listed as passing.
+corpus_failing() {{
+  {{ failed_cases $2; LC_ALL=C comm -23 <(marked $1 $3) <(repaired $2); }} | LC_ALL=C sort -u
+}}
+# one_case TREE: sets CASE_ENV and CASE_TEST, by which TREE's corpus test runs a single case.
+one_case() {{
+  if grep -q '"CINCH_CORPUS_CASE"' $1/seed/tests/cinch_corpus.rs; then CASE_ENV=CINCH_CORPUS_CASE CASE_TEST=one_corpus_case
+  else CASE_ENV=CORPUS_CASE CASE_TEST=corpus_cases_hold_under_the_selected_frontend; fi
+}}
+# case_ran LOG: whether the run of a single case ran a test, since a filter that names none succeeds.
+case_ran() {{
+  [ -f $1 ] && grep -aqE '^test result: .* ([1-9][0-9]* passed|[1-9][0-9]* failed)' $1
 }}
 failed_tests() {{
-  {{ grep -E '^test .+ \\.\\.\\. FAILED$' "$1" | sed -E 's/^test (.+) \\.\\.\\. FAILED$/\\1/' || true
+  {{ grep -aE '^test .+ \\.\\.\\. FAILED$' "$1" | sed -E 's/^test (.+) \\.\\.\\. FAILED$/\\1/' || true
     failed_cases "$1"; }} | LC_ALL=C sort -u
 }}
-# unnamed LOG: says so, and holds, when the corpus test counts more failing cases than it names, or
-# fails counting none.
+# unnamed LOG: says so, and holds, when the run counts more failures than it names: tests, or the
+# corpus test's cases, or that test fails counting none.
 unnamed() {{
-  local said
+  local said counted
+  counted=$(sed -nE 's/^test result: FAILED[.] .* ([0-9]+) failed.*/\\1/p' $1 | awk '{{ n += $1 }} END {{ print n + 0 }}')
+  if [ "$(grep -acE '^test .+ \\.\\.\\. FAILED$' $1)" -lt $counted ]; then
+    tail -n 40 $1; echo "the run counts $counted failing tests and does not name them all"; return 0
+  fi
   said=$(sed -nE 's/^([0-9]+) of [0-9]+ corpus cases failed.*/\\1/p' $1 | head -n 1)
   if [ "$(failed_cases $1 | wc -l)" -lt "${{said:-0}}" ] \\
-    || {{ [ -z "$said" ] && grep -qE '^( +|test )corpus_cases_hold_under_the_selected_frontend( [.]{{3}} FAILED)?$' $1; }}; then
+    || {{ [ -z "$said" ] && grep -aqE '^( +|test )corpus_cases_hold_under_the_selected_frontend( [.]{{3}} FAILED)?$' $1; }}; then
     tail -n 40 $1; echo "the corpus failed otherwise than by the cases it lists"
   else return 1; fi
 }}
 ran() {{
-  [ -f "$1" ] && grep -q '^test result: ' "$1"
+  [ -f "$1" ] && grep -aq '^test result: ' "$1"
 }}
 # once FILE: holds when a base result FILE is there, else takes its lock, waiting for another check
 # that is making it, and looks again; the caller then makes it, in a subshell whose end frees the lock.
@@ -271,9 +334,32 @@ once() {{
   flock -n $lock || {{ echo "waiting for another check making $1" >&2; flock $lock; }}
   [ -f $1 ]
 }}
-# base_tree: the base's worktree, made once.
+# own FILE: a new file beside FILE, N, of this check's alone, since every unit's shell may have one
+# process id; the base's run is logged to N.log and the record written to N.
+own() {{
+  local n
+  n=$(mktemp $1.XXXXXX) && chmod 644 $n && echo $n
+}}
+# keep N FILE: the record N becomes FILE and its log goes. A run that counts failures it does not name
+# makes no record, and its log is left.
+keep() {{
+  if [ -f $1.log ] && unnamed $1.log; then
+    echo "so no record is made of the base: $1.log"; rm -f $1; return 1
+  fi
+  mv $1 $2 && rm -f $1.log
+}}
+# base_tree: the base's worktree, holding a copy of the pinned library its compiler was built with.
+# Upstream keeps that library under a key of all its inputs and uses one only when its files match
+# their recorded hashes, so a copy that does not fit is passed over and built as before.
 base_tree() {{
-  [ -d {TREE}-base ] || $G worktree add -q --detach {TREE}-base $BASE
+  local d to
+  [ -d {TREE}-base ] && return 0
+  $G worktree add -q --detach {TREE}-base $BASE || return 1
+  for d in $(dirname $(dirname {SEED}))/library-provider/*; do
+    [ -f $d/provider.json ] || continue
+    to={TREE}-base/build/bootstrap/library-provider/$(basename $d)
+    mkdir -p $to && cp -r $d/. $to/ && rm -f $to/.build.lock || rm -rf $to
+  done
 }}
 base_run_seed() {{
   CARGO_TARGET_DIR={TREE}-base-target cargo test --offline --manifest-path {TREE}-base/seed/Cargo.toml --test $1 > $2 2>&1 || true
@@ -286,18 +372,19 @@ base_run_stage3() {{
   rm -f $2.runner
 }}
 base_failed() (
-  f=$BASES/$BASE-own/$1-$2.fails
+  f=$BASES/$BASE-own/$(rec $1)-$2.fails
   once $f && return 0
   find $BASES -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {{}} + 2>/dev/null || true
   if ! $G cat-file -e "$BASE:seed/tests/$2.rs" 2>/dev/null; then
-    : > $f.$$ && mv $f.$$ $f && return 0
+    n=$(own $f) && keep $n $f; return
   fi
   base_tree
-  base_run_$1 $2 $f.$$.log
-  if ! ran $f.$$.log; then
-    echo "suite $2 did not run on the base ($1); last lines:"; tail -n 20 $f.$$.log; rm -f $f.$$.log; return 1
+  n=$(own $f)
+  base_run_$1 $2 $n.log
+  if ! ran $n.log; then
+    echo "suite $2 did not run on the base ($1); last lines:"; tail -n 20 $n.log; rm -f $n $n.log; return 1
   fi
-  failed_tests $f.$$.log > $f.$$ && mv $f.$$ $f && rm -f $f.$$.log
+  failed_tests $n.log > $n && keep $n $f
 )
 judge() {{
   if ! ran $3; then
@@ -307,47 +394,61 @@ judge() {{
   failed_tests $3 > $3.failed
   if [ -s $3.failed ]; then
     base_failed $1 $2 || return 1
-    both=$(LC_ALL=C comm -12 $3.failed $BASES/$BASE-own/$1-$2.fails | tr '\\n' ' ')
-    new=$(LC_ALL=C comm -23 $3.failed $BASES/$BASE-own/$1-$2.fails | tr '\\n' ' ')
+    both=$(LC_ALL=C comm -12 $3.failed $BASES/$BASE-own/$(rec $1)-$2.fails | tr '\\n' ' ')
+    new=$(LC_ALL=C comm -23 $3.failed $BASES/$BASE-own/$(rec $1)-$2.fails | tr '\\n' ' ')
     [ -z "$both" ] || echo "suite $2 ($1): failing on the base too: $both"
     if [ -n "$new" ]; then echo "suite $2 ($1): failing with the item, not on the base: $new"; return 1; fi
   fi
-  echo "suite $2 ($1): $(grep -c '^test .* \\.\\.\\. ok$' $3) passed"
+  echo "suite $2 ($1): $(grep -ac '^test .* \\.\\.\\. ok$' $3) passed"
 }}
 # The whole corpus is judged as a suite is, by case: cinch_corpus' full run fails once, listing
 # each failing case as `suite/case.cinch: outcome`, and the cases failing with the item that
 # plain upstream passes fail the gate. The base's failing cases are kept in
 # BASES/BASE-own/KIND-corpus.failed, so the base's full runs are paid once per base revision. A
-# run that fails without naming as many cases as it counts, or by another test, fails the gate;
+# run that fails without naming as many cases as it counts, or by another test, fails the gate. A
+# case marked `-- expect-broken:` counts as failing unless the run lists it as passing, on either
+# side, so an item can neither break one unseen nor hide a failure behind a new mark: only a case
+# the item itself adds may come marked. A base's mark the item removes must come with a pass.
 # one_corpus_case does not count, since the Stage 3 runner runs it (--include-ignored) without the
 # case it needs.
 base_corpus_failed() (
-  f=$BASES/$BASE-own/$1-corpus.failed
+  f=$BASES/$BASE-own/$(rec $1)-corpus.failed
   once $f && return 0
   find $BASES -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {{}} + 2>/dev/null || true
   base_tree
-  base_run_$1 cinch_corpus $f.$$.log
-  if ! ran $f.$$.log; then
-    echo "the corpus did not run on the base ($1); last lines:"; tail -n 20 $f.$$.log; rm -f $f.$$.log; return 1
+  n=$(own $f)
+  base_run_$1 cinch_corpus $n.log
+  if ! ran $n.log; then
+    echo "the corpus did not run on the base ($1); last lines:"; tail -n 20 $n.log; rm -f $n $n.log; return 1
   fi
-  failed_cases $f.$$.log > $f.$$ && mv $f.$$ $f && rm -f $f.$$.log
+  corpus_failing $1 $n.log $BASE > $n && keep $n $f
 )
 judge_corpus() {{
+  local c other both all new="" own="" lost pass
   if ! ran $2; then
     [ -f $2 ] && tail -n 40 $2; echo "the corpus did not run ($1)"; return 1
   fi
-  failed_cases $2 > $2.failed
+  corpus_failing $1 $2 HEAD > $2.failed
   if unnamed $2; then return 1; fi
   other=$(failed_tests $2 | LC_ALL=C comm -23 - $2.failed | grep -vxE 'corpus_cases_hold_under_the_selected_frontend|one_corpus_case' | tr '\\n' ' ' || true)
   [ -z "$other" ] || {{ tail -n 40 $2; echo "corpus ($1): failing outside the corpus: $other"; return 1; }}
   if [ -s $2.failed ]; then
     base_corpus_failed $1 || return 1
-    both=$(LC_ALL=C comm -12 $2.failed $BASES/$BASE-own/$1-corpus.failed | wc -l)
-    new=$(LC_ALL=C comm -23 $2.failed $BASES/$BASE-own/$1-corpus.failed | tr '\n' ' ')
-    [ "$both" = 0 ] || echo "corpus ($1): $both cases failing on the base too ($BASES/$BASE-own/$1-corpus.failed)"
+    both=$(LC_ALL=C comm -12 $2.failed $BASES/$BASE-own/$(rec $1)-corpus.failed | wc -l)
+    all=$(LC_ALL=C comm -23 $2.failed $BASES/$BASE-own/$(rec $1)-corpus.failed)
+    for c in $all; do
+      if ! failed_cases $2 | grep -qxF "$c" && ! $G cat-file -e $BASE:seed/tests/cinch/$c 2>/dev/null; then own="$own$c "
+      else new="$new$c "; fi
+    done
+    [ -z "$own" ] || echo "corpus ($1): the item's own cases, marked broken: $own"
+    lost=$(LC_ALL=C comm -12 <(failed_cases $2) <(marked $1 $BASE) | tr '\n' ' ')
+    if [ -n "$lost" ]; then echo "corpus ($1): still failing, though the item removes the mark: $lost"; return 1; fi
+    [ "$both" = 0 ] || echo "corpus ($1): $both cases failing on the base too ($BASES/$BASE-own/$(rec $1)-corpus.failed)"
     if [ -n "$new" ]; then echo "corpus ($1): failing with the item, not on the base: $new"; return 1; fi
   fi
-  echo "corpus ($1): $(grep -oE '[0-9]+ of [0-9]+ corpus cases failed' $2 | head -n 1 || true)$([ -s $2.failed ] || echo 'every case held')"
+  pass=$(repaired $2 | tr '\n' ' ')
+  [ -z "$pass" ] || echo "corpus ($1): marked broken, and passing with the item: $pass"
+  echo "corpus ($1): $(grep -aoE '[0-9]+ of [0-9]+ corpus cases failed' $2 | head -n 1 || true)$([ -n "$(failed_cases $2)" ] || echo 'every case held')$(marked $1 HEAD | grep -c . | sed -n '/^0/!s/.*/, & known bugs marked/p')"
 }}
 suites() {{
   for t in $SUITES; do
@@ -418,49 +519,52 @@ base_with_tests() {{
   done
 }}
 case_on_base() (
-  local f out v
-  f=$BASES/$BASE-own/new-$1-$(sha256sum $2 | cut -c1-16)
+  local f out v n CASE_ENV CASE_TEST
+  f=$BASES/$BASE-own/new-$(rec $1)-$(sha256sum $2 | cut -c1-16)
   if ! once $f; then
-    out={TREE}-base/build/stage-targets
+    n=$(own $f) out={TREE}-base/build/stage-targets
+    one_case {TREE}-base
     if [ "$1" = seed ]; then
-      CARGO_TARGET_DIR={TREE}-base-target CINCH_CORPUS_CASE={TREE}-base/$2 cargo test --offline \\
-        --manifest-path {TREE}-base/seed/Cargo.toml --test cinch_corpus -- --exact one_corpus_case --ignored \\
-        --nocapture --test-threads=1 > $f.$$.log 2>&1 && v=pass || v=fail
+      env CARGO_TARGET_DIR={TREE}-base-target $CASE_ENV={TREE}-base/$2 cargo test --offline \\
+        --manifest-path {TREE}-base/seed/Cargo.toml --test cinch_corpus -- --exact $CASE_TEST --include-ignored \\
+        --nocapture --test-threads=1 > $n.log 2>&1 && v=pass || v=fail
     else
       rm -rf $out
-      (cd {TREE}-base && CINCH_CORPUS_CASE={TREE}-base/$2 tooling/run-stage-targets.sh --allow-dirty --stage 3 \\
-        --out $out --jobs 3 --compiler {SEED} --cargo-target {TREE}-base-target --filter one_corpus_case cinch_corpus) \\
-        > $f.$$.log 2>&1 && v=pass || v=fail
-      [ -f $out/cinch_corpus.log ] && cat $out/cinch_corpus.log >> $f.$$.log
+      (cd {TREE}-base && env $CASE_ENV={TREE}-base/$2 tooling/run-stage-targets.sh --allow-dirty --stage 3 \\
+        --out $out --jobs 3 --compiler {SEED} --cargo-target {TREE}-base-target --filter $CASE_TEST cinch_corpus) \\
+        > $n.log 2>&1 && v=pass || v=fail
+      [ -f $out/cinch_corpus.log ] && cat $out/cinch_corpus.log >> $n.log
     fi
-    if ! grep -q '^test result: ' $f.$$.log && ! grep -q 'could not compile' $f.$$.log; then
-      echo "case $2 did not run on the base ($1); last lines:"; tail -n 20 $f.$$.log; rm -f $f.$$.log; return 1
+    if ! case_ran $n.log && ! grep -aq 'could not compile' $n.log; then
+      echo "case $2 did not run on the base ($1); last lines:"; tail -n 20 $n.log; rm -f $n $n.log; return 1
     fi
-    echo $v > $f.$$ && mv $f.$$ $f && rm -f $f.$$.log
+    echo $v > $n && mv $n $f && rm -f $n.log
   fi
   cat $f
 )
 suite_on_base() (
-  local f
-  f=$BASES/$BASE-own/new-$1-$2-$($G diff $BASE -- seed/tests | sha256sum | cut -c1-16)
+  local f n
+  f=$BASES/$BASE-own/new-$(rec $1)-$2-$($G diff $BASE -- seed/tests | sha256sum | cut -c1-16)
   if ! once $f; then
-    base_run_$1 $2 $f.$$.log
-    if ran $f.$$.log; then failed_tests $f.$$.log > $f.$$
-    elif grep -q 'could not compile' $f.$$.log; then echo unbuilt > $f.$$
-    else echo "suite $2 did not run on the base ($1); last lines:"; tail -n 20 $f.$$.log; rm -f $f.$$.log; return 1; fi
-    mv $f.$$ $f && rm -f $f.$$.log
+    n=$(own $f)
+    base_run_$1 $2 $n.log
+    if ran $n.log; then failed_tests $n.log > $n
+    elif grep -aq 'could not compile' $n.log; then echo unbuilt > $n
+    else echo "suite $2 did not run on the base ($1); last lines:"; tail -n 20 $n.log; rm -f $n $n.log; return 1; fi
+    keep $n $f || return 1
   fi
 )
 crate_on_base() (
-  local f
+  local f n
   f=$BASES/$BASE-own/new-crate-$(echo $1 | tr / _)-$2-$($G diff $BASE -- $1/tests | sha256sum | cut -c1-16)
   if ! once $f; then
+    n=$(own $f)
     CARGO_TARGET_DIR={TREE}-base-target/crates cargo test --offline --release \
-      --manifest-path {TREE}-base/$1/Cargo.toml --test $2 > $f.$$.log 2>&1 || true
-    if ran $f.$$.log; then failed_tests $f.$$.log > $f.$$
-    elif grep -q 'could not compile' $f.$$.log; then echo unbuilt > $f.$$
-    else echo "crate test $1/tests/$2.rs did not run on the base; last lines:"; tail -n 20 $f.$$.log; rm -f $f.$$.log; return 1; fi
-    mv $f.$$ $f && rm -f $f.$$.log
+      --manifest-path {TREE}-base/$1/Cargo.toml --test $2 > $n.log 2>&1 || true
+    if ran $n.log; then failed_tests $n.log > $n
+    elif grep -aq 'could not compile' $n.log; then echo unbuilt > $n
+    else echo "crate test $1/tests/$2.rs did not run on the base; last lines:"; tail -n 20 $n.log; rm -f $n $n.log; return 1; fi
+    keep $n $f >&2 || return 1
   fi
   cat $f
 )
@@ -469,6 +573,7 @@ crate_with_item() {{
   CARGO_TARGET_DIR={TREE}/seed/target/crates cargo test --offline --release --manifest-path $1/Cargo.toml \
     --test $2 > $log 2>&1 || true
   if ! ran $log; then tail -n 20 $log; echo "crate test $1/tests/$2.rs did not run with the item"; return 1; fi
+  if unnamed $log; then echo "crate test $1/tests/$2.rs, with the item"; return 1; fi
   if [ -n "$(failed_tests $log)" ]; then
     echo "crate test $1/tests/$2.rs: failing with the item: $(failed_tests $log | tr '\n' ' ')"; return 1
   fi
@@ -501,7 +606,7 @@ new_tests() {{
     key=$($G diff $BASE -- seed/tests | sha256sum | cut -c1-16)
     while IFS="$(printf '\\t')" read -r name reason; do
       for k in seed stage3; do
-        r=$BASES/$BASE-own/new-$k-$suite-$key
+        r=$BASES/$BASE-own/new-$(rec $k)-$suite-$key
         if grep -qx unbuilt $r || grep -qE "(^|::)$name\\$" $r; then eval v_$k=fail; else eval v_$k=pass; fi
       done
       verdict $suite::$name $v_seed $v_stage3 "$reason" || bad=1
@@ -611,8 +716,8 @@ sweep_cache() {{
 @SWEEP@
 }}
 # PHASE both checks in one unit; build stops after bootstrap-check with its tree kept (KEEP=1,
-# its state in BUILT), and test runs the remaining gates on that tree, in a unit of its own that
-# takes no build slot, and removes it. A check run with --keep starts at KEEP=1.
+# its state in BUILT), and test runs the remaining gates on that tree, in a unit and a build slot of
+# its own, and removes it. A check run with --keep starts at KEEP=1.
 BUILT={TREE}/.pr-built
 trap '[ "$PHASE" = merge ] && rm -rf {TREE} {TREE}-merge {INPUT}; [ "$PHASE" = merge ] || sweep_cache || true; rm -rf {TREE}-merge; [ "$KEEP" = 1 ] || {{ cd /; rm -rf {TREE} {TREE}-base {TREE}-base-target; }}' EXIT
 BASE=$($G -C {WATCH} rev-parse --verify "$BASE_REV^{{commit}}")
@@ -652,11 +757,17 @@ if [ -d {INPUT}/tests/tree ]; then
 fi
 fi
 mkdir -p {LOGS}
+# A corpus program that never ends is ended by caselimit.py and counts as a failing case; each
+# gate says which it lost that way.
+rm -f {LOGS}/hung.log
+python3 {INPUT}/caselimit.py {LOGS}/hung.log > /dev/null 2>&1 &
+hung() {{ [ ! -s {LOGS}/hung.log ] || {{ cat {LOGS}/hung.log; rm -f {LOGS}/hung.log; }}; }}
 gate() {{
   name=$1; shift
   s=$(date +%s)
   if "$@" > {LOGS}/$name.log 2>&1; then echo "PASS $name ($(( $(date +%s) - s )) s)"
-  else echo "FAIL $name ($(( $(date +%s) - s )) s); last lines of {LOGS}/$name.log:"; tail -n 25 {LOGS}/$name.log; exit 1; fi
+  else hung; echo "FAIL $name ($(( $(date +%s) - s )) s); last lines of {LOGS}/$name.log:"; tail -n 25 {LOGS}/$name.log; exit 1; fi
+  hung
 }}
 """ + MERGE_GATE + """if [ "$PHASE" != test ] && [ "$PHASE" != wide ]; then
   gate merge merged
@@ -720,16 +831,15 @@ wide_side() {{
     --logs {LOGS} --jobs $JOBS $FIRST
 }}
 wide() {{
-  local a=0 b=0 p q
-  wide_side seed 2>&1 & p=$!
-  wide_side stage3 2>&1 & q=$!
-  wait $p || a=1; wait $q || b=1
-  [ $a = 0 ] && [ $b = 0 ]
+  local bad=0 s p pids=""
+  for s in $SIDES; do wide_side $s 2>&1 & pids="$pids $!"; done
+  for p in $pids; do wait $p || bad=1; done
+  [ $bad = 0 ]
 }}
 if [ "$PHASE" = wide ]; then
   # Unbuffered by a gate, so each failure is seen as it lands.
   wide || {{ echo "FAIL wide"; exit 1; }}
-  echo "PASS wide"
+  if [ "$PART" = 1 ]; then echo "PASS wide, in part ($SIDES;$FIRST): the whole wide run is still owed"; else echo "PASS wide"; fi
   exit 0
 fi
 # Every corpus case, the item's and the rest, on each compiler: an item that changes how every
@@ -741,9 +851,9 @@ corpus() {{
 }}
 """ + SUITES_GATE + NEW_TESTS_GATE + """CRATES=$(crate_tests)
 gate corpus-seed corpus
-grep -h "^corpus " {LOGS}/corpus-seed.log || true
+grep -ah "^corpus " {LOGS}/corpus-seed.log || true
 [ -z "$SUITES" ] || gate suites-seed suites
-[ -z "$SUITES" ] || grep -h "failing on the base too" {LOGS}/suites-seed.log || true
+[ -z "$SUITES" ] || grep -ah "failing on the base too" {LOGS}/suites-seed.log || true
 STO={TREE}/build/stage-targets
 corpus3() {{
   rm -rf $STO {LOGS}/corpus-stage3-all.log*
@@ -752,29 +862,28 @@ corpus3() {{
   judge_corpus stage3 {LOGS}/corpus-stage3-all.log
 }}
 gate corpus-stage3 corpus3
-grep -h "^corpus " {LOGS}/corpus-stage3.log || true
-if [ "$($G rev-parse --verify -q "$PIN^{{commit}}")" != "$BASE" ]; then
-  echo "note: Stage 3 base results come from the pin's plain Stage 3 ($($G rev-parse --short "$PIN" 2>/dev/null || echo $PIN)) with the tests of base $($G rev-parse --short $BASE)"
-fi
+grep -ah "^corpus " {LOGS}/corpus-stage3.log || true
 # The series' refusal corpus (refuse/): each case this item's build can be held to, through
 # the same runner, measuring the item's commit with the one copied case beside it. A case naming
 # another item on its `-- needs:` line waits for that item.
 refuse3() {{
+  local CASE_ENV CASE_TEST
+  one_case .
   d=seed/tests/cinch/series_refuse
   for c in $(find {INPUT}/refuse -name '*.cinch' | sort); do
     needs=$(grep -m1 '^-- needs:' $c | sed 's/^-- needs://')
     other=""; for k in $needs; do [ "$k" = "$N" ] || other="$other $k"; done
     [ -z "$other" ] || {{ echo "case $c awaits$other"; continue; }}
     rm -rf $d $STO; mkdir -p $d; cp $c $d/
-    CINCH_CORPUS_CASE={TREE}/$d/$(basename $c) tooling/run-stage-targets.sh --allow-dirty --stage 3 --out $STO --jobs 3 ${{LIBART:+--library-artifact $LIBART}} --filter one_corpus_case cinch_corpus \
-      || {{ tail -n 40 $STO/cinch_corpus.log; rm -rf $d; echo "case $c failed"; return 1; }}
+    env $CASE_ENV={TREE}/$d/$(basename $c) tooling/run-stage-targets.sh --allow-dirty --stage 3 --out $STO --jobs 3 ${{LIBART:+--library-artifact $LIBART}} --filter $CASE_TEST cinch_corpus \
+      && case_ran $STO/cinch_corpus.log || {{ tail -n 40 $STO/cinch_corpus.log; rm -rf $d; echo "case $c failed"; return 1; }}
     echo "case $c held"
   done
   rm -rf $d
 }}
 [ -d {INPUT}/refuse ] && gate refuse-stage3 refuse3
 [ -z "$SUITES" ] || gate suites-stage3 suites3
-[ -z "$SUITES" ] || grep -h "failing on the base too" {LOGS}/suites-stage3.log || true
+[ -z "$SUITES" ] || grep -ah "failing on the base too" {LOGS}/suites-stage3.log || true
 [ -z "$CASES$SUITES$CRATES" ] || gate new-tests-fail-on-base new_tests
 [ -z "$CASES$SUITES$CRATES" ] || grep -h "^new test \\|^crate test " {LOGS}/new-tests-fail-on-base.log || true
 [ "$LIB" = 1 ] && gate seed-lib cargo test --offline --release --manifest-path seed/Cargo.toml --lib
@@ -805,14 +914,15 @@ python3 {INPUT}/wide.py $SIDE --base $BASE_REV --results {WORK}/pr-base-suites/$
 
 
 def with_wide(payload=None):
-    """`payload`, a tar of the item (none for the base alone), with wide.py beside the item."""
+    """`payload`, a tar of the item (none for the base alone), with wide.py and caselimit.py beside the item."""
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode='w:gz') as out:
         if payload:
             with tarfile.open(fileobj=io.BytesIO(payload)) as tar:
                 for info in tar:
                     out.addfile(info, tar.extractfile(info) if info.isfile() else None)
-        out.add(REPO / 'wide.py', 'wide.py')
+        for name in ('wide.py', 'caselimit.py'):
+            out.add(REPO / name, name)
     return buf.getvalue()
 
 
@@ -954,15 +1064,39 @@ def only_reasons_differ(repo, checked, taken):
         print('  ' + line)
 
 
+# One record of a base, made wrong: said, then removed under the lock its maker takes, so the next check
+# that wants it makes it again.
+FORGET = """cd {WORK}/pr-base-suites/{BASE}-own
+[ -f {RECORD} ] || {{ echo "{BASE}-own has no record {RECORD}; it has:"; ls; exit 1; }}
+exec 7>>{RECORD}.lock
+flock -n 7 || {{ echo "{RECORD}: a check is making or reading it; wait for that to end"; exit 1; }}
+echo "removed {RECORD} of $(date -r {RECORD} '+%Y-%m-%d %H:%M'), which listed $(wc -l < {RECORD}):"; head -n 5 {RECORD}
+rm -f {RECORD}
+"""
+
+
+def forget(stack, record, base):
+    """Removes the record `record` of the base `base`, a full commit; a status."""
+    if not re.fullmatch(r'(seed|stage3|new)[\w@.-]*', record) or record.endswith('.lock'):
+        sys.exit(f'{record}: not the name of a base record, such as seed-corpus.failed')
+    if not re.fullmatch(r'[0-9a-f]{40}', base):
+        sys.exit('forget takes --base with the full commit whose record is wrong')
+    script = 'set -eu\n' + FORGET.format(WORK=sandbox.WORK, BASE=base, RECORD=record)
+    line = sandbox.unit(sandbox.BUILD, script, owned=True, slot=False)
+    return hosts.ssh(stack, 'sudo bash -c ' + shlex.quote(line)).returncode
+
+
 def main():
     runner()
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    ap.add_argument('step', choices=('check', 'merge', 'take', 'base'),
+    ap.add_argument('step', choices=('check', 'merge', 'take', 'base', 'forget'),
                     help='check writes work/cinch-pr-LANE and a bundle on the VM; merge runs its first gate alone, in a '
                          'minute or two, keeping nothing: the item merged with the newest upstream main fetched, through '
                          "upstream's own quick steps; take fetches it here; base makes the "
-                         "wide gate's results of plain upstream on one side, once per base revision")
-    ap.add_argument('n', help='the item number, as in the patch file names (0013); for base, seed or stage3')
+                         "wide gate's results of plain upstream on one side, once per base revision; forget removes one record of plain upstream on the VM, named "
+                         "as its file, that was made wrong (--base, the full commit)")
+    ap.add_argument('n', help='the item number, as in the patch file names (0013); for base, seed or stage3; '
+                    'for forget, the record')
     ap.add_argument('--lib', action='store_true', help="check: also run the seed's cargo test --lib, in release")
     ap.add_argument('--branch', metavar='REF',
                     help="check: the fork copy's REF as it stands, in place of the item's patches")
@@ -976,13 +1110,17 @@ def main():
                          'the runner chooses)')
     ap.add_argument('--phase', choices=('both', 'build', 'test', 'wide'), default='both',
                     help='check: build stops after bootstrap-check and keeps the tree (takes a build slot); test runs '
-                         'the remaining gates on that kept tree without a slot and removes it; both does all in one unit; wide runs every upstream suite '
+                         'the remaining gates on that kept tree in a slot of its own and removes it; both does all in one unit; wide runs every upstream suite '
                          'on the kept tree, seed and Stage 3 at once (--jobs each), and keeps it')
     ap.add_argument('--wide', action='store_true',
                     help='check: also run every upstream suite with the item applied (hours); without it, an item that '
                          'changes a compiler is reported as owing that run')
     ap.add_argument('--first', action='append', default=[], metavar='SUITE',
-                    help='the wide run and base: run this suite right after the corpus (repeatable)')
+                    help='the wide run and base: run this suite early (repeatable)')
+    ap.add_argument('--suite', action='append', default=[], metavar='SUITE',
+                    help="--phase wide and base: run only this suite (repeatable); evidence, not the wide run an item owes")
+    ap.add_argument('--side', choices=('seed', 'stage3'),
+                    help='--phase wide: run only this side; evidence, as with --suite')
     ap.add_argument('--keep', action='store_true',
                     help="check: leave its trees and what they built when it ends, to look into a failure")
     ap.add_argument('--jobs', type=int, default=3, metavar='N', help='check: cargo and bootstrap jobs of the build (default 3)')
@@ -990,6 +1128,10 @@ def main():
     args = ap.parse_args()
     if args.step == 'base' and args.n not in ('seed', 'stage3'):
         sys.exit('base takes a side: seed or stage3')
+    if args.side and args.phase != 'wide' or args.suite and args.phase != 'wide' and args.step != 'base':
+        sys.exit('--side and --suite are for --phase wide on a kept tree' + (' (base takes its side by name)' if args.step == 'base' else ''))
+    if args.step == 'forget':
+        return forget(hosts.pick(args.stack), args.n, args.base)
     n = args.n if args.step == 'base' else 'd' + args.n[1:].zfill(4) if args.n.startswith('d') else args.n.zfill(4)
     stack = hosts.pick(args.stack)
     if args.step == 'merge':
@@ -1044,18 +1186,17 @@ def main():
     own, compiler = None, ''
     print('base:', base)
     if args.step != 'merge':
-        own = base_compiler(stage3, stack, base, args.compiler)
-        compiler = f'{own}/build/bootstrap/stage3/cinch' if own else seed(stage3, stack, conf.CINCH['commit'])
+        own, compiler = seed_tree(stage3, stack, base, args.compiler, conf.CINCH['commit'], docs=n.startswith('d'))
         print('seed:', compiler, '(at the base)' if own else '(at the pin)')
     script = with_cache(WIDE_BASE if args.step == 'base' else CHECK, sandbox, stage3).format(
                           CACHE_GB=stage3.CACHE_GB, TREE=TREE, WATCH=stage3.WATCH, INPUT=INPUT, CACHE=stage3.CACHE, LOGS=LOGS,
                           BUNDLES=BUNDLES, WORK=sandbox.WORK, SEED=compiler)
     head = (f'N={n}\nSEEDTESTS={shlex.quote(" ".join(args.seed_test))}\nLIB={int(args.lib)}\nDOCS={int(n.startswith("d"))}\nAUTHOR={shlex.quote(author)}\nEMAIL={shlex.quote(email)}\nBRANCH={shlex.quote(branch)}\nDATE={shlex.quote(date)}\nPIN={shlex.quote(base if own else conf.CINCH['commit'])}\n'
-            f'BASE_MAIN=origin/main\nNEWEST={newest_main()}\nBASE_REV={base}\nPHASE={args.phase}\nJOBS={args.jobs}\nWIDE={int(args.wide)}\nKEEP={int(args.keep)}\nFIRST={shlex.quote(' '.join(f'--first {f}' for f in args.first))}\nSIDE={shlex.quote(args.n)}\n')
+            f'BASE_MAIN=origin/main\nNEWEST={newest_main()}\nBASE_REV={base}\nPHASE={args.phase}\nJOBS={args.jobs}\nWIDE={int(args.wide)}\nKEEP={int(args.keep)}\nFIRST={shlex.quote(' '.join([f'--first {f}' for f in args.first] + [f'--suite {s}' for s in args.suite]))}\nSIDES={shlex.quote(args.side or 'seed stage3')}\nPART={int(bool(args.side or args.suite))}\nSIDE={shlex.quote(args.n)}\n')
     holder = (f'pr.py {args.step} {n} from {socket.gethostname()}:{REPO}, pid {os.getpid()}, '
               f'since {time.strftime("%Y-%m-%d %H:%M:%S %Z")}')
     line = check_line(sandbox.unit, inbox, holder, head + script, reads=[f'{own}.lock'] if own else [],
-                      slot=False if args.phase in ('test', 'merge') else None)
+                      slot=None if takes_slot(args.phase, n) else False)
     payload = with_wide(payload)
     code = hosts.ssh(stack, 'sudo bash -c ' + shlex.quote(line), input=payload).returncode
     if code == BUSY:
@@ -1064,4 +1205,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())
