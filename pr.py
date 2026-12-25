@@ -260,6 +260,23 @@ def seed(stage3, stack, rev):
     return f'{tree}/build/bootstrap/stage3/cinch'
 
 
+# Near variants of an upstream test that failed once with "Text file busy" (tests/flaky/text_file_busy.rs,
+# which says when, why, and when to remove all of this). It reports and never fails a check: what it
+# measures is upstream's test and the machine, not the item. text-file-busy.txt, beside the bundles,
+# holds a line for each test phase and for each time a merge step failed that way.
+FLAKY_REPORT = """flaky_report() {{
+  local seen=$(dirname {BUNDLES})/text-file-busy.txt d n
+  d=$(mktemp -d) || return 0
+  if rustc --edition 2021 -O -o $d/t {INPUT}/text_file_busy.rs > $d/log 2>&1 && TMPDIR=$d timeout 120 $d/t > $d/log 2>&1
+  then cat $d/log; else echo "text-file-busy: a variant that must hold failed, or did not run (this fails no check):"; tail -n 15 $d/log; fi
+  rm -rf $d
+  echo "phase $(date '+%Y-%m-%d %H:%M') $N" >> $seen || return 0
+  n=$(awk '/^recurred/ {{ n = 0 }} /^phase/ {{ n++ }} END {{ print n + 0 }}' $seen)
+  echo "text-file-busy: $n test phases since it was last seen here$([ $n -lt 20 ] || echo ': 20 or more, so remove tests/flaky/text_file_busy.rs and FLAKY_REPORT')"
+}}
+"""
+
+
 # The suites an item adds or changes, on the seed and on Stage 3, judged against plain upstream:
 # a suite file may already fail tests on the base revision, and an item that touches it reruns the
 # whole file. A suite passes when the item fails no test the base passes; a test the base lacks
@@ -694,6 +711,9 @@ merged() (
     local s=$(date +%s)
     if merge_step $1 > {LOGS}/merge-$1.log 2>&1; then echo "ok $1 ($(( $(date +%s) - s )) s)"; return 0; fi
     echo "FAILED $1 ($(( $(date +%s) - s )) s), {LOGS}/merge-$1.log:"; tail -n 15 {LOGS}/merge-$1.log
+    ! grep -aq "Text file busy" {LOGS}/merge-$1.log || {{ # FLAKY_REPORT counts from here; the log is kept, since a rerun writes over it
+      echo "recurred $(date '+%Y-%m-%d %H:%M') $N $1" >> $(dirname {BUNDLES})/text-file-busy.txt
+      cp {LOGS}/merge-$1.log $(dirname {BUNDLES})/text-file-busy-$(date +%Y%m%d-%H%M%S).log; }}
     return 1
   }}
   merge_step() {{
@@ -859,7 +879,8 @@ corpus() {{
   cargo test --offline --manifest-path seed/Cargo.toml --test cinch_corpus > {LOGS}/corpus-seed-all.log 2>&1 || true
   judge_corpus seed {LOGS}/corpus-seed-all.log
 }}
-""" + SUITES_GATE + NEW_TESTS_GATE + """CRATES=$(crate_tests)
+""" + SUITES_GATE + NEW_TESTS_GATE + FLAKY_REPORT + """CRATES=$(crate_tests)
+flaky_report || true
 gate corpus-seed corpus
 grep -ah "^corpus " {LOGS}/corpus-seed.log || true
 [ -z "$SUITES" ] || gate suites-seed suites
@@ -924,7 +945,7 @@ python3 {INPUT}/wide.py $SIDE --base $BASE_REV --results {WORK}/pr-base-suites/$
 
 
 def with_wide(payload=None):
-    """`payload`, a tar of the item (none for the base alone), with wide.py and caselimit.py beside the item."""
+    """`payload`, a tar of the item (none for the base alone), with the scripts a check runs beside the item."""
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode='w:gz') as out:
         if payload:
@@ -933,6 +954,7 @@ def with_wide(payload=None):
                     out.addfile(info, tar.extractfile(info) if info.isfile() else None)
         for name in ('wide.py', 'caselimit.py'):
             out.add(REPO / name, name)
+        out.add(REPO / 'tests/flaky/text_file_busy.rs', 'text_file_busy.rs')
     return buf.getvalue()
 
 
