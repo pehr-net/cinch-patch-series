@@ -1,6 +1,6 @@
 """Fill in bisect.md's tables: where two wrong answers enter upstream's main.
 
-    python3 bisect.py CLONE      # CLONE: a clone of iand675/cinch that has the head named in bisect.json
+    python3 bisect_tables.py CLONE      # CLONE: a clone of iand675/cinch that has the head named in bisect.json
 
 Rewrites the part of bisect.md between its two markers. Positions, commit times and what is "expected"
 come from CLONE; tags and publish times from GitHub, through `gh` (reads only); the untagged points and
@@ -12,7 +12,7 @@ import subprocess
 import sys
 
 HERE = pathlib.Path(__file__).parent
-BEGIN, END = '<!-- bisect.py: begin -->', '<!-- bisect.py: end -->'
+BEGIN, END = '<!-- bisect_tables.py: begin -->', '<!-- bisect_tables.py: end -->'
 
 
 def out(*cmd):

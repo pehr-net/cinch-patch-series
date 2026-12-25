@@ -4,13 +4,13 @@ When did frictions 118 and 120 ([friction.md](friction.md)) enter upstream's mai
 with no error. Patch 0086 repairs friction 118, and patch 0087 friction 120.
 
 The bisect follows main's own line, the merges and commits upstream put there, and no side branch.
-`bisect.py` writes the tables from git, GitHub's release list and `bisect.json`; add a result there.
+`bisect_tables.py` writes the tables from git, GitHub's release list and `bisect.json`; add a result there.
 
 - **Good and bad come only from a run** whose control gave its right answer. "Won't build" is neither.
 - **Expected comes only from reading:** bad where the source holds the rule at fault
   (`let-result-escapes` for friction 118, `proof-case-alias` for friction 120), good where it does not.
 
-<!-- bisect.py: begin -->
+<!-- bisect_tables.py: begin -->
 Main's official line is `git rev-list --first-parent --reverse 970e0380b215898a9df1d48ad3dcf0a7a15a99ac`, read on 2026-12-24: 6,459 commits, 195 of them merges. A position counts from 1, the oldest.
 
 **Table 1. Every upstream tag.**
@@ -65,7 +65,7 @@ Main's official line is `git rev-list --first-parent --reverse 970e0380b215898a9
 
 - **friction 118:** newest good none, oldest bad 6450; 186 merges could have brought it in.
 - **friction 120:** newest good none, oldest bad 6450; 186 merges could have brought it in.
-<!-- bisect.py: end -->
+<!-- bisect_tables.py: end -->
 
 ## Next probes
 
