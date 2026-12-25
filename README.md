@@ -95,6 +95,12 @@ work, we expect that branch to land, and offer nothing that would compete with i
   its behaviour and speed are where Cinch succeeds or fails; nobody needs the Rust seed to
   be faster. A patch's speed is measured on Stage 3, and the seed's own speed is not a
   question we pursue. The seed still has to accept and refuse what Stage 3 does.
+- **A speed patch's evidence names each logic mistake it could make** (Pehr, 2026-12-25), and
+  for each one the proof that rules it out, or the test where no proof can reach. It ends with
+  what stays uncovered. A port's proofs are about its source: they cannot see a compiler patch
+  that turns right source into wrong code. So a patch that changes the code Cinch emits carries
+  its own argument that the new code means what the old did, and the ports' conformance suites
+  run with it and without it, on the same inputs, with the same answers.
 - **A speed gap that can be closed without weakening a proof is closed in the compiler,
   not in every program.** Where today's compiler is fast only when the author restructures
   code by hand (a branch per width so constant-argument clones fire, `if` in place of
