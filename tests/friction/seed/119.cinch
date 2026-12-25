@@ -1,0 +1,14 @@
+-- | Friction 119: Stage 3 accepts this and it exits 0; the Rust seed refuses line 11. Outside the
+-- numbered cases, which run.sh runs on Stage 3 and expects to be refused.
+import data/nat as nat
+
+cut: (0 <= pos, 0 <= len, pos + len <= n) => (n: I64) -> (pos: I64) -> (len: I64) -> I64
+cut n pos len = pos
+
+slice: I64 -> I64 -> I64 -> I64
+slice n pos len =
+  if 0 <= pos && 0 <= len && len <= n && nat/from-i64 pos <= nat/from-i64 n - nat/from-i64 len
+    then cut n pos len else -1
+
+main: Int
+main = if eq-i64 (slice 8 2 4) 2 then 0 else 1
