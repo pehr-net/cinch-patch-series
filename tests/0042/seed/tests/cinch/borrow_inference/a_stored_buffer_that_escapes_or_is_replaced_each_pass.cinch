@@ -1,0 +1,42 @@
+-- expect: run 0
+-- passes on base: it holds what a store must not change about ownership
+-- A function that stores into its `Bytes` argument and then returns it, or
+-- keeps it in a pair, still owns it. A loop that stores into its buffer and
+-- goes round with a new one frees each and stays a loop: 200,000 passes of
+-- 64 KiB would need 13 GB if it kept them.
+import data/bytes as bytes
+import data/nat (from-i64)
+
+put: Bytes -> I64 -> I64 -> Unit
+put b j v =
+  let n = len-i64 b in
+  if 0 <= j && 4 <= n then
+    (if from-i64 j <= from-i64 n - 4 then store-le32-at b j (wrapping-i64-to-u32 v) else ())
+  else ()
+
+word: Bytes -> I64 -> I64
+word b j =
+  let n = len-i64 b in
+  if 0 <= j && 4 <= n then
+    (if from-i64 j <= from-i64 n - 4 then u32-to-i64 (load-le32-at b j) else 0)
+  else 0
+
+stamped: Bytes -> I64 -> Bytes
+stamped b v = let _ = put b 0 v in b
+
+kept: Bytes -> I64 -> (Bytes, I64)
+kept b v = let _ = put b 4 v in (b, v)
+
+renewed: Bytes -> Nat -> I64 -> I64
+renewed b fuel acc =
+  let _ = put b 0 (wrapping-add-i64 acc 1) in
+  if fuel == 0 then word b 0 else renewed (bytes/new 65536) (fuel - 1) (word b 0)
+
+main: Int
+main =
+  let a = stamped (stamped (bytes/new 8) 5) 6 in
+  case kept a 7 of
+    (b, n) ->
+      if not (eq-i64 (word b 0) 6 && eq-i64 (word a 4) 7 && eq-i64 n 7) then 1
+      else if eq-i64 (renewed (bytes/new 8) 199999 0) 200000 then 0
+      else 2
