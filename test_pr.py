@@ -312,10 +312,10 @@ class SuitesAgainstTheBase(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_suites(self, suites, item, base='', step='suites'):
+    def run_suites(self, suites, item, base='', step='suites', seed='/plain/stage3/cinch'):
         (self.logs / 'item.txt').write_text(item)
         (self.logs / 'base.txt').write_text(base)
-        funcs = pr.SUITES_GATE.format(TREE=self.tree, LOGS=self.logs, WORK=self.work, SEED='/plain/stage3/cinch')
+        funcs = pr.SUITES_GATE.format(TREE=self.tree, LOGS=self.logs, WORK=self.work, SEED=seed)
         script = (f'G="git -C {self.tree}"\nBASE={self.base}\nSUITES="{suites}"\nSTO={self.tree}/build/stage-targets\n'
                   f'cd {self.tree}\n{funcs}{step}\n')
         env = {**os.environ, 'PATH': f'{self.bin}:{os.environ["PATH"]}', 'FAKE_ITEM': str(self.logs / 'item.txt'),
@@ -345,6 +345,19 @@ class SuitesAgainstTheBase(unittest.TestCase):
         done = self.run_suites('fresh', results(x=True, y=False))
         self.assertEqual(done.returncode, 1)
         self.assertIn('not on the base: y', done.stdout)
+        self.assertEqual(self.base_runs(), 0)
+
+    def test_a_base_result_another_check_is_making_is_waited_for_not_made_twice(self):
+        own = self.work / 'pr-base-suites' / f'{self.base}-own'
+        own.mkdir(parents=True)
+        other = subprocess.Popen(['flock', '-x', f'{own}/seed-ffi.fails.lock', 'sh', '-c',
+                                  f'echo up; sleep 1; echo a > {own}/seed-ffi.fails'], stdout=subprocess.PIPE)
+        other.stdout.readline()
+        done = self.run_suites('ffi', results(a=False, b=True), results(a=True, b=True))
+        other.communicate()
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn('failing on the base too: a', done.stdout)
+        self.assertIn('waiting for another check', done.stderr)
         self.assertEqual(self.base_runs(), 0)
 
     def test_the_base_runs_once_per_revision(self):
@@ -770,6 +783,114 @@ class LibraryArtifact(unittest.TestCase):
                     self.assertIn('${{LIBART:+--library-artifact $LIBART}}', line)
 
 
+class MergeGate(unittest.TestCase):
+    """The merge gate on a throwaway repository: an item on an old base, a main that moved on, and
+    upstream's ci/run.sh standing in for every quick step (cargo is a stub that passes)."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / 'logs').mkdir()
+        (self.root / 'bin').mkdir()
+        cargo = self.root / 'bin' / 'cargo'
+        cargo.write_text('#!/bin/sh\nexit 0\n')
+        cargo.chmod(0o755)
+        self.watch = self.root / 'watch'
+        self.watch.mkdir()
+        self.git(self.watch, 'init', '-q', '-b', 'main')
+        # The layout step refuses a compiler file over four lines.
+        self.commit(self.watch, {'ci/run.sh': '[ $1 != layout ] || [ $(wc -l < f) -le 4 ] || { echo "f: too long"; exit 1; }\n',
+                                 'f': 'a\nb\nc\n', 'g': 'g\n', 'pins/a.lock': '1\n',
+                                 'tooling/integration-train.sh': 'MAIN_ONLY_FILES=(\n  "pins/b.lock"\n  "pins/a.lock"\n)\n'})
+        self.git(self.root, 'clone', '-q', str(self.watch), 'item')
+        self.item = self.root / 'item'
+        self.git(self.item, 'checkout', '-q', '-b', 'pr/0001')
+
+    def git(self, where, *args):
+        return subprocess.run(['git', '-C', str(where), '-c', 'user.name=t', '-c', 'user.email=t@t', *args],
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, where, files):
+        for name, text in files.items():
+            (where / name).parent.mkdir(exist_ok=True)
+            (where / name).write_text(text)
+        self.git(where, 'add', '-A')
+        self.git(where, 'commit', '-q', '-m', 'c')
+        return self.git(where, 'rev-parse', 'HEAD')
+
+    def run_gate(self, newest=''):
+        script = (f'G=git; N=0001; BASE_MAIN=main; NEWEST={newest}\n'
+                  + pr.MERGE_GATE.format(TREE=self.item, WATCH=self.watch, LOGS=self.root / 'logs', BUNDLES=self.root / 'pr-bundles-lane') + 'merged\n')
+        env = {**os.environ, 'PATH': f'{self.root / "bin"}:{os.environ["PATH"]}', 'GIT_COMMITTER_NAME': 't',
+               'GIT_COMMITTER_EMAIL': 't@t', 'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t'}
+        return subprocess.run(['bash', '-c', script], capture_output=True, text=True, env=env, check=False)
+
+    def test_a_file_too_long_only_once_merged_fails_and_main_alone_passes(self):
+        self.commit(self.item, {'f': '1\na\nb\nc\n'})
+        self.assertEqual(self.run_gate().returncode, 0)
+        self.commit(self.watch, {'f': 'a\nb\nc\nd\n'})
+        done = self.run_gate()
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn('FAILED layout', done.stdout)
+        self.assertIn('f: too long', done.stdout)
+        self.assertIn('layout passes on upstream main alone', done.stdout)
+
+    def test_a_step_main_fails_by_itself_is_named_so(self):
+        self.commit(self.item, {'g': 'h\n'})
+        self.commit(self.watch, {'f': 'a\nb\nc\nd\ne\n'})
+        done = self.run_gate()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('layout FAILS on upstream main alone too', done.stdout)
+
+    def test_a_conflict_fails_and_names_the_file(self):
+        self.commit(self.item, {'f': 'x\n'})
+        self.commit(self.watch, {'f': 'y\n'})
+        done = self.run_gate()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('CONFLICT with upstream main in:\nf', done.stdout)
+
+    def test_a_newer_main_the_vm_lacks_fails_and_one_it_holds_is_used(self):
+        self.commit(self.item, {'g': 'h\n'})
+        done = self.run_gate('1' * 40)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('lacks upstream main', done.stdout)
+        self.git(self.watch, 'checkout', '-q', '-b', 'later')
+        newer = self.commit(self.watch, {'f': 'later\n'})
+        self.assertIn(newer[:7], self.run_gate(newer).stdout)
+
+    def test_a_main_only_file_fails_by_the_trains_own_list(self):
+        self.commit(self.item, {'pins/a.lock': '2\n'})
+        done = self.run_gate()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('MAIN-ONLY pins/a.lock', done.stdout)
+
+    def test_a_train_without_the_list_fails_rather_than_pass_everything(self):
+        self.commit(self.watch, {'tooling/integration-train.sh': 'other\n'})
+        self.commit(self.item, {'g': 'h\n'})
+        done = self.run_gate()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('no MAIN_ONLY_FILES', done.stdout)
+
+    def test_the_last_whole_check_is_set_against_main_as_it_is_now(self):
+        self.commit(self.item, {'f': '1\na\nb\nc\n'})
+        self.assertIn('last whole check: none on this VM', self.run_gate().stdout)
+        (self.root / 'pr-bundles-other').mkdir()
+        self.git(self.item, 'bundle', 'create', '-q', str(self.root / 'pr-bundles-other' / '0001.bundle'), 'main..pr/0001')
+        done = self.run_gate()
+        self.assertIn('the same change as this one\n  main has not moved since', done.stdout)
+        self.commit(self.watch, {'f': 'a\nb\nc2\n', 'g': 'i\n'})
+        done = self.run_gate()
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn('main has moved 1 commits since; files both changed: f\n', done.stdout)
+        self.commit(self.item, {'g2': 'x\n'})
+        self.assertIn('STALE: a different change', self.run_gate().stdout)
+
+    def test_the_check_runs_it_before_it_builds_and_the_merge_step_stops_there(self):
+        order = [pr.CHECK.index(x) for x in ('gate merge merged', 'if [ "$PHASE" = merge ]; then exit 0', '@TAKE@', 'gate bootstrap-check')]
+        self.assertEqual(order, sorted(order))
+
+
 class CacheWiring(unittest.TestCase):
     """Where a check takes the shared cache and sweeps it. The take and the sweep are the
     runner's (sandbox.CACHE_TAKE, CACHE_SWEEP, tested there under real flock); stand-ins here
@@ -794,14 +915,32 @@ class CacheWiring(unittest.TestCase):
     def rendered(self):
         return pr.with_cache(pr.CHECK, self.SANDBOX, self.STAGE3)
 
-    def test_a_failed_check_still_sweeps_before_its_outputs_go(self):
-        head = self.rendered().split('BASE=', 1)[0]
-        script = head.format(TREE=self.tree, CACHE=self.root / 'cache', CACHE_GB=6) + 'false\n'
-        done = subprocess.run(['bash', '-c', script], capture_output=True, text=True, check=False)
-        self.assertEqual(done.returncode, 1)
+    def end(self, body, keep=0, phase='both'):
+        """A check whose gates are `body`, run from its tree, beside what must outlive it."""
+        for name in ('cinch-pr-lane-base', 'cinch-pr-lane-base-target', 'cinch-pr-lane2', 'logs'):
+            (self.root / name).mkdir()
+        head = f'PHASE={phase}\nKEEP={keep}\n' + self.rendered().split('BASE=', 1)[0]
+        script = head.format(TREE=self.tree, INPUT=self.root / 'input', CACHE=self.root / 'cache', CACHE_GB=6)
+        done = subprocess.run(['bash', '-c', f'{script}cd {self.tree}\n{body}\n'], capture_output=True, text=True, check=False)
+        return done, sorted(p.name for p in self.root.iterdir())
+
+    def test_a_failed_check_still_sweeps_before_its_trees_go(self):
+        done, left = self.end('false')
+        self.assertEqual((done.returncode, done.stderr), (1, ''))
         self.assertIn(f'sweep {self.root}/cache cap 6', done.stdout)
         self.assertIn('gc ran, build outputs still there', done.stdout)
-        self.assertFalse((self.tree / 'build').exists())
+        self.assertEqual(left, ['cinch-pr-lane2', 'logs'])
+
+    def test_a_passed_check_leaves_no_tree(self):
+        done, left = self.end('true')
+        self.assertEqual((done.returncode, left), (0, ['cinch-pr-lane2', 'logs']))
+
+    def test_a_kept_check_and_a_finished_build_phase_leave_their_trees(self):
+        every = ['cinch-pr-lane', 'cinch-pr-lane-base', 'cinch-pr-lane-base-target', 'cinch-pr-lane2', 'logs']
+        self.assertEqual(self.end('false', keep=1)[1], every)
+        for name in every[1:]:
+            (self.root / name).rmdir()
+        self.assertEqual(self.end('KEEP=1', phase='build')[1], every)
 
     def test_the_cache_is_taken_before_the_disk_check_and_the_gates(self):
         text = self.rendered()
@@ -934,7 +1073,7 @@ class Phases(unittest.TestCase):
 
     def test_the_build_phase_keeps_its_tree_and_records_base_and_artifact(self):
         self.assertIn("printf '%s\\n%s\\n' \"$BASE\" \"$LIBART\" > $BUILT\n  KEEP=1", pr.CHECK)
-        self.assertIn('[ "$KEEP" = 1 ] || rm -rf', pr.CHECK)
+        self.assertIn('[ "$KEEP" = 1 ] || {{ cd /; rm -rf {TREE} ', pr.CHECK)
         self.assertIn('LIBART=$(sed -n 2p $BUILT)', pr.CHECK)
 
 

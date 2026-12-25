@@ -1054,6 +1054,7 @@ the hub for the next one rather than taking a gap.
     seed's `uses` check); held/effects-soundness.md, section c3.
     *On 078988572, 2026-12-24:* open. Rerun on cincha: the pure `prim` over the `[IO]` `uses`
     entry still compiles.
+    *Patch:* `stage3/0076` with its seed half `compiler/0076` refuses it on both compilers.
 
 88. **Two imported modules that export one short name are refused at the import line, used or
     not.** At `078988572` `data/bytes` and `data/bytes-builder` both export `len` and `new`, and

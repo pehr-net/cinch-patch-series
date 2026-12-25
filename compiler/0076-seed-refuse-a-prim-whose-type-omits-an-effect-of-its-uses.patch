@@ -1,0 +1,147 @@
+From b831de39d6ba93cd3b78b7ab12cf4cba135dceaf Mon Sep 17 00:00:00 2001
+From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 02:05:43 -0600
+Subject: [PATCH 2/2] seed: refuse a prim whose type omits an effect of its
+ uses
+
+The seed half of the Stage 3 change: `validate_prim_body` compares each
+`uses` entry's effect labels with the prim's own and refuses a label the
+prim does not declare, in the same words.
+
+Tests: `a_prim_declares_the_effects_of_its_uses` expects the refusal for
+a pure prim over an `[IO]` entry and checks the same prim once its type
+declares `[IO]`.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ seed/src/check_decls.rs                       | 30 ++++++++++++++++++-
+ ...rim_declares_the_effects_of_its_uses.cinch | 10 +++++++
+ ...m_declares_the_effects_of_its_uses_2.cinch |  9 ++++++
+ seed/tests/prim.rs                            | 16 ++++++++++
+ 4 files changed, 64 insertions(+), 1 deletion(-)
+ create mode 100644 seed/tests/cinch/prim/a_prim_declares_the_effects_of_its_uses.cinch
+ create mode 100644 seed/tests/cinch/prim/a_prim_declares_the_effects_of_its_uses_2.cinch
+
+diff --git a/seed/src/check_decls.rs b/seed/src/check_decls.rs
+index 826e1a7..3499e1b 100644
+--- a/seed/src/check_decls.rs
++++ b/seed/src/check_decls.rs
+@@ -25694,7 +25694,7 @@ impl Checker {
+             };
+             for (body_idx, b) in p.bodies.iter().enumerate() {
+                 let (validation, uses, mut guard_memory_free) =
+-                    self.validate_prim_body(&module, &p, b, &arg_tys, &res_ty, pure)?;
++                    self.validate_prim_body(&module, &p, b, &arg_tys, &res_ty, pure, &s.ty)?;
+                 // The clauses are a conjunction, so every clause of
+                 // one body contributes an atom to the one condition.
+                 let mut conjunction = WhenCond::default();
+@@ -28978,6 +28978,7 @@ impl Checker {
+         arg_tys: &[Ty],
+         res_ty: &Ty,
+         pure: bool,
++        prim_ty: &Ty,
+     ) -> Result<(String, Vec<crate::core::PrimUseContract>, bool)> {
+         let family = b.family.text.as_str();
+         match family {
+@@ -29012,6 +29013,18 @@ impl Checker {
+                     "a `uses` entry is a foreign binding contract: monomorphic and unconstrained (foreign function interface specification section 2)",
+                 ));
+             }
++            // A call through `uses` performs the effects its entry
++            // declares, so the prim's own type must declare each of them.
++            let own = arrow_label_heads(prim_ty);
++            if let Some(label) = arrow_label_heads(&us.ty).into_iter().find(|l| !own.contains(l)) {
++                return Err(Error::at(
++                    u.span,
++                    format!(
++                        "prim `{}` calls `{}` through `uses` with effect `{}`, which its own type does not declare",
++                        p.name.text, u.name.text, label
++                    ),
++                ));
++            }
+             if u.name.text.starts_with("cinch.prim.")
+                 || u.name.text.starts_with("cinch.runtime.")
+             {
+@@ -52829,6 +52842,21 @@ fn prim_use_void() -> crate::interface::ForeignParam {
+ /// The declared effect row of a `prim` type is the body's entire
+ /// permitted effect (section 4's determinism of effects): anything the
+ /// fragment performs beyond pure computation must be visible in it.
++/// The heads of the effect labels on every arrow of a type.
++fn arrow_label_heads(ty: &Ty) -> Vec<crate::intern::Interned> {
++    let mut heads = Vec::new();
++    let mut cur = ty;
++    loop {
++        match cur {
++            Ty::Fun(_, _, e, b) | Ty::Pi { eff: e, cod: b, .. } => {
++                heads.extend(e.labels.iter().map(|l| l.head));
++                cur = b;
++            }
++            _ => return heads,
++        }
++    }
++}
++
+ fn prim_effectful(ty: &Ty) -> bool {
+     let mut cur = ty;
+     loop {
+diff --git a/seed/tests/cinch/prim/a_prim_declares_the_effects_of_its_uses.cinch b/seed/tests/cinch/prim/a_prim_declares_the_effects_of_its_uses.cinch
+new file mode 100644
+index 0000000..0e14c26
+--- /dev/null
++++ b/seed/tests/cinch/prim/a_prim_declares_the_effects_of_its_uses.cinch
+@@ -0,0 +1,10 @@
++-- A call through `uses` performs the effects its entry declares, so a
++-- prim whose own type is pure cannot call an `[IO]` entry.
++prim ticks: I64 -> I64
++  unsafe llvm {
++    %r = call i64 @clock_ticks(i64 %0)
++    ret i64 %r
++  } uses (clock_ticks: I64 -> [IO] I64)
++
++main: Int
++main = 0
+diff --git a/seed/tests/cinch/prim/a_prim_declares_the_effects_of_its_uses_2.cinch b/seed/tests/cinch/prim/a_prim_declares_the_effects_of_its_uses_2.cinch
+new file mode 100644
+index 0000000..8513f35
+--- /dev/null
++++ b/seed/tests/cinch/prim/a_prim_declares_the_effects_of_its_uses_2.cinch
+@@ -0,0 +1,9 @@
++-- The same call is accepted once the prim's own type declares `[IO]`.
++prim ticks: I64 -> [IO] I64
++  unsafe llvm {
++    %r = call i64 @clock_ticks(i64 %0)
++    ret i64 %r
++  } uses (clock_ticks: I64 -> [IO] I64)
++
++main: Int
++main = 0
+diff --git a/seed/tests/prim.rs b/seed/tests/prim.rs
+index d6c880d..0d59ab6 100644
+--- a/seed/tests/prim.rs
++++ b/seed/tests/prim.rs
+@@ -187,6 +187,22 @@ fn uses_entries_state_a_machine_abi() {
+     );
+ }
+ 
++#[test]
++fn a_prim_declares_the_effects_of_its_uses() {
++    // A call through `uses` performs the effects its entry declares, so the
++    // prim's own type has to declare them too, or a pure type would hide
++    // them from every caller.
++    expect_err(
++        "uses-effect",
++        common::cinch_corpus::source("prim", "a_prim_declares_the_effects_of_its_uses"),
++        "through `uses` with effect",
++    );
++    let declared = common::cinch_corpus::source("prim", "a_prim_declares_the_effects_of_its_uses_2");
++    if let Err(e) = common::source_frontend::check_sources(declared, "uses-effect-declared") {
++        panic!("a prim declaring its uses' effect should check: {e}");
++    }
++}
++
+ // --------------------------------------------- containment validation
+ 
+ #[test]
+-- 
+2.53.0
+

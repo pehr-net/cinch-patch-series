@@ -1,0 +1,75 @@
+From 0ea7029ff303880bf27babbc56214d2bfb1ac9dd Mon Sep 17 00:00:00 2001
+From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 02:45:49 -0600
+Subject: [PATCH] Refuse a prim whose type omits an effect of its uses
+
+A `prim` with an `unsafe` body may call a foreign function named in its
+`uses` clause, and the call is trusted to have the effect row that entry
+declares. Nothing compared that row with the prim's own, so a declared
+effect disappeared at the prim's type: `uses (clock_ticks: I64 -> [IO]
+I64)` under `prim ticks: I64 -> I64` compiled, and every caller saw a
+pure function.
+
+A prim's type must now declare every effect label of its `uses` entries.
+A declaration that does not is refused, naming the entry and the label.
+The rule matches the one a memory intrinsic already follows, which needs
+a non-pure row on the prim that calls it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ compiler/cinch/foreign.cinch | 32 ++++++++++++++++++++++++++++++++
+ 1 file changed, 32 insertions(+)
+
+diff --git a/compiler/cinch/foreign.cinch b/compiler/cinch/foreign.cinch
+index d3c07f0..969eb06 100644
+--- a/compiler/cinch/foreign.cinch
++++ b/compiler/cinch/foreign.cinch
+@@ -342,6 +342,36 @@ check-prim-use-contract-for word-bits entry = case entry of
+     else case primitive-use-parameters-for word-bits (scheme-body scheme) [] of
+       Err error -> Err error
+       Ok (params, result) -> Ok (PrimUseContract sym params result)
++-- The effect labels on every arrow of a type, by name.
++#[diverges]
++arrow-label-names: UType -> list/List String
++arrow-label-names ty = case refinement-view ty of
++  UFunEff domain row result -> row-label-names row <> arrow-label-names result
++  UPi id name domain row result -> row-label-names row <> arrow-label-names result
++  UFun domain result -> arrow-label-names result
++  other -> []
++row-label-names: UType -> list/List String
++row-label-names row = case row of
++  URow labels -> label-names labels
++  other -> []
++label-names: UType -> list/List String
++label-names labels = case labels of
++  UArg label rest -> (case head-name label of Some name -> name : label-names rest; None -> label-names rest)
++  other -> []
++-- A call through `uses` performs the effects its entry declares, so the prim's own type must
++-- declare each of them. The refusal for the first label it does not, or "" when it declares all.
++uses-effect-error: String -> list/List String -> list/List (list/List (String, Scheme)) -> String
++uses-effect-error owner declared body-uses = case body-uses of
++  [] -> ""
++  entries : rest ->
++    let found = uses-entries-effect-error owner declared entries in
++    if string/length found /= 0 then found else uses-effect-error owner declared rest
++uses-entries-effect-error: String -> list/List String -> list/List (String, Scheme) -> String
++uses-entries-effect-error owner declared entries = case entries of
++  [] -> ""
++  (sym, scheme) : rest -> case find (\label -> bool/not (elem label declared)) (arrow-label-names (scheme-body scheme)) of
++    Some label -> concat-all ["prim `", owner, "` calls `", sym, "` through `uses` with effect `", label, "`, which its own type does not declare"]
++    None -> uses-entries-effect-error owner declared rest
+ check-prim-uses-for: Nat -> list/List (String, Scheme) -> Result String (list/List PrimUseContract)
+ check-prim-uses-for word-bits entries = case entries of
+   [] -> Ok []
+@@ -1074,6 +1104,8 @@ primitive-plan requested-profile word-bits name scheme spec-opt bodies body-uses
+   case (export-global name, primitive-layout-for word-bits scheme) of
+     (Ok symbol, Ok (arguments, result)) -> let arity = length-nat arguments in
+       let pure = pure-primitive-arrows (scheme-body scheme) in
++      let uncovered = uses-effect-error name (arrow-label-names (scheme-body scheme)) body-uses in
++      if string/length uncovered /= 0 then Err uncovered else
+       let ptr-sized = case result.parameter-type of UCon rname KType -> elem rname ["Usize", "Isize"]; other -> False in
+       let fb-bits = effective-fallback-word-bits word-bits bodies in
+       let vector-context = VectorContainmentContext name symbol (primitive-identity symbol (primitive-body-text bodies)) 0
+-- 
+2.53.0
+
