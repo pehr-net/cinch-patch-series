@@ -1,6 +1,7 @@
 """Which patches pr.py takes for an item: `python3 -m unittest test_pr` from this checkout."""
 import io
 import json
+import fcntl
 import os
 import shutil
 import subprocess
@@ -119,6 +120,42 @@ class BaseCompiler(unittest.TestCase):
             got = json.loads(Path(tmp, '0071.json').read_text())
         self.assertEqual((got['item'], got['base'], got['compiler']), ('0071', self.BASE, '/c/tree/cinch'))
         self.assertEqual((got['commit'], got['compiler_commit']), ('pr/0071', 'pcommit'))
+
+
+class Forget(unittest.TestCase):
+    """The script that removes one record of a base, run here."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.own = Path(self.tmp.name) / 'pr-base-suites' / ('a' * 40 + '-own')
+        self.own.mkdir(parents=True)
+        for name in ('seed-corpus.failed', 'stage3@aaaaaaaaa-corpus.failed'):
+            (self.own / name).write_text('a/one.cinch\n')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def forget(self, record):
+        script = 'set -eu\n' + pr.FORGET.format(WORK=self.tmp.name, BASE='a' * 40, RECORD=record)
+        return subprocess.run(['bash', '-c', script], capture_output=True, text=True, check=False)
+
+    def test_the_record_named_goes_and_no_other(self):
+        done = self.forget('seed-corpus.failed')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertRegex(done.stdout, r'which listed 1:\na/one.cinch')
+        self.assertEqual([p.name for p in self.own.glob('*.failed')], ['stage3@aaaaaaaaa-corpus.failed'])
+
+    def test_a_record_being_made_or_not_there_is_refused(self):
+        with (self.own / 'seed-corpus.failed.lock').open('w') as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            self.assertEqual(self.forget('seed-corpus.failed').returncode, 1)
+        self.assertTrue((self.own / 'seed-corpus.failed').exists())
+        self.assertIn('it has:', self.forget('seed-ffi.fails').stdout)
+
+    def test_only_a_record_of_a_full_commit_can_be_named(self):
+        for record, base in [('../x', 'a' * 40), ('wide', 'a' * 40), ('seed-corpus.failed.lock', 'a' * 40), ('seed-corpus.failed', 'aaaa')]:
+            with self.subTest(record), self.assertRaises(SystemExit):
+                pr.forget('vm', record, base)
 
 
 class CheckLine(unittest.TestCase):
@@ -330,8 +367,8 @@ class SuitesAgainstTheBase(unittest.TestCase):
         self.tmp.cleanup()
 
     def run_suites(self, suites, item, base='', step='suites', seed='/plain/stage3/cinch'):
-        (self.logs / 'item.txt').write_text(item)
-        (self.logs / 'base.txt').write_text(base)
+        (self.logs / 'item.txt').write_text(item, errors='surrogateescape')
+        (self.logs / 'base.txt').write_text(base, errors='surrogateescape')
         funcs = pr.SUITES_GATE.format(TREE=self.tree, LOGS=self.logs, WORK=self.work, SEED=seed)
         script = (f'G="git -C {self.tree}"\nBASE={self.base}\nSUITES="{suites}"\nSTO={self.tree}/build/stage-targets\n'
                   f'cd {self.tree}\n{funcs}{step}\n')
@@ -403,7 +440,7 @@ class SuitesAgainstTheBase(unittest.TestCase):
 
     def judge_corpus(self, kind, item, base=''):
         log = self.logs / f'corpus-{kind}-all.log'
-        log.write_text(item)
+        log.write_text(item, errors='surrogateescape')
         return self.run_suites('', item, base, step=f'judge_corpus {kind} {log}')
 
     def test_corpus_cases_failing_on_the_base_too_pass_and_are_counted(self):
@@ -449,6 +486,47 @@ class SuitesAgainstTheBase(unittest.TestCase):
         done = self.judge_corpus('stage3', log)
         self.assertEqual(done.returncode, 0, done.stdout)
         self.assertIn('every case held', done.stdout)
+
+    def base_records(self):
+        return sorted(p.name for p in (self.work / 'pr-base-suites').glob('*/*') if not p.name.endswith('.lock'))
+
+    def test_a_log_with_bytes_that_are_no_text_is_read_as_text(self):
+        """A test may print a NUL or any other byte, for which grep calls the log binary and names nothing."""
+        for odd in ('\0', '\udcff\udcfe'):
+            with self.subTest(odd):
+                both = odd + '\n' + corpus(9, 'a/one.cinch', 'b/two.cinch')
+                done = self.judge_corpus('seed', both, both)
+                self.assertEqual(done.returncode, 0, done.stdout)
+                self.assertIn('2 cases failing on the base too', done.stdout)
+                done = self.run_suites('ffi', odd + '\n' + results(a=False), odd + '\n' + results(a=True))
+                self.assertEqual(done.returncode, 1, done.stdout)
+                self.assertIn('not on the base: a', done.stdout)
+                shutil.rmtree(self.work / 'pr-base-suites')
+
+    def test_no_record_is_made_of_a_base_run_that_does_not_name_its_failures(self):
+        mute = '31 of 4000 corpus cases failed:\ntest corpus_cases_hold ... FAILED\ntest result: FAILED. 0 passed; 1 failed\n'
+        done = self.judge_corpus('seed', corpus(4000, 'a/one.cinch'), mute)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('no record is made of the base', done.stdout)
+        [log] = self.base_records()
+        self.assertRegex(log, r'^seed-corpus[.]failed[.]\w+[.]log$')
+        self.assertEqual((self.work / 'pr-base-suites' / f'{self.base}-own' / log).read_text(), mute)
+
+    def test_a_suite_that_counts_a_failure_it_does_not_name_fails_and_makes_no_record(self):
+        mute = 'test a ... noise\nFAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored\n'
+        done = self.run_suites('ffi', mute)
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn('counts 1 failing tests and does not name them all', done.stdout)
+        done = self.run_suites('ffi', results(a=False), mute)
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertEqual([x for x in self.base_records() if x.endswith('.fails')], [])
+
+    def test_two_checks_never_share_a_file(self):
+        """Every unit's shell may have the process id 1, so no name rests on it."""
+        gates = pr.SUITES_GATE + pr.NEW_TESTS_GATE
+        self.assertNotIn('$' * 2, gates)
+        got = self.run_suites('', '', step=f'own {self.work}/x; own {self.work}/x').stdout.split()
+        self.assertEqual(len(set(got)), 2)
 
     def test_a_corpus_that_did_not_run_fails(self):
         done = self.judge_corpus('seed', 'error: could not compile `cinch`\n')

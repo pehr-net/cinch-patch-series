@@ -26,7 +26,7 @@ What `pr.py` asks of a runner, so that you can write one for your own machines:
 - r4. **The phases**: `--phase build` needs a machine's build capacity (`--jobs N` of it) and keeps
   the tree; `--phase test` runs the remaining gates on that tree and removes it. Together they are
   the whole check, so a runner can build several items at once and test each as it is ready. A
-  check that ends leaves its logs, bundle and base results; `--keep` leaves its trees too.
+  check that ends leaves its logs, bundle and base results (one made wrong goes with `pr.py forget RECORD --base COMMIT`); `--keep` leaves its trees too.
 - r6. **The wide gate** (`wide.py`): every upstream `seed/tests` suite with the item applied, on the
   seed and on Stage 3, judged against plain upstream test by test and corpus case by case. An item
   that changes `compiler/` or `seed/src` can break a suite it never touches, so its check says a

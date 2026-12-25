@@ -272,25 +272,31 @@ SUITES_GATE = """BASES={WORK}/pr-base-suites
 rec() {{
   if [ "$1" = stage3 ]; then echo "stage3@$($G rev-parse "$PIN^{{commit}}" | cut -c1-9)"; else echo $1; fi
 }}
+# Every grep of a log takes it as text (-a): a test may print any byte, and grep names nothing in a
+# file it takes for binary.
 failed_cases() {{
-  grep -oE '^[^/ :]+/[^ :]+[.]cinch: ' "$1" | sed 's/: $//' | LC_ALL=C sort -u
+  grep -aoE '^[^/ :]+/[^ :]+[.]cinch: ' "$1" | sed 's/: $//' | LC_ALL=C sort -u
 }}
 failed_tests() {{
-  {{ grep -E '^test .+ \\.\\.\\. FAILED$' "$1" | sed -E 's/^test (.+) \\.\\.\\. FAILED$/\\1/' || true
+  {{ grep -aE '^test .+ \\.\\.\\. FAILED$' "$1" | sed -E 's/^test (.+) \\.\\.\\. FAILED$/\\1/' || true
     failed_cases "$1"; }} | LC_ALL=C sort -u
 }}
-# unnamed LOG: says so, and holds, when the corpus test counts more failing cases than it names, or
-# fails counting none.
+# unnamed LOG: says so, and holds, when the run counts more failures than it names: tests, or the
+# corpus test's cases, or that test fails counting none.
 unnamed() {{
-  local said
+  local said counted
+  counted=$(sed -nE 's/^test result: FAILED[.] .* ([0-9]+) failed.*/\\1/p' $1 | awk '{{ n += $1 }} END {{ print n + 0 }}')
+  if [ "$(grep -acE '^test .+ \\.\\.\\. FAILED$' $1)" -lt $counted ]; then
+    tail -n 40 $1; echo "the run counts $counted failing tests and does not name them all"; return 0
+  fi
   said=$(sed -nE 's/^([0-9]+) of [0-9]+ corpus cases failed.*/\\1/p' $1 | head -n 1)
   if [ "$(failed_cases $1 | wc -l)" -lt "${{said:-0}}" ] \\
-    || {{ [ -z "$said" ] && grep -qE '^( +|test )corpus_cases_hold_under_the_selected_frontend( [.]{{3}} FAILED)?$' $1; }}; then
+    || {{ [ -z "$said" ] && grep -aqE '^( +|test )corpus_cases_hold_under_the_selected_frontend( [.]{{3}} FAILED)?$' $1; }}; then
     tail -n 40 $1; echo "the corpus failed otherwise than by the cases it lists"
   else return 1; fi
 }}
 ran() {{
-  [ -f "$1" ] && grep -q '^test result: ' "$1"
+  [ -f "$1" ] && grep -aq '^test result: ' "$1"
 }}
 # once FILE: holds when a base result FILE is there, else takes its lock, waiting for another check
 # that is making it, and looks again; the caller then makes it, in a subshell whose end frees the lock.
@@ -301,6 +307,20 @@ once() {{
   exec {{lock}}>>$1.lock
   flock -n $lock || {{ echo "waiting for another check making $1" >&2; flock $lock; }}
   [ -f $1 ]
+}}
+# own FILE: a new file beside FILE, N, of this check's alone, since every unit's shell may have one
+# process id; the base's run is logged to N.log and the record written to N.
+own() {{
+  local n
+  n=$(mktemp $1.XXXXXX) && chmod 644 $n && echo $n
+}}
+# keep N FILE: the record N becomes FILE and its log goes. A run that counts failures it does not name
+# makes no record, and its log is left.
+keep() {{
+  if [ -f $1.log ] && unnamed $1.log; then
+    echo "so no record is made of the base: $1.log"; rm -f $1; return 1
+  fi
+  mv $1 $2 && rm -f $1.log
 }}
 # base_tree: the base's worktree, holding a copy of the pinned library its compiler was built with.
 # Upstream keeps that library under a key of all its inputs and uses one only when its files match
@@ -330,14 +350,15 @@ base_failed() (
   once $f && return 0
   find $BASES -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {{}} + 2>/dev/null || true
   if ! $G cat-file -e "$BASE:seed/tests/$2.rs" 2>/dev/null; then
-    : > $f.$$ && mv $f.$$ $f && return 0
+    n=$(own $f) && keep $n $f; return
   fi
   base_tree
-  base_run_$1 $2 $f.$$.log
-  if ! ran $f.$$.log; then
-    echo "suite $2 did not run on the base ($1); last lines:"; tail -n 20 $f.$$.log; rm -f $f.$$.log; return 1
+  n=$(own $f)
+  base_run_$1 $2 $n.log
+  if ! ran $n.log; then
+    echo "suite $2 did not run on the base ($1); last lines:"; tail -n 20 $n.log; rm -f $n $n.log; return 1
   fi
-  failed_tests $f.$$.log > $f.$$ && mv $f.$$ $f && rm -f $f.$$.log
+  failed_tests $n.log > $n && keep $n $f
 )
 judge() {{
   if ! ran $3; then
@@ -352,7 +373,7 @@ judge() {{
     [ -z "$both" ] || echo "suite $2 ($1): failing on the base too: $both"
     if [ -n "$new" ]; then echo "suite $2 ($1): failing with the item, not on the base: $new"; return 1; fi
   fi
-  echo "suite $2 ($1): $(grep -c '^test .* \\.\\.\\. ok$' $3) passed"
+  echo "suite $2 ($1): $(grep -ac '^test .* \\.\\.\\. ok$' $3) passed"
 }}
 # The whole corpus is judged as a suite is, by case: cinch_corpus' full run fails once, listing
 # each failing case as `suite/case.cinch: outcome`, and the cases failing with the item that
@@ -366,11 +387,12 @@ base_corpus_failed() (
   once $f && return 0
   find $BASES -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {{}} + 2>/dev/null || true
   base_tree
-  base_run_$1 cinch_corpus $f.$$.log
-  if ! ran $f.$$.log; then
-    echo "the corpus did not run on the base ($1); last lines:"; tail -n 20 $f.$$.log; rm -f $f.$$.log; return 1
+  n=$(own $f)
+  base_run_$1 cinch_corpus $n.log
+  if ! ran $n.log; then
+    echo "the corpus did not run on the base ($1); last lines:"; tail -n 20 $n.log; rm -f $n $n.log; return 1
   fi
-  failed_cases $f.$$.log > $f.$$ && mv $f.$$ $f && rm -f $f.$$.log
+  failed_cases $n.log > $n && keep $n $f
 )
 judge_corpus() {{
   if ! ran $2; then
@@ -387,7 +409,7 @@ judge_corpus() {{
     [ "$both" = 0 ] || echo "corpus ($1): $both cases failing on the base too ($BASES/$BASE-own/$(rec $1)-corpus.failed)"
     if [ -n "$new" ]; then echo "corpus ($1): failing with the item, not on the base: $new"; return 1; fi
   fi
-  echo "corpus ($1): $(grep -oE '[0-9]+ of [0-9]+ corpus cases failed' $2 | head -n 1 || true)$([ -s $2.failed ] || echo 'every case held')"
+  echo "corpus ($1): $(grep -aoE '[0-9]+ of [0-9]+ corpus cases failed' $2 | head -n 1 || true)$([ -s $2.failed ] || echo 'every case held')"
 }}
 suites() {{
   for t in $SUITES; do
@@ -458,49 +480,51 @@ base_with_tests() {{
   done
 }}
 case_on_base() (
-  local f out v
+  local f out v n
   f=$BASES/$BASE-own/new-$(rec $1)-$(sha256sum $2 | cut -c1-16)
   if ! once $f; then
-    out={TREE}-base/build/stage-targets
+    n=$(own $f) out={TREE}-base/build/stage-targets
     if [ "$1" = seed ]; then
       CARGO_TARGET_DIR={TREE}-base-target CINCH_CORPUS_CASE={TREE}-base/$2 cargo test --offline \\
         --manifest-path {TREE}-base/seed/Cargo.toml --test cinch_corpus -- --exact one_corpus_case --ignored \\
-        --nocapture --test-threads=1 > $f.$$.log 2>&1 && v=pass || v=fail
+        --nocapture --test-threads=1 > $n.log 2>&1 && v=pass || v=fail
     else
       rm -rf $out
       (cd {TREE}-base && CINCH_CORPUS_CASE={TREE}-base/$2 tooling/run-stage-targets.sh --allow-dirty --stage 3 \\
         --out $out --jobs 3 --compiler {SEED} --cargo-target {TREE}-base-target --filter one_corpus_case cinch_corpus) \\
-        > $f.$$.log 2>&1 && v=pass || v=fail
-      [ -f $out/cinch_corpus.log ] && cat $out/cinch_corpus.log >> $f.$$.log
+        > $n.log 2>&1 && v=pass || v=fail
+      [ -f $out/cinch_corpus.log ] && cat $out/cinch_corpus.log >> $n.log
     fi
-    if ! grep -q '^test result: ' $f.$$.log && ! grep -q 'could not compile' $f.$$.log; then
-      echo "case $2 did not run on the base ($1); last lines:"; tail -n 20 $f.$$.log; rm -f $f.$$.log; return 1
+    if ! grep -aq '^test result: ' $n.log && ! grep -aq 'could not compile' $n.log; then
+      echo "case $2 did not run on the base ($1); last lines:"; tail -n 20 $n.log; rm -f $n $n.log; return 1
     fi
-    echo $v > $f.$$ && mv $f.$$ $f && rm -f $f.$$.log
+    echo $v > $n && mv $n $f && rm -f $n.log
   fi
   cat $f
 )
 suite_on_base() (
-  local f
+  local f n
   f=$BASES/$BASE-own/new-$(rec $1)-$2-$($G diff $BASE -- seed/tests | sha256sum | cut -c1-16)
   if ! once $f; then
-    base_run_$1 $2 $f.$$.log
-    if ran $f.$$.log; then failed_tests $f.$$.log > $f.$$
-    elif grep -q 'could not compile' $f.$$.log; then echo unbuilt > $f.$$
-    else echo "suite $2 did not run on the base ($1); last lines:"; tail -n 20 $f.$$.log; rm -f $f.$$.log; return 1; fi
-    mv $f.$$ $f && rm -f $f.$$.log
+    n=$(own $f)
+    base_run_$1 $2 $n.log
+    if ran $n.log; then failed_tests $n.log > $n
+    elif grep -aq 'could not compile' $n.log; then echo unbuilt > $n
+    else echo "suite $2 did not run on the base ($1); last lines:"; tail -n 20 $n.log; rm -f $n $n.log; return 1; fi
+    keep $n $f || return 1
   fi
 )
 crate_on_base() (
-  local f
+  local f n
   f=$BASES/$BASE-own/new-crate-$(echo $1 | tr / _)-$2-$($G diff $BASE -- $1/tests | sha256sum | cut -c1-16)
   if ! once $f; then
+    n=$(own $f)
     CARGO_TARGET_DIR={TREE}-base-target/crates cargo test --offline --release \
-      --manifest-path {TREE}-base/$1/Cargo.toml --test $2 > $f.$$.log 2>&1 || true
-    if ran $f.$$.log; then failed_tests $f.$$.log > $f.$$
-    elif grep -q 'could not compile' $f.$$.log; then echo unbuilt > $f.$$
-    else echo "crate test $1/tests/$2.rs did not run on the base; last lines:"; tail -n 20 $f.$$.log; rm -f $f.$$.log; return 1; fi
-    mv $f.$$ $f && rm -f $f.$$.log
+      --manifest-path {TREE}-base/$1/Cargo.toml --test $2 > $n.log 2>&1 || true
+    if ran $n.log; then failed_tests $n.log > $n
+    elif grep -aq 'could not compile' $n.log; then echo unbuilt > $n
+    else echo "crate test $1/tests/$2.rs did not run on the base; last lines:"; tail -n 20 $n.log; rm -f $n $n.log; return 1; fi
+    keep $n $f >&2 || return 1
   fi
   cat $f
 )
@@ -509,6 +533,7 @@ crate_with_item() {{
   CARGO_TARGET_DIR={TREE}/seed/target/crates cargo test --offline --release --manifest-path $1/Cargo.toml \
     --test $2 > $log 2>&1 || true
   if ! ran $log; then tail -n 20 $log; echo "crate test $1/tests/$2.rs did not run with the item"; return 1; fi
+  if unnamed $log; then echo "crate test $1/tests/$2.rs, with the item"; return 1; fi
   if [ -n "$(failed_tests $log)" ]; then
     echo "crate test $1/tests/$2.rs: failing with the item: $(failed_tests $log | tr '\n' ' ')"; return 1
   fi
@@ -787,9 +812,9 @@ corpus() {{
 }}
 """ + SUITES_GATE + NEW_TESTS_GATE + """CRATES=$(crate_tests)
 gate corpus-seed corpus
-grep -h "^corpus " {LOGS}/corpus-seed.log || true
+grep -ah "^corpus " {LOGS}/corpus-seed.log || true
 [ -z "$SUITES" ] || gate suites-seed suites
-[ -z "$SUITES" ] || grep -h "failing on the base too" {LOGS}/suites-seed.log || true
+[ -z "$SUITES" ] || grep -ah "failing on the base too" {LOGS}/suites-seed.log || true
 STO={TREE}/build/stage-targets
 corpus3() {{
   rm -rf $STO {LOGS}/corpus-stage3-all.log*
@@ -798,7 +823,7 @@ corpus3() {{
   judge_corpus stage3 {LOGS}/corpus-stage3-all.log
 }}
 gate corpus-stage3 corpus3
-grep -h "^corpus " {LOGS}/corpus-stage3.log || true
+grep -ah "^corpus " {LOGS}/corpus-stage3.log || true
 # The series' refusal corpus (refuse/): each case this item's build can be held to, through
 # the same runner, measuring the item's commit with the one copied case beside it. A case naming
 # another item on its `-- needs:` line waits for that item.
@@ -817,7 +842,7 @@ refuse3() {{
 }}
 [ -d {INPUT}/refuse ] && gate refuse-stage3 refuse3
 [ -z "$SUITES" ] || gate suites-stage3 suites3
-[ -z "$SUITES" ] || grep -h "failing on the base too" {LOGS}/suites-stage3.log || true
+[ -z "$SUITES" ] || grep -ah "failing on the base too" {LOGS}/suites-stage3.log || true
 [ -z "$CASES$SUITES$CRATES" ] || gate new-tests-fail-on-base new_tests
 [ -z "$CASES$SUITES$CRATES" ] || grep -h "^new test \\|^crate test " {LOGS}/new-tests-fail-on-base.log || true
 [ "$LIB" = 1 ] && gate seed-lib cargo test --offline --release --manifest-path seed/Cargo.toml --lib
@@ -998,15 +1023,39 @@ def only_reasons_differ(repo, checked, taken):
         print('  ' + line)
 
 
+# One record of a base, made wrong: said, then removed under the lock its maker takes, so the next check
+# that wants it makes it again.
+FORGET = """cd {WORK}/pr-base-suites/{BASE}-own
+[ -f {RECORD} ] || {{ echo "{BASE}-own has no record {RECORD}; it has:"; ls; exit 1; }}
+exec 7>>{RECORD}.lock
+flock -n 7 || {{ echo "{RECORD}: a check is making or reading it; wait for that to end"; exit 1; }}
+echo "removed {RECORD} of $(date -r {RECORD} '+%Y-%m-%d %H:%M'), which listed $(wc -l < {RECORD}):"; head -n 5 {RECORD}
+rm -f {RECORD}
+"""
+
+
+def forget(stack, record, base):
+    """Removes the record `record` of the base `base`, a full commit; a status."""
+    if not re.fullmatch(r'(seed|stage3|new)[\w@.-]*', record) or record.endswith('.lock'):
+        sys.exit(f'{record}: not the name of a base record, such as seed-corpus.failed')
+    if not re.fullmatch(r'[0-9a-f]{40}', base):
+        sys.exit('forget takes --base with the full commit whose record is wrong')
+    script = 'set -eu\n' + FORGET.format(WORK=sandbox.WORK, BASE=base, RECORD=record)
+    line = sandbox.unit(sandbox.BUILD, script, owned=True, slot=False)
+    return hosts.ssh(stack, 'sudo bash -c ' + shlex.quote(line)).returncode
+
+
 def main():
     runner()
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    ap.add_argument('step', choices=('check', 'merge', 'take', 'base'),
+    ap.add_argument('step', choices=('check', 'merge', 'take', 'base', 'forget'),
                     help='check writes work/cinch-pr-LANE and a bundle on the VM; merge runs its first gate alone, in a '
                          'minute or two, keeping nothing: the item merged with the newest upstream main fetched, through '
                          "upstream's own quick steps; take fetches it here; base makes the "
-                         "wide gate's results of plain upstream on one side, once per base revision")
-    ap.add_argument('n', help='the item number, as in the patch file names (0013); for base, seed or stage3')
+                         "wide gate's results of plain upstream on one side, once per base revision; forget removes one record of plain upstream on the VM, named "
+                         "as its file, that was made wrong (--base, the full commit)")
+    ap.add_argument('n', help='the item number, as in the patch file names (0013); for base, seed or stage3; '
+                    'for forget, the record')
     ap.add_argument('--lib', action='store_true', help="check: also run the seed's cargo test --lib, in release")
     ap.add_argument('--branch', metavar='REF',
                     help="check: the fork copy's REF as it stands, in place of the item's patches")
@@ -1034,6 +1083,8 @@ def main():
     args = ap.parse_args()
     if args.step == 'base' and args.n not in ('seed', 'stage3'):
         sys.exit('base takes a side: seed or stage3')
+    if args.step == 'forget':
+        return forget(hosts.pick(args.stack), args.n, args.base)
     n = args.n if args.step == 'base' else 'd' + args.n[1:].zfill(4) if args.n.startswith('d') else args.n.zfill(4)
     stack = hosts.pick(args.stack)
     if args.step == 'merge':
@@ -1107,4 +1158,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())
