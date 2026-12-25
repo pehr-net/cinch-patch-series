@@ -22,6 +22,7 @@
     "ac8271558": "the first record of matching Stage 2 and Stage 3",
     "8ee1443b3": "the merge before friction 120's suspect",
     "bdda395ce": "friction 120's suspect: brings in 1984b0ba7, which adds `proof-case-alias`",
+    "7acf6a73a": "the next commit: pins a newer seed and library for that merge",
     "078988572": "the ports' pin",
     "dd48b4847": "the newest version run so far"
   },
@@ -29,22 +30,42 @@
     {
       "commit": "dd48b4847",
       "fault": "friction 118",
+      "program": "tests/friction/118/smallest.cinch",
+      "date": "2026-12-24",
       "got": "9",
       "control": "100",
-      "date": "2026-12-24",
       "compiler": "Stage 3 built from this commit, no patches",
-      "library": "its own",
-      "program": "an earlier copy with other variable names (bisect.md at 6539432)"
+      "library": "its own"
     },
     {
       "commit": "dd48b4847",
       "fault": "friction 120",
+      "program": "tests/friction/120/smallest.cinch",
+      "date": "2026-12-24",
       "got": "3",
       "control": "2",
-      "date": "2026-12-24",
       "compiler": "Stage 3 built from this commit, no patches",
-      "library": "its own",
-      "program": "an earlier copy with other variable names (bisect.md at 6539432)"
+      "library": "its own"
+    },
+    {
+      "commit": "bdda395ce",
+      "fault": "friction 118",
+      "program": "tests/friction/118/smallest.cinch",
+      "date": "2026-12-24",
+      "got": "won't build",
+      "control": "",
+      "compiler": "Stage 1 is refused by the seed this commit pins: `Cinch.Structural.StructuralPattern` \"occurs nested inside another type constructor\"",
+      "library": ""
+    },
+    {
+      "commit": "bdda395ce",
+      "fault": "friction 120",
+      "program": "tests/friction/120/smallest.cinch",
+      "date": "2026-12-24",
+      "got": "won't build",
+      "control": "",
+      "compiler": "Stage 1 is refused by the seed this commit pins: `Cinch.Structural.StructuralPattern` \"occurs nested inside another type constructor\"",
+      "library": ""
     }
   ]
 }
