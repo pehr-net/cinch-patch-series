@@ -28,7 +28,8 @@ What `pr.py` asks of a runner, so that you can write one for your own machines:
   the whole check, so a runner can build several items at once and test each as it is ready. A
   check that ends leaves its logs, bundle and base results (one made wrong goes with `pr.py forget RECORD --base COMMIT`); `--keep` leaves its trees too.
 - r6. **The wide gate** (`wide.py`): every upstream `seed/tests` suite with the item applied, on the
-  seed and on Stage 3, judged against plain upstream test by test and corpus case by case. An item
+  seed and on Stage 3, judged against plain upstream test by test and corpus case by case. A case upstream marks `-- expect-broken:`
+  is judged too, though upstream's own test stays silent when it fails. An item
   that changes `compiler/` or `seed/src` can break a suite it never touches, so its check says a
   wide run is owed, and it needs one before it is posted: `--wide` in a whole check, or `--phase
   wide` on a kept tree, whose item may be a branch combining several. `pr.py base seed` and `pr.py

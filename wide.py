@@ -8,7 +8,8 @@ side, by whichever run needs them first while the others wait, and are read by e
 
 A test fails the item when it fails with the item and not on the base. A test that reports corpus
 cases (`suite/case.cinch: outcome` lines) is compared case by case, so a case the item breaks shows
-although the test already failed. Each suite with something new runs once more alone, and only what
+although the test already failed; one marked `-- expect-broken:` counts as failing unless the run lists
+it as passing. Each suite with something new runs once more alone, and only what
 fails again counts: suites run several at a time, and some fail under load.
 
 Suites go in chunks: each chunk's test binaries, which carry the whole compiler, are built, run and
@@ -35,7 +36,34 @@ SUITE_S = 45 * 60
 CHUNK = 40
 # The Stage 3 runner includes ignored tests, and this one needs a case only its parent test gives.
 NEEDS_A_PARENT = 'one_corpus_case'
+REPAIRED = 'These cases pass now, so you can remove'
 CASE = re.compile(r'^((?!/)[^\s:]+\.cinch): ')
+
+
+def marked(tree, side, base=None):
+    """The corpus cases `tree` marks `-- expect-broken: SIDE`, known bugs whose failure the corpus test does
+    not report; with `base`, a revision, those it has too, since an item's own new case may come marked."""
+    top = 'seed/tests/cinch/'
+    found = subprocess.run(['git', '-c', 'safe.directory=*', '-C', str(tree), 'grep', '-lE',
+                            rf'^[[:space:]]*--[[:space:]]*expect-broken:[[:space:]]*{side}[[:space:]]*$', '--', f'{top}*/*.cinch'],
+                           capture_output=True, text=True, check=False)
+    if found.returncode > 1:
+        sys.exit(f'{tree}: {found.stderr.strip()}')
+    names = set(found.stdout.split())
+    if names and base:
+        names &= set(git('-C', tree, 'ls-tree', '-r', '--name-only', base, '--', top).split())
+    return {n.removeprefix(top) for n in names}
+
+
+def silent(text, marks):
+    """The cases of `marks` that a corpus run's log does not list as passing."""
+    listed = text.partition(REPAIRED)[2].partition('\n')[2]
+    passed = set()
+    for line in listed.splitlines():
+        if not re.fullmatch(r'[^\s:/]+/[^\s:]+\.cinch', line):
+            break
+        passed.add(line)
+    return sorted(set(marks) - passed)
 
 
 def read_log(text):
@@ -74,7 +102,8 @@ def new_failures(item, base):
         return item['failed']
     if not base['ran']:
         return []
-    return sorted(set(item['failed']) - set(base['failed'])) + sorted(
+    known = set(base.get('silent', ())) | {c.split('::', 1)[1] for c in base['cases']}
+    return [f'{c} (marked broken)' for c in item.get('silent', ()) if c not in known] + sorted(set(item['failed']) - set(base['failed'])) + sorted(
         c for c in set(item['cases']) - set(base['cases']) if c.split('::')[0] in base['failed'])
 
 
@@ -140,7 +169,7 @@ def run_stage3(suites, tree, target, logs, jobs, compiler='', library='', **_):
     shutil.rmtree(out, ignore_errors=True)
 
 
-def run(side, suites, logs, tree, target, jobs, **kw):
+def run(side, suites, logs, tree, target, jobs, marks=(), **kw):
     """{suite: result} of `suites`, one chunk of them, their logs in `logs`; their binaries removed."""
     logs.mkdir(parents=True, exist_ok=True)
     made = build(suites, tree, target, jobs)
@@ -148,12 +177,14 @@ def run(side, suites, logs, tree, target, jobs, **kw):
     for exe in made:
         exe.unlink(missing_ok=True)
     shutil.rmtree(logs / 'tmp', ignore_errors=True)
-    return {s: result(logs, s) for s in suites}
+    return {s: result(logs, s, marks) for s in suites}
 
 
-def result(logs, suite):
+def result(logs, suite, marks=()):
     log = logs / f'{suite}.log'
-    return read_log(log.read_text(errors='replace') if log.exists() else '')
+    text = log.read_text(errors='replace') if log.exists() else ''
+    got = read_log(text)
+    return {**got, 'silent': silent(text, marks)} if suite == 'cinch_corpus' and got['ran'] else got
 
 
 def ordered(suites, first=(), words=(), tree=None):
@@ -166,7 +197,7 @@ def ordered(suites, first=(), words=(), tree=None):
     return [*dict.fromkeys(lead), *sorted((s for s in suites if s not in lead), key=lambda s: (-names(s), s))]
 
 
-def run_all(side, suites, logs, tree, target, jobs, base=None, **kw):
+def run_all(side, suites, logs, tree, target, jobs, base=None, marks=(), **kw):
     """`suites` chunk by chunk, resuming from logs/partial.json when it is of the same commit; each chunk's rate and, against `base`,
     what fails anew, printed as it ends. The first chunk is small, so there is an early rate."""
     logs.mkdir(parents=True, exist_ok=True)
@@ -185,7 +216,8 @@ def run_all(side, suites, logs, tree, target, jobs, base=None, **kw):
     while todo:
         n = CHUNK if done else CHUNK // 4
         chunk, todo = todo[:n], todo[n:]
-        new = run(side, chunk, logs, tree, target, jobs, ended=lambda s: save({s: result(logs, s)}), **kw)
+        new = run(side, chunk, logs, tree, target, jobs, marks=marks,
+                  ended=lambda s: save({s: result(logs, s, marks)}), **kw)
         save(new)
         done += len(chunk)
         spent = time.time() - start
@@ -229,7 +261,7 @@ def base_results(args):
             suites = ordered(suites_of(tree), args.first)
             print(f'base {args.base[:9]} {args.side}: {len(suites)} suites', flush=True)
             got = run_all(args.side, suites, folder, tree, target, args.jobs,
-                          **({'compiler': args.compiler} if args.side == 'stage3' else {}))
+                          marks=marked(tree, args.side), **({'compiler': args.compiler} if args.side == 'stage3' else {}))
             record(folder, commit=args.base, compiler=args.compiler if args.side == 'stage3' else 'seed',
                    seconds=round(time.time() - start), suites=got)
             describe(f'base {args.base[:9]} {args.side}', got, time.time() - start)
@@ -252,7 +284,7 @@ def item(args, base):
     shutil.rmtree(logs, ignore_errors=True)
     # A directory for each side, since each removes the binaries it has run.
     target = Path(args.item) / f'build/wide-target-{args.side}'
-    kw = {'library': args.library} if args.side == 'stage3' else {}
+    kw = {'marks': marked(args.item, args.side, args.base), **({'library': args.library} if args.side == 'stage3' else {})}
     suites = ordered(suites_of(args.item), args.first, touched(args.item, args.base), args.item)
     got = run_all(args.side, suites, logs, args.item, target, args.jobs, base, **kw)
     first = {s: new for s, r in got.items() if (new := new_failures(r, base.get(s)))}

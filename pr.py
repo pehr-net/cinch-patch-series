@@ -39,7 +39,8 @@ the tree (`tooling/build_base_artifact.sh`, as AGENTS.md has a lane do) when the
 gate, so Stage 3 sees the item's library rather than main's; the same for every
 `seed/tests/*.rs` it adds or changes; the corpus and a suite each pass when the item fails no test that
 plain upstream passes, on the seed and on Stage 3 alike (SUITES_GATE; the tests failing on both
-are named); every test the item adds, corpus case or #[test], must fail on plain upstream on
+are named; a corpus case marked `-- expect-broken:`, whose failure upstream's test does not report, counts as
+failing unless the run lists it as passing); every test the item adds, corpus case or #[test], must fail on plain upstream on
 at least one compiler unless it says why it passes there, and the check prints where each fails
 (NEW_TESTS_GATE); an item that changes `tools/cinch-bootstrap` runs that crate's `cargo test --lib`;
 the series' refusal corpus, `refuse/`, goes through the same Stage 3 runner, every case but
@@ -277,6 +278,31 @@ rec() {{
 failed_cases() {{
   grep -aoE '^[^/ :]+/[^ :]+[.]cinch: ' "$1" | sed 's/: $//' | LC_ALL=C sort -u
 }}
+# marked KIND REV: the corpus cases that REV of the item's clone marks `-- expect-broken: KIND`, known bugs
+# whose failure upstream's corpus test does not report.
+marked() {{
+  $G grep -hlE "^[[:space:]]*--[[:space:]]*expect-broken:[[:space:]]*$1[[:space:]]*\\$" $2 -- 'seed/tests/cinch/*/*.cinch' \
+    | sed 's|.*seed/tests/cinch/||' | LC_ALL=C sort -u
+}}
+# repaired LOG: the marked cases that passed, which the corpus test lists under a line of its own.
+repaired() {{
+  awk '/^These cases pass now, so you can remove/ {{ p = 1; next }}
+    p && !/^[^\\/ :]+\\/[^ :]+[.]cinch$/ {{ p = 0 }} p' "$1" | LC_ALL=C sort -u
+}}
+# corpus_failing KIND LOG REV: every case that failed in LOG, a run of REV: those named, and the marked
+# ones not listed as passing.
+corpus_failing() {{
+  {{ failed_cases $2; LC_ALL=C comm -23 <(marked $1 $3) <(repaired $2); }} | LC_ALL=C sort -u
+}}
+# one_case TREE: sets CASE_ENV and CASE_TEST, by which TREE's corpus test runs a single case.
+one_case() {{
+  if grep -q '"CINCH_CORPUS_CASE"' $1/seed/tests/cinch_corpus.rs; then CASE_ENV=CINCH_CORPUS_CASE CASE_TEST=one_corpus_case
+  else CASE_ENV=CORPUS_CASE CASE_TEST=corpus_cases_hold_under_the_selected_frontend; fi
+}}
+# case_ran LOG: whether the run of a single case ran a test, since a filter that names none succeeds.
+case_ran() {{
+  [ -f $1 ] && grep -aqE '^test result: .* ([1-9][0-9]* passed|[1-9][0-9]* failed)' $1
+}}
 failed_tests() {{
   {{ grep -aE '^test .+ \\.\\.\\. FAILED$' "$1" | sed -E 's/^test (.+) \\.\\.\\. FAILED$/\\1/' || true
     failed_cases "$1"; }} | LC_ALL=C sort -u
@@ -379,7 +405,10 @@ judge() {{
 # each failing case as `suite/case.cinch: outcome`, and the cases failing with the item that
 # plain upstream passes fail the gate. The base's failing cases are kept in
 # BASES/BASE-own/KIND-corpus.failed, so the base's full runs are paid once per base revision. A
-# run that fails without naming as many cases as it counts, or by another test, fails the gate;
+# run that fails without naming as many cases as it counts, or by another test, fails the gate. A
+# case marked `-- expect-broken:` counts as failing unless the run lists it as passing, on either
+# side, so an item can neither break one unseen nor hide a failure behind a new mark: only a case
+# the item itself adds may come marked. A base's mark the item removes must come with a pass.
 # one_corpus_case does not count, since the Stage 3 runner runs it (--include-ignored) without the
 # case it needs.
 base_corpus_failed() (
@@ -392,24 +421,34 @@ base_corpus_failed() (
   if ! ran $n.log; then
     echo "the corpus did not run on the base ($1); last lines:"; tail -n 20 $n.log; rm -f $n $n.log; return 1
   fi
-  failed_cases $n.log > $n && keep $n $f
+  corpus_failing $1 $n.log $BASE > $n && keep $n $f
 )
 judge_corpus() {{
+  local c other both all new="" own="" lost pass
   if ! ran $2; then
     [ -f $2 ] && tail -n 40 $2; echo "the corpus did not run ($1)"; return 1
   fi
-  failed_cases $2 > $2.failed
+  corpus_failing $1 $2 HEAD > $2.failed
   if unnamed $2; then return 1; fi
   other=$(failed_tests $2 | LC_ALL=C comm -23 - $2.failed | grep -vxE 'corpus_cases_hold_under_the_selected_frontend|one_corpus_case' | tr '\\n' ' ' || true)
   [ -z "$other" ] || {{ tail -n 40 $2; echo "corpus ($1): failing outside the corpus: $other"; return 1; }}
   if [ -s $2.failed ]; then
     base_corpus_failed $1 || return 1
     both=$(LC_ALL=C comm -12 $2.failed $BASES/$BASE-own/$(rec $1)-corpus.failed | wc -l)
-    new=$(LC_ALL=C comm -23 $2.failed $BASES/$BASE-own/$(rec $1)-corpus.failed | tr '\n' ' ')
+    all=$(LC_ALL=C comm -23 $2.failed $BASES/$BASE-own/$(rec $1)-corpus.failed)
+    for c in $all; do
+      if ! failed_cases $2 | grep -qxF "$c" && ! $G cat-file -e $BASE:seed/tests/cinch/$c 2>/dev/null; then own="$own$c "
+      else new="$new$c "; fi
+    done
+    [ -z "$own" ] || echo "corpus ($1): the item's own cases, marked broken: $own"
+    lost=$(LC_ALL=C comm -12 <(failed_cases $2) <(marked $1 $BASE) | tr '\n' ' ')
+    if [ -n "$lost" ]; then echo "corpus ($1): still failing, though the item removes the mark: $lost"; return 1; fi
     [ "$both" = 0 ] || echo "corpus ($1): $both cases failing on the base too ($BASES/$BASE-own/$(rec $1)-corpus.failed)"
     if [ -n "$new" ]; then echo "corpus ($1): failing with the item, not on the base: $new"; return 1; fi
   fi
-  echo "corpus ($1): $(grep -aoE '[0-9]+ of [0-9]+ corpus cases failed' $2 | head -n 1 || true)$([ -s $2.failed ] || echo 'every case held')"
+  pass=$(repaired $2 | tr '\n' ' ')
+  [ -z "$pass" ] || echo "corpus ($1): marked broken, and passing with the item: $pass"
+  echo "corpus ($1): $(grep -aoE '[0-9]+ of [0-9]+ corpus cases failed' $2 | head -n 1 || true)$([ -n "$(failed_cases $2)" ] || echo 'every case held')$(marked $1 HEAD | grep -c . | sed -n '/^0/!s/.*/, & known bugs marked/p')"
 }}
 suites() {{
   for t in $SUITES; do
@@ -480,22 +519,23 @@ base_with_tests() {{
   done
 }}
 case_on_base() (
-  local f out v n
+  local f out v n CASE_ENV CASE_TEST
   f=$BASES/$BASE-own/new-$(rec $1)-$(sha256sum $2 | cut -c1-16)
   if ! once $f; then
     n=$(own $f) out={TREE}-base/build/stage-targets
+    one_case {TREE}-base
     if [ "$1" = seed ]; then
-      CARGO_TARGET_DIR={TREE}-base-target CINCH_CORPUS_CASE={TREE}-base/$2 cargo test --offline \\
-        --manifest-path {TREE}-base/seed/Cargo.toml --test cinch_corpus -- --exact one_corpus_case --ignored \\
+      env CARGO_TARGET_DIR={TREE}-base-target $CASE_ENV={TREE}-base/$2 cargo test --offline \\
+        --manifest-path {TREE}-base/seed/Cargo.toml --test cinch_corpus -- --exact $CASE_TEST --include-ignored \\
         --nocapture --test-threads=1 > $n.log 2>&1 && v=pass || v=fail
     else
       rm -rf $out
-      (cd {TREE}-base && CINCH_CORPUS_CASE={TREE}-base/$2 tooling/run-stage-targets.sh --allow-dirty --stage 3 \\
-        --out $out --jobs 3 --compiler {SEED} --cargo-target {TREE}-base-target --filter one_corpus_case cinch_corpus) \\
+      (cd {TREE}-base && env $CASE_ENV={TREE}-base/$2 tooling/run-stage-targets.sh --allow-dirty --stage 3 \\
+        --out $out --jobs 3 --compiler {SEED} --cargo-target {TREE}-base-target --filter $CASE_TEST cinch_corpus) \\
         > $n.log 2>&1 && v=pass || v=fail
       [ -f $out/cinch_corpus.log ] && cat $out/cinch_corpus.log >> $n.log
     fi
-    if ! grep -aq '^test result: ' $n.log && ! grep -aq 'could not compile' $n.log; then
+    if ! case_ran $n.log && ! grep -aq 'could not compile' $n.log; then
       echo "case $2 did not run on the base ($1); last lines:"; tail -n 20 $n.log; rm -f $n $n.log; return 1
     fi
     echo $v > $n && mv $n $f && rm -f $n.log
@@ -828,14 +868,16 @@ grep -ah "^corpus " {LOGS}/corpus-stage3.log || true
 # the same runner, measuring the item's commit with the one copied case beside it. A case naming
 # another item on its `-- needs:` line waits for that item.
 refuse3() {{
+  local CASE_ENV CASE_TEST
+  one_case .
   d=seed/tests/cinch/series_refuse
   for c in $(find {INPUT}/refuse -name '*.cinch' | sort); do
     needs=$(grep -m1 '^-- needs:' $c | sed 's/^-- needs://')
     other=""; for k in $needs; do [ "$k" = "$N" ] || other="$other $k"; done
     [ -z "$other" ] || {{ echo "case $c awaits$other"; continue; }}
     rm -rf $d $STO; mkdir -p $d; cp $c $d/
-    CINCH_CORPUS_CASE={TREE}/$d/$(basename $c) tooling/run-stage-targets.sh --allow-dirty --stage 3 --out $STO --jobs 3 ${{LIBART:+--library-artifact $LIBART}} --filter one_corpus_case cinch_corpus \
-      || {{ tail -n 40 $STO/cinch_corpus.log; rm -rf $d; echo "case $c failed"; return 1; }}
+    env $CASE_ENV={TREE}/$d/$(basename $c) tooling/run-stage-targets.sh --allow-dirty --stage 3 --out $STO --jobs 3 ${{LIBART:+--library-artifact $LIBART}} --filter $CASE_TEST cinch_corpus \
+      && case_ran $STO/cinch_corpus.log || {{ tail -n 40 $STO/cinch_corpus.log; rm -rf $d; echo "case $c failed"; return 1; }}
     echo "case $c held"
   done
   rm -rf $d

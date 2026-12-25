@@ -329,6 +329,13 @@ def corpus(total, *failing):
             'test result: FAILED. 1 passed; 1 failed\n')
 
 
+def marked_corpus(*repaired):
+    """A passing run of a corpus that holds marked cases, listing those that pass, as cargo prints it."""
+    said = '\nThese cases pass now, so you can remove their `-- expect-broken: seed` line and its comment:\n' \
+        + '\n'.join(repaired) + '\n' if repaired else ''
+    return f'running 1 test\n{said}test corpus_cases_hold_under_the_selected_frontend ... ok\n\ntest result: ok. 1 passed; 0 failed\n'
+
+
 def results(**tests):
     """cargo test's lines for `tests` (name=True for ok), with its summary line."""
     lines = [f'test {name} ... {"ok" if ok else "FAILED"}' for name, ok in tests.items()]
@@ -457,6 +464,65 @@ class SuitesAgainstTheBase(unittest.TestCase):
         self.assertIn('corpus (stage3): failing with the item, not on the base: linking/all_programs.cinch',
                       done.stdout)
         self.assertRegex(self.calls.read_text(), r'--compiler /plain/stage3/cinch .* cinch_corpus\n')
+
+    def mark(self, *cases, on='seed', text='-- expect: check\n'):
+        """Writes `cases`, marked as known bugs of `on`, and commits them; the commit."""
+        for case in cases:
+            path = self.tree / 'seed/tests/cinch' / case
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text + (f'-- expect-broken: {on}\n' if on else ''))
+        git = ['git', '-C', str(self.tree), '-c', 'user.name=t', '-c', 'user.email=t@t']
+        subprocess.run([*git, 'add', 'seed/tests/cinch'], check=True)
+        subprocess.run([*git, 'commit', '-q', '-m', 'marks'], check=True)
+        return subprocess.run([*git, 'rev-parse', 'HEAD'], capture_output=True, text=True, check=True).stdout.strip()
+
+    def test_known_bugs_the_base_marks_do_not_fail_the_item(self):
+        self.base = self.mark('a/one.cinch', 'a/two.cinch')
+        done = self.judge_corpus('seed', marked_corpus(), marked_corpus())
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn('2 cases failing on the base too', done.stdout)
+        self.assertIn('every case held, 2 known bugs marked', done.stdout)
+        [record] = (self.work / 'pr-base-suites').glob('*/seed-corpus.failed')
+        self.assertEqual(record.read_text(), 'a/one.cinch\na/two.cinch\n')
+
+    def test_a_case_newly_failing_shows_beside_the_marked_ones(self):
+        self.base = self.mark('a/one.cinch')
+        done = self.judge_corpus('seed', corpus(4000, 'b/new.cinch'), marked_corpus())
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn('failing with the item, not on the base: b/new.cinch', done.stdout)
+
+    def test_an_item_that_breaks_a_marked_case_the_base_passes_fails(self):
+        self.base = self.mark('a/one.cinch', 'a/two.cinch')
+        done = self.judge_corpus('seed', marked_corpus(), marked_corpus('a/two.cinch'))
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn('not on the base: a/two.cinch', done.stdout)
+
+    def test_a_new_mark_hides_no_failure_except_on_the_items_own_case(self):
+        self.base = self.mark('a/one.cinch', on='')
+        self.mark('a/one.cinch', 'a/own.cinch')
+        done = self.judge_corpus('seed', marked_corpus(), corpus(4000))
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn('not on the base: a/one.cinch \n', done.stdout)
+        self.assertIn("the item's own cases, marked broken: a/own.cinch", done.stdout)
+
+    def test_an_item_that_repairs_a_marked_case_passes_and_says_so(self):
+        self.base = self.mark('a/one.cinch', 'a/two.cinch')
+        done = self.judge_corpus('seed', marked_corpus('a/one.cinch'), marked_corpus())
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn('marked broken, and passing with the item: a/one.cinch', done.stdout)
+
+    def test_a_mark_removed_without_a_repair_fails(self):
+        self.base = self.mark('a/one.cinch')
+        self.mark('a/one.cinch', on='')
+        done = self.judge_corpus('seed', corpus(4000, 'a/one.cinch'), marked_corpus())
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn('though the item removes the mark: a/one.cinch', done.stdout)
+
+    def test_a_mark_for_one_compiler_says_nothing_of_the_other(self):
+        self.base = self.mark('a/one.cinch', on='seed')
+        done = self.judge_corpus('stage3', marked_corpus(), marked_corpus())
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertEqual(self.base_runs(), 0)
 
     def test_a_whole_corpus_that_holds_needs_no_base(self):
         done = self.judge_corpus('seed', corpus(4000))
@@ -602,12 +668,15 @@ class SuitesAgainstTheBase(unittest.TestCase):
 # committed in the base: a case fails when named in $FAKE_S3_FAIL; a suite's log is $FAKE_S3_SUITE.
 # Each base run appends a line to $FAKE_CALLS.
 NEW_CARGO = """#!/bin/sh
+CASE=one_corpus_case GIVEN=$CINCH_CORPUS_CASE
+grep -q '"CINCH_CORPUS_CASE"' "$FAKE_CORPUS_RS" || { CASE=corpus_cases_hold_under_the_selected_frontend GIVEN=$CORPUS_CASE; }
+case " $* " in *" $CASE "*) RAN=1;; *) RAN=0;; esac
 echo "seed $*" >> "$FAKE_CALLS"
 case "$*" in
   *cinch_corpus*)
-    case " $FAKE_SEED_FAIL " in *" $(basename "$CINCH_CORPUS_CASE") "*)
-      echo "test one_corpus_case ... FAILED"; echo "test result: FAILED"; exit 101;; esac
-    echo "test one_corpus_case ... ok"; echo "test result: ok"; exit 0;;
+    case " $FAKE_SEED_FAIL " in *" $(basename "$GIVEN") "*)
+      echo "test $CASE ... FAILED"; echo "test result: FAILED. 0 passed; 1 failed"; exit 101;; esac
+    echo "test $CASE ... ok"; echo "test result: ok. $RAN passed; 0 failed"; exit 0;;
   *runtime/Cargo.toml*)
     case "$*" in *-base/*) out="$FAKE_CRATE_BASE";; *) out="$FAKE_CRATE_ITEM";; esac
     cat "$out"; grep -q FAILED "$out" && exit 101; exit 0;;
@@ -615,6 +684,9 @@ case "$*" in
 esac
 """
 NEW_RUNNER = """#!/bin/sh
+CASE=one_corpus_case GIVEN=$CINCH_CORPUS_CASE
+grep -q '"CINCH_CORPUS_CASE"' "$FAKE_CORPUS_RS" || { CASE=corpus_cases_hold_under_the_selected_frontend GIVEN=$CORPUS_CASE; }
+case " $* " in *" $CASE "*) RAN=1;; *) RAN=0;; esac
 echo "stage3 $*" >> "$FAKE_CALLS"
 case " $* " in *" --allow-dirty "*) ;; *)
   [ -z "$(git status --porcelain)" ] || { echo "refusing to measure a dirty tree"; exit 2; };; esac
@@ -622,9 +694,9 @@ out=; for a in "$@"; do [ "$prev" = --out ] && out=$a; prev=$a; done
 for t in "$@"; do :; done
 mkdir -p "$out"
 if [ "$t" = cinch_corpus ]; then
-  case " $FAKE_S3_FAIL " in *" $(basename "$CINCH_CORPUS_CASE") "*)
-    printf 'test one_corpus_case ... FAILED\\ntest result: FAILED\\n' > "$out/cinch_corpus.log"; exit 1;; esac
-  printf 'test one_corpus_case ... ok\\ntest result: ok\\n' > "$out/cinch_corpus.log"; exit 0
+  case " $FAKE_S3_FAIL " in *" $(basename "$GIVEN") "*)
+    printf 'test one ... FAILED\\ntest result: FAILED. 0 passed; 1 failed\\n' > "$out/cinch_corpus.log"; exit 1;; esac
+  printf "test one ... ok\\ntest result: ok. $RAN passed; 0 failed\\n" > "$out/cinch_corpus.log"; exit 0
 fi
 cp "$FAKE_S3_SUITE" "$out/$t.log"
 """
@@ -661,6 +733,8 @@ class GateTree:
     """NEW_TESTS_GATE run locally on a two-commit tree: the base, and an item that adds a corpus
     case and #[test] fns, with stand-ins for cargo and the base's Stage 3 runner."""
 
+    CORPUS_RS = 'const CASE_ENV: &str = "CINCH_CORPUS_CASE";\n'
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
@@ -670,6 +744,7 @@ class GateTree:
         (self.tree / 'seed/Cargo.toml').write_text('')
         (self.tree / 'seed/tests/ffi.rs').write_text(BASE_SUITE)
         (self.tree / 'seed/tests/cinch/.keep').write_text('')
+        (self.tree / 'seed/tests/cinch_corpus.rs').write_text(self.CORPUS_RS)
         runner = self.tree / 'tooling/run-stage-targets.sh'
         runner.write_text(NEW_RUNNER)
         runner.chmod(0o755)
@@ -712,7 +787,7 @@ class GateTree:
                   "SUITES=$($G diff --name-only $BASE -- 'seed/tests/*.rs' | xargs -r -n1 basename | sed 's/[.]rs$//')\n"
                   f'{funcs}CRATES=$(crate_tests)\n{step}\n')
         env = {**os.environ, 'PATH': f'{self.bin}:{os.environ["PATH"]}', 'FAKE_CALLS': str(self.calls),
-               'FAKE_SEED_FAIL': seed_fail, 'FAKE_S3_FAIL': s3_fail, 'FAKE_SEED_SUITE': str(self.seed_suite),
+               'FAKE_CORPUS_RS': str(self.tree / 'seed/tests/cinch_corpus.rs'), 'FAKE_SEED_FAIL': seed_fail, 'FAKE_S3_FAIL': s3_fail, 'FAKE_SEED_SUITE': str(self.seed_suite),
                'FAKE_S3_SUITE': str(self.s3_suite), 'FAKE_CRATE_BASE': str(crate_base_f),
                'FAKE_CRATE_ITEM': str(crate_item_f)}
         return subprocess.run(['bash', '-c', script], capture_output=True, text=True, env=env, check=False)
@@ -1060,6 +1135,21 @@ fn fast_free_runs_the_reclaimer() {}
 
 
 @unittest.skipUnless(shutil.which('git') and shutil.which('sha256sum'), 'needs git and sha256sum')
+class NewTestsThroughTheNewHook(NewTestsFailOnTheBase):
+    """The same gate on a base whose corpus test runs one case by CORPUS_CASE, through its main test."""
+    CORPUS_RS = 'const CASE_ENV: &str = "CORPUS_CASE";\n'
+
+    def test_a_single_case_run_that_ran_no_test_is_no_pass(self):
+        gate = pr.NEW_TESTS_GATE
+        try:
+            pr.NEW_TESTS_GATE = gate.replace('one_case {TREE}-base', 'CASE_ENV=CINCH_CORPUS_CASE CASE_TEST=one_corpus_case')
+            done = self.run_gate()
+        finally:
+            pr.NEW_TESTS_GATE = gate
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('did not run on the base (seed)', done.stdout)
+
+
 class NewCrateTestsFailOnTheBase(GateTree, unittest.TestCase):
     """The new-tests gate over a crate's own tests: the item also adds seed/runtime/tests/*.rs
     to the runtime crate (and test files the discovery must pass over)."""

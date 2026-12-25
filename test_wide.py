@@ -72,6 +72,35 @@ class Judge(unittest.TestCase):
         self.assertEqual(self.new(log('a/x.cinch'), None), ['corpus'])
 
 
+class Marked(unittest.TestCase):
+    """Cases marked `-- expect-broken:`, whose failure the corpus test does not report."""
+
+    def test_only_the_marked_cases_not_listed_as_passing_are_silent(self):
+        text = 'x\nThese cases pass now, so you can remove their mark:\na/one.cinch\nok\na/three.cinch\n'
+        self.assertEqual(wide.silent(text, ['a/one.cinch', 'a/two.cinch', 'a/three.cinch']), ['a/three.cinch', 'a/two.cinch'])
+        self.assertEqual(wide.silent('', ['a/one.cinch']), ['a/one.cinch'])
+
+    def test_a_marked_case_only_the_item_fails_is_new(self):
+        ran = {'ran': True, 'passed': 1, 'failed': [], 'cases': []}
+        item = {**ran, 'silent': ['a/one.cinch', 'a/two.cinch']}
+        self.assertEqual(wide.new_failures(item, {**ran, 'silent': ['a/one.cinch']}), ['a/two.cinch (marked broken)'])
+        self.assertEqual(wide.new_failures(item, {**ran, 'silent': [], 'failed': ['t'], 'cases': ['t::a/one.cinch', 't::a/two.cinch']}), [])
+
+    def test_marks_are_read_by_side_and_an_item_s_own_cases_left_out(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            git = ['git', '-C', tmp, '-c', 'user.name=t', '-c', 'user.email=t@t']
+            subprocess.run([*git, 'init', '-q'], check=True)
+            cases = Path(tmp) / 'seed/tests/cinch/a'
+            cases.mkdir(parents=True)
+            for name, side in (('one', 'seed'), ('two', 'stage3'), ('own', 'seed')):
+                (cases / f'{name}.cinch').write_text(f'-- expect: check\n-- expect-broken: {side}\n')
+                subprocess.run([*git, 'add', '.'], check=True)
+                subprocess.run([*git, 'commit', '-q', '-m', name], check=True)
+            self.assertEqual(wide.marked(tmp, 'seed'), {'a/one.cinch', 'a/own.cinch'})
+            self.assertEqual(wide.marked(tmp, 'seed', 'HEAD~1'), {'a/one.cinch'})
+            self.assertEqual(wide.marked(tmp, 'stage3', 'HEAD'), {'a/two.cinch'})
+
+
 @unittest.skipUnless(shutil.which('cargo') and shutil.which('git'), 'needs cargo and git')
 class Seed(unittest.TestCase):
     """The seed side end to end on a toy crate: a base made once, then an item that breaks a suite it
