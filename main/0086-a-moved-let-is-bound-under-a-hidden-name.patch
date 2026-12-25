@@ -1,0 +1,153 @@
+From faf3739b039fb57f3611ae241a5d07dc136b29dc Mon Sep 17 00:00:00 2001
+From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 19:45:46 -0600
+Subject: [PATCH] infer: keep a moved let's name out of what follows it
+
+A let whose variable the value's type mentions is moved outward, so the type
+stays in scope. A let, a refined let and a do step bound it there under its
+source name, and what followed found names by that name. With
+
+    cap: (n: I64) -> Option { r: I64 | r <= n }
+    cap n = Some n
+
+    f: I64 -> I64 -> I64
+    f m n =
+      let v = (let n = wrapping-sub-i64 m 1 in cap n)
+      in n
+
+the last n meant the inner one: f 10 100 was 9, not 100, with no error. The
+checker read the same variable, so it also accepted a bound or an equation
+that holds of the inner n and is false of the parameter.
+
+The three rules now bind it under a hidden name, as binding groups, call
+arguments and applications already do. The term keeps the source name.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ compiler/cinch/infer/expr.cinch               |  8 ++-
+ ...inside_a_value_is_not_the_parameters.cinch | 15 +++++
+ ...alue_does_not_rebind_what_follows_it.cinch | 57 +++++++++++++++++++
+ 3 files changed, 77 insertions(+), 3 deletions(-)
+ create mode 100644 seed/tests/cinch/refinement_call_arguments/a_bound_on_a_let_inside_a_value_is_not_the_parameters.cinch
+ create mode 100644 seed/tests/cinch/refinement_call_arguments/a_let_inside_a_value_does_not_rebind_what_follows_it.cinch
+
+diff --git a/compiler/cinch/infer/expr.cinch b/compiler/cinch/infer/expr.cinch
+index 11651ff0a..62cd83084 100644
+--- a/compiler/cinch/infer/expr.cinch
++++ b/compiler/cinch/infer/expr.cinch
+@@ -1157,7 +1157,8 @@ check-refined-binding classes kinds families env locals sp at name rest body exp
+   other ->
+     if let-result-escapes value then (case value of
+       CLet s ty id display sc rhs inner ->
+-        let binding = MkLocalBinding display sc id level
++        let hidden = string/concat "#let-witness:" (int-to-string (to-int id))
++            binding = MkLocalBinding hidden sc id level
+             bound = proof-let-env env binding id sc rhs st
+         in case check-refined-binding classes kinds families bound locals sp at name rest body expected level (eligible && strict-value-pure value st) (map-term-types (relocate-local-index id level) (normalize-term-types st inner)) st of
+           (result, done) -> (CLet s expected id display sc rhs result, done)
+@@ -1443,7 +1444,8 @@ infer-let-binding classes kinds families env locals sp at name rest body level w
+   other ->
+     if let-result-escapes value then (case value of
+       CLet s ty id display sc rhs inner ->
+-        let binding = MkLocalBinding display sc id level
++        let hidden = string/concat "#let-witness:" (int-to-string (to-int id))
++            binding = MkLocalBinding hidden sc id level
+             bound = proof-let-env env binding id sc rhs st
+         in case infer-let-binding classes kinds families bound locals sp at name rest body level wanted (eligible && strict-value-pure value st) (map-term-types (relocate-local-index id level) (normalize-term-types st inner)) st of
+           (result, done) -> (CLet s (core-type result) id display sc rhs result, done)
+@@ -1883,7 +1885,7 @@ check-provider-bind owner classes kinds families env locals sp name value rest e
+ bind-do-value: list/List (String, Kind) -> TypeContext -> ConstructorFamilies -> list/List CheckedBinding -> list/List (String, UType) -> Span -> Span -> String -> CoreTerm -> Expr -> UType -> Store -> (CoreTerm, Store)
+ bind-do-value classes kinds families env locals sp at name value rest expected st = case value of
+   CLet location ty id display scheme rhs inner -> if let-result-escapes value then
+-    (case bind-do-value classes kinds families (proof-let-env env (MkLocalBinding display scheme id (st.level)) id scheme rhs st) locals sp at name inner rest expected st of
++    (case bind-do-value classes kinds families (proof-let-env env (MkLocalBinding (string/concat "#let-witness:" (int-to-string (to-int id))) scheme id (st.level)) id scheme rhs st) locals sp at name inner rest expected st of
+       (body, done) -> (CLet location expected id display scheme rhs body, done))
+     else finish-do-value classes kinds families env locals sp at name value rest expected st
+   other -> finish-do-value classes kinds families env locals sp at name value rest expected st
+diff --git a/seed/tests/cinch/refinement_call_arguments/a_bound_on_a_let_inside_a_value_is_not_the_parameters.cinch b/seed/tests/cinch/refinement_call_arguments/a_bound_on_a_let_inside_a_value_is_not_the_parameters.cinch
+new file mode 100644
+index 000000000..96e21c865
+--- /dev/null
++++ b/seed/tests/cinch/refinement_call_arguments/a_bound_on_a_let_inside_a_value_is_not_the_parameters.cinch
+@@ -0,0 +1,15 @@
++-- expect: refuse "the obligation `n <= 9` needs"
++-- The bound holds of the `n` inside the value, and is asked of the function's own parameter.
++cap: (n: I64) -> Option { r: I64 | r <= n }
++cap n = Some n
++
++nine: I64 -> { r: I64 | r <= 9 }
++nine m = if m <= 9 then m else 9
++
++f: I64 -> I64 -> { r: I64 | r <= 9 }
++f m n =
++  let v = (let n = nine m in cap n)
++  in n
++
++main: Int
++main = 0
+diff --git a/seed/tests/cinch/refinement_call_arguments/a_let_inside_a_value_does_not_rebind_what_follows_it.cinch b/seed/tests/cinch/refinement_call_arguments/a_let_inside_a_value_does_not_rebind_what_follows_it.cinch
+new file mode 100644
+index 000000000..f61490d71
+--- /dev/null
++++ b/seed/tests/cinch/refinement_call_arguments/a_let_inside_a_value_does_not_rebind_what_follows_it.cinch
+@@ -0,0 +1,57 @@
++-- expect: run 0
++-- `cap`'s result type names its argument, so a `let` inside the value stays in scope of what
++-- follows it. Its name does not: the last `n` of each function is the function's own parameter.
++cap: (n: I64) -> Option { r: I64 | r <= n }
++cap n = Some n
++
++plain: I64 -> Option I64
++plain n = Some n
++
++inferred: I64 -> I64 -> I64
++inferred m n =
++  let v = (let n = wrapping-sub-i64 m 1 in cap n)
++  in n
++
++refined: I64 -> I64 -> { r: I64 | r <= 100 }
++refined m n =
++  let v = (let n = wrapping-sub-i64 m 1 in cap n)
++  in if n <= 100 then n else 0
++
++grouped: I64 -> I64 -> I64
++grouped m n =
++  let v = (let n = wrapping-sub-i64 m 1 in cap n)
++      w = n
++  in w
++
++nested: I64 -> I64 -> I64
++nested m n =
++  let v = (let n = wrapping-sub-i64 m 1 in let k = m in cap n)
++  in n
++
++local: I64 -> I64 -> I64
++local m n = n
++  where v = (let n = wrapping-sub-i64 m 1 in cap n)
++
++step: I64 -> I64 -> [IO] I64
++step m n = do
++  v <- (let n = wrapping-sub-i64 m 1 in cap n)
++  n
++
++renamed: I64 -> I64 -> I64
++renamed m n =
++  let v = (let k = wrapping-sub-i64 m 1 in cap k)
++  in n
++
++unnamed: I64 -> I64 -> I64
++unnamed m n =
++  let v = (let n = wrapping-sub-i64 m 1 in plain n)
++  in n
++
++pure-ones: Bool
++pure-ones = inferred 10 100 == 100 && refined 10 100 == 100 && grouped 10 100 == 100
++  && nested 10 100 == 100 && local 10 100 == 100 && renamed 10 100 == 100 && unnamed 10 100 == 100
++
++main: [IO] Int
++main = do
++  stepped <- step 10 100
++  if stepped == 100 && pure-ones then 0 else 1
+-- 
+2.53.0
+

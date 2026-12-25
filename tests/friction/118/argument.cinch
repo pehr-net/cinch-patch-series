@@ -1,0 +1,16 @@
+cap: (n: I64) -> Option { r: I64 | r <= n }
+cap n = Some n
+
+nine: I64 -> { r: I64 | r <= 9 }
+nine m = if m <= 9 then m else 9
+
+take: { r: I64 | r <= 9 } -> I64
+take r = r
+
+f: (m: I64) -> (n: I64) -> I64
+f m n =
+  let v = (let n = nine m in cap n)
+  in take n
+
+main: Int
+main = if f 10 100 == 100 then 100 else if f 10 100 == 10 then 10 else if f 10 100 == 9 then 9 else if f 10 100 == 5 then 5 else if f 10 100 == 7 then 7 else 1

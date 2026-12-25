@@ -268,6 +268,7 @@ add the line here when it is given. Each line names the change and the workspace
 - zb. 0072: `String` as an export parameter, deferred (the export routes).
 - zc. 0074 to 0079: taken; 0080: the line of an imported declaration in its errors (0056's sister).
 - zg. 0084: a `case` on a call with a computed argument, friction 110 (workspace deflate-proofs).
+- zi. 0086: a moved `let` is bound under a hidden name, friction 118 (workspace deflate-proofs).
 
 0081 is the next free number.
 

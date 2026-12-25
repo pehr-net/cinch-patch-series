@@ -1,0 +1,13 @@
+import data/bytes
+import data/core
+
+cap: (n: I64) -> Option { r: I64 | r <= n }
+cap n = Some n
+
+f: Bytes -> I64 -> I64 -> I64
+f b m n =
+  let v = (let n = wrapping-sub-i64 m 1 in cap n)
+  in if 0 <= n && n < len-i64 b then u8-to-i64 (get-u8-at b n) else 7
+
+main: Int
+main = if f (from-list [100, 9]) 1000000 0 == 100 then 100 else if f (from-list [100, 9]) 1000000 0 == 10 then 10 else if f (from-list [100, 9]) 1000000 0 == 9 then 9 else if f (from-list [100, 9]) 1000000 0 == 5 then 5 else if f (from-list [100, 9]) 1000000 0 == 7 then 7 else 1

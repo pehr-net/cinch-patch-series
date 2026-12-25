@@ -1,0 +1,13 @@
+cap: (n: I64) -> Option { r: I64 | r <= n }
+cap n = Some n
+
+nine: I64 -> { r: I64 | r <= 9 }
+nine m = if m <= 9 then m else 9
+
+f: I64 -> I64 -> [IO] { r: I64 | r <= 9 }
+f m n = do
+  v <- (let n = nine m in cap n)
+  n
+
+main: Int
+main = 0
