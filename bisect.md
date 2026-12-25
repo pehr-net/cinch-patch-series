@@ -40,7 +40,8 @@ Main's official line is `git rev-list --first-parent --reverse 970e0380b215898a9
 | 5725 | bdda395ce07f | 2026-12-03T14:18:57Z | friction 120's suspect: brings in 1984b0ba7, which adds `proof-case-alias` | **won't build** | **won't build** |
 | 5726 | 7acf6a73ab10 | 2026-12-03T16:10:54Z | the next commit: pins a newer seed and library for that merge | not run, expected bad | not run, expected bad |
 | 6445 | 078988572f93 | 2026-12-24T01:12:40Z | the ports' pin | not run, expected bad | not run, expected bad |
-| 6450 | dd48b48474aa | 2026-12-24T14:55:45Z | the newest version run so far | **bad** | **bad** |
+| 6450 | dd48b48474aa | 2026-12-24T14:55:45Z | the first version run | **bad** | **bad** |
+| 6452 | c8348fcceca7 | 2026-12-24T17:28:20Z | the newest version run so far | **bad** | **bad** |
 
 **Table 3. The runs behind each good and bad.**
 
@@ -50,6 +51,8 @@ Main's official line is `git rev-list --first-parent --reverse 970e0380b215898a9
 | dd48b48474aa | friction 120 | tests/friction/120/smallest.cinch | 3 | 2 | 2 | 2 | 2026-12-24 | Stage 3 built from this commit, no patches | its own |
 | bdda395ce07f | friction 118 | tests/friction/118/smallest.cinch | won't build | 100 |  | 100 | 2026-12-24 | Stage 1 is refused by the seed this commit pins: `Cinch.Structural.StructuralPattern` "occurs nested inside another type constructor" |  |
 | bdda395ce07f | friction 120 | tests/friction/120/smallest.cinch | won't build | 2 |  | 2 | 2026-12-24 | Stage 1 is refused by the seed this commit pins: `Cinch.Structural.StructuralPattern` "occurs nested inside another type constructor" |  |
+| c8348fcceca7 | friction 118 | an earlier copy with other variable names (bisect.md at 6539432) | 9 | 100 | 100 | 100 | 2026-12-24 | Stage 3 built from this commit, no patches | its own |
+| c8348fcceca7 | friction 120 | an earlier copy with other variable names (bisect.md at 6539432) | 3 | 2 | 2 | 2 | 2026-12-24 | Stage 3 built from this commit, no patches | its own |
 
 **Bounds, from runs alone.**
 
