@@ -8,16 +8,23 @@ message is the pull request's text.
 `case` rules in `infer/expr.cinch` did not.
 
 **Change.** The three rules had one body between them. It becomes `check-case-value`, which first
-enters such a `let` as `bind-do-value` does. `infer/expr.cinch` grows by two lines, to 2,002, under its
-ceiling of 2,130.
+enters such a `let` as `bind-do-value` does. It binds the `let` under a hidden name, as
+`apply-monotype-argument` does, since a scrutinee may hold a `let` the program wrote, whose name must
+not reach the alternatives. `infer/expr.cinch` grows by three lines, to 2,003, under its ceiling of
+2,130. The lint baseline gains the new function's parameter count, as its neighbours have.
 
-**Edges.** One case in `seed/tests/cinch/refinement_call_arguments` matches a computed argument where
+**Edges.** Two cases in `seed/tests/cinch/refinement_call_arguments`. The first matches a computed argument where
 a type is inferred, where it is expected, and where it is expected refined: one for each rule. The
-seed at `078988572` accepts friction 110's three programs; the new case has not been run.
+seed at `078988572` accepts friction 110's three programs. The second has a
+scrutinee that binds a name the alternatives also use for the parameter. Neither case has been run.
 
-**What the build has to show.** The new case passes on both compilers. The three programs in
+**What the build has to show.** Both new cases pass on both compilers. The three programs in
 tests/friction/110 run. `infer-raw` now makes its result type before it looks at the scrutinee's,
 which should change no result.
+
+**Read by a second reader** before any build: no build error found, and the captured name above found
+and repaired. Left open by reading: whether both compilers prove `r <= 100` in the first case's last
+function.
 
 **Not here.** Two other refusals met with it, each with another cause: a function called on its own
 result (friction 116), and a proof applied to a computed argument (friction 117).

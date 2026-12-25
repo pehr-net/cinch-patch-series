@@ -1,6 +1,6 @@
-From e78bc6ea7823a4cdb47bd0761f430940796028cf Mon Sep 17 00:00:00 2001
+From 718886f2e5b16ebe974f859304762f454ae81154 Mon Sep 17 00:00:00 2001
 From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
-Date: Thu, 24 Dec 2026 19:23:18 -0600
+Date: Thu, 24 Dec 2026 19:29:04 -0600
 Subject: [PATCH] infer: match a call inside the scope of its computed argument
 
 A computed argument to a function whose result type names its parameter is
@@ -22,17 +22,33 @@ by a let first.
 
 The three case rules had one body between them. It is now check-case-value,
 which matches such a scrutinee inside its let, as bind-do-value does for a do
-step.
+step. The let is bound under a hidden name, as apply-monotype-argument binds
+one, so a name bound inside the scrutinee is not in scope in the alternatives.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ---
- compiler/cinch/infer/expr.cinch               | 30 ++++++++++---------
- ..._result_type_is_matched_in_its_scope.cinch | 25 ++++++++++++++++
- 2 files changed, 41 insertions(+), 14 deletions(-)
+ .cinch-lint.baseline                          |  1 +
+ compiler/cinch/infer/expr.cinch               | 31 ++++++++++---------
+ ..._result_type_is_matched_in_its_scope.cinch | 25 +++++++++++++++
+ ..._is_not_in_scope_in_the_alternatives.cinch | 12 +++++++
+ 4 files changed, 55 insertions(+), 14 deletions(-)
  create mode 100644 seed/tests/cinch/refinement_call_arguments/a_computed_argument_in_a_result_type_is_matched_in_its_scope.cinch
+ create mode 100644 seed/tests/cinch/refinement_call_arguments/a_scrutinees_own_binding_is_not_in_scope_in_the_alternatives.cinch
 
+diff --git a/.cinch-lint.baseline b/.cinch-lint.baseline
+index 2ee46bf6b..2ae89cfb3 100644
+--- a/.cinch-lint.baseline
++++ b/.cinch-lint.baseline
+@@ -1256,6 +1256,7 @@ arch/many-params cinch/infer/expr::check
+ arch/many-params cinch/infer/expr::check-alt-body
+ arch/many-params cinch/infer/expr::check-alternatives
+ arch/many-params cinch/infer/expr::check-alternatives-with
++arch/many-params cinch/infer/expr::check-case-value
+ arch/many-params cinch/infer/expr::check-do
+ arch/many-params cinch/infer/expr::check-do-lets
+ arch/many-params cinch/infer/expr::check-do-statements
 diff --git a/compiler/cinch/infer/expr.cinch b/compiler/cinch/infer/expr.cinch
-index 11651ff0a..d20d7c415 100644
+index 11651ff0a..a6913f3f9 100644
 --- a/compiler/cinch/infer/expr.cinch
 +++ b/compiler/cinch/infer/expr.cinch
 @@ -858,12 +858,8 @@ infer-raw classes kinds families env locals expr st = case expr of
@@ -50,17 +66,18 @@ index 11651ff0a..d20d7c415 100644
    ETuple s args -> case infer-fields classes kinds families env locals args st of
      (types, terms, ss) -> (CTuple s (tuple-type types) terms, ss)
    EForget sp atoms value -> case infer classes kinds families env locals value st of
-@@ -882,6 +878,18 @@ infer-raw classes kinds families env locals expr st = case expr of
+@@ -882,6 +878,19 @@ infer-raw classes kinds families env locals expr st = case expr of
    ENeg s value -> infer classes kinds families env locals (EApp s (EVar s (source-method-symbol "algebra/arithmetic.Neg" "negate")) value) st
    EBin s op a b -> infer-operator classes kinds families env locals s op a b st
    other -> term-error (expr-span expr) "expression needs effect, dictionary or dependent elaboration" st
 +-- | Check a case's alternatives over its inferred scrutinee. A scrutinee whose
-+-- type names a retained argument binding is matched inside that binding, as a
-+-- `do` step binds one, so the pattern types stay in the binding's scope.
++-- type names a retained argument binding is matched inside that binding, so the
++-- pattern types stay in its scope. The alternatives cannot name the binding.
 +check-case-value: list/List (String, Kind) -> TypeContext -> ConstructorFamilies -> list/List CheckedBinding -> list/List (String, UType) -> Span -> CoreTerm -> Expr -> UType -> Store -> (CoreTerm, Store)
 +check-case-value classes kinds families env locals s inspected alternatives expected st = case inspected of
 +  CLet location ty id display scheme rhs inner | let-result-escapes inspected ->
-+    case check-case-value classes kinds families (proof-let-env env (MkLocalBinding display scheme id (st.level)) id scheme rhs st) locals s inner alternatives expected st of
++    let hidden = MkLocalBinding (string/concat "#case-let:" (int-to-string (to-int id))) scheme id (st.level)
++    in case check-case-value classes kinds families (proof-let-env env hidden id scheme rhs st) locals s inner alternatives expected st of
 +      (body, done) -> (CLet location expected id display scheme rhs body, done)
 +  other -> let scrutinee = literal-case-value s st alternatives inspected in case sing-type-parts (normalize st (core-type scrutinee)) of
 +    Some (carrier, val) -> check-sing-case s classes kinds families (proof-env-after-term env scrutinee st) locals scrutinee carrier val expected alternatives st
@@ -69,7 +86,7 @@ index 11651ff0a..d20d7c415 100644
  check: list/List (String, Kind) -> TypeContext -> ConstructorFamilies -> list/List CheckedBinding -> list/List (String, UType) -> Expr -> UType -> Store -> (CoreTerm, Store)
  check classes kinds families env locals expr expected st = case normalize st expected of
    UForall qs inner -> check-poly-intro classes kinds families env locals expr (UForall qs inner) st
-@@ -938,10 +946,7 @@ check-unrefined classes kinds families env locals expr expected st = case expr o
+@@ -938,10 +947,7 @@ check-unrefined classes kinds families env locals expr expected st = case expr o
    ECase s value alternatives -> case measured-case-binding env s value alternatives of
      Some scoped -> check classes kinds families env locals scoped expected st
      None -> case infer classes kinds families env locals value st of
@@ -81,7 +98,7 @@ index 11651ff0a..d20d7c415 100644
    ELitInt s text -> check-contextual-literal s expected text st
    ENeg s (ELitInt at text) -> check-contextual-literal s expected (string/concat "-" text) st
    ELitFloat s text -> check-contextual-float-literal s expected text st
-@@ -1067,10 +1072,7 @@ check-refined classes kinds families env locals expr expected carrier st = case
+@@ -1067,10 +1073,7 @@ check-refined classes kinds families env locals expr expected carrier st = case
    ECase s value alternatives -> case measured-case-binding env s value alternatives of
      Some scoped -> check classes kinds families env locals scoped expected st
      None -> case infer classes kinds families env locals value st of
@@ -124,6 +141,24 @@ index 000000000..67a97bda2
 +
 +main: Int
 +main = if expected 1 == 0 && inferred 1 == 0 && refined 1 == 0 then 0 else 1
+diff --git a/seed/tests/cinch/refinement_call_arguments/a_scrutinees_own_binding_is_not_in_scope_in_the_alternatives.cinch b/seed/tests/cinch/refinement_call_arguments/a_scrutinees_own_binding_is_not_in_scope_in_the_alternatives.cinch
+new file mode 100644
+index 000000000..334c63d08
+--- /dev/null
++++ b/seed/tests/cinch/refinement_call_arguments/a_scrutinees_own_binding_is_not_in_scope_in_the_alternatives.cinch
+@@ -0,0 +1,12 @@
++-- expect: run 0
++-- The scrutinee's own `n` is not in scope in the alternatives, which mean the parameter.
++cap: (n: I64) -> Option { r: I64 | r <= n }
++cap n = Some n
++
++outer: I64 -> I64 -> I64
++outer m n = case (let n = wrapping-sub-i64 m 1 in cap n) of
++  Some r -> n
++  None -> 0
++
++main: Int
++main = if outer 10 100 == 100 then 0 else 1
 -- 
 2.53.0
 
