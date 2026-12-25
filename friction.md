@@ -1271,7 +1271,8 @@ the hub for the next one rather than taking a gap.
     2026-12-24) with "typed core contains an unresolved scheme or error term: m.Main.f: a clause
     body is not scoped", at `1:1`, with no line of the program. `let k = wrapping-sub-i64 n 1 in
     case cap k of ...` builds, and so does `let v = cap (wrapping-sub-i64 n 1) in case v of ...`.
-    The seed at `078988572` accepts and runs all three (chatg, the same day). The programs are in
+    The seed at `078988572` accepts and runs all three (chatg, the same day). The two compilers were
+    at different commits, so the seed is still to be run at `dd48b4847`. The programs are in
     tests/friction/110.
 
     *Cause*, read in the source; the third program was written to test it, and builds as it
@@ -1287,6 +1288,57 @@ the hub for the next one rather than taking a gap.
     inflate whose result says it stays within that limit.
     *Workaround:* bind the argument with `let`.
     *Change:* `main/0084`, written and not built.
+116. **A function whose result type names its parameter cannot be called on its own result.** With
+    110's `cap`,
+
+    ```
+    f n = case cap n of
+      Some a -> (case cap a of
+        Some b -> b
+        None -> 0)
+      None -> 0
+    ```
+
+    is refused by plain Stage 3 at `dd48b4847` (cinchb, 2026-12-24) with "independent Core typing
+    disagrees with the declaration or term: m.Main.f", at `1:1`. Calling a second function there,
+    `lid: (m: I64) -> Option { s: I64 | s <= m }`, builds: the same form with other names. The seed at
+    `078988572` accepts and runs both (chatg, the same day). The two compilers were at different
+    commits, so the seed is still to be run at `dd48b4847`. The programs are in tests/friction/116.
+
+    *Cause:* not 110's. Were a hidden binding left inside the call, `lid a` would be refused too, and
+    by 110's message: that test (`typing-definition-contracts-closed`, `typing.cinch`) comes first and
+    passes here. What the refused program has and its control has not is one declaration used twice,
+    the second inside the first's pattern, so both types carry the same binders. That points to a
+    clash of binder identities in the second check of the elaborated term
+    (`definition-structure-closed`). Which comparison fails was not found by reading.
+
+    *Here:* met while looking for the smallest form of 110. No port needs it yet.
+    *Workaround:* give the second call a function of its own.
+    *Change:* accept the call; until then, name its line.
+117. **A proof cannot be applied to a computed argument.** For a proved `assoc x y z`,
+
+    ```
+    use x y z t = assoc x y (wrapping-add-i64 z t)
+    ```
+
+    is refused by plain Stage 3 at `dd48b4847` (cinchb, 2026-12-24) with "type mismatch: expected
+    fn:prim/machine.wrapping-add-i64 z t, found ((prim/machine.wrapping-add-i64 z) t)", at the
+    argument. `by simp [assoc]` proves the same statement. The seed at `078988572` accepts both
+    (chatg, the same day). The two compilers were at different commits, so the seed is still to be
+    run at `dd48b4847`. The programs are in tests/friction/117.
+
+    *Cause*, by reading: not 110's, as nothing is out of scope. One call is spelled in two ways that
+    the comparison does not equate. A statement's call becomes the head `fn:prim/machine...` applied
+    to its arguments (`infer/promoted.cinch`, where `lookup-bv-index-sig` knows the name). An
+    argument's call is read back from its elaborated term, one application at a time under the plain
+    name (`actual-bisim-index-in`, `core/reduce.cinch`, has that form; that this call reaches it was
+    not confirmed).
+
+    *Here:* cinch-compression's Adler-32 lemmas, which carry a fact proved for any value to an
+    expression of a word's bytes.
+    *Workaround:* `by simp [lemma]`, if the lemma's own proof is a tactic. Otherwise take the
+    equality as a hypothesis of a helper lemma, and rewrite with it.
+    *Change:* compare the two spellings as equal, or spell both one way.
 
 ## To recheck on Stage 3
 

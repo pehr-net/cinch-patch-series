@@ -19,7 +19,7 @@ seed at `078988572` accepts friction 110's three programs; the new case has not 
 tests/friction/110 run. `infer-raw` now makes its result type before it looks at the scrutinee's,
 which should change no result.
 
-**Not here.** Two other refusals met with it: a function called on its own result, and a proof
-applied to a computed argument.
+**Not here.** Two other refusals met with it, each with another cause: a function called on its own
+result (friction 116), and a proof applied to a computed argument (friction 117).
 
 **Value.** A correct program is refused with no line of its own to look at.
