@@ -1259,6 +1259,35 @@ the hub for the next one rather than taking a gap.
     also lends its last segment as a qualifier, so no alias may reuse another imported module's
     last segment, and Stage 3 reports the clash at the alias, naming both modules.
 
+110. **A `case` on a call with a computed argument is refused when the call's result type names its
+    parameter.** With
+
+    ```
+    cap: (n: I64) -> Option { r: I64 | r <= n }
+    cap n = Some n
+    ```
+
+    `case cap (wrapping-sub-i64 n 1) of ...` is refused by plain Stage 3 at `dd48b4847` (cinchb,
+    2026-12-24) with "typed core contains an unresolved scheme or error term: m.Main.f: a clause
+    body is not scoped", at `1:1`, with no line of the program. `let k = wrapping-sub-i64 n 1 in
+    case cap k of ...` builds, and so does `let v = cap (wrapping-sub-i64 n 1) in case v of ...`.
+    The seed at `078988572` accepts and runs all three (chatg, the same day). The programs are in
+    tests/friction/110.
+
+    *Cause*, read in the source; the third program was written to test it, and builds as it
+    predicts. The elaborator binds a computed argument to a hidden `let`
+    (`materialize-dependent-view`, `infer/singleton.cinch`), so the call's type names a variable
+    bound inside the call. A `let`, a `do` step and a binding group each test for that
+    (`let-result-escapes`) and move the hidden `let` outward. The three `ECase` rules in
+    `infer/expr.cinch` do not, so the patterns' types name it out of scope. By reading, upstream
+    `c8348fcce` has the same three rules. Entry 16 gives the same message for a `let`-bound lambda;
+    whether one fault causes both was not examined.
+
+    *Here:* cinch-compression's `deflate/gzip`, passing what is left of its output limit to an
+    inflate whose result says it stays within that limit.
+    *Workaround:* bind the argument with `let`.
+    *Change:* `main/0084`, written and not built.
+
 ## To recheck on Stage 3
 
 What the seed's parser and checker accepted or reported, which Stage 3 decides with its
