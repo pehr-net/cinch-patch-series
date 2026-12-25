@@ -48,6 +48,7 @@ The new path is reached only where today's reading of the call has already repor
 declaration that checks today is read as before. A list measure such as `length-nat xs`, itself a
 quantified function, is one of those.
 
-Tests: `seed/tests/cinch/quantified_precondition_calls/`, two cases: the quantified declaration
+Tests: `seed/tests/cinch/quantified_precondition_calls/`, three cases: the quantified declaration
 above and the plain one before it, both checking on the seed and on Stage 3. On plain `dd48b4847`
-the quantified one checks on the seed and is refused on Stage 3; the plain one checks on both.
+the quantified one checks on the seed and is refused on Stage 3; the plain one checks on both. The
+third calls `get b 2` with no bound proved, and must be refused.
