@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -49,10 +50,6 @@ class ReadLog(unittest.TestCase):
     def test_a_suite_that_died_did_not_run(self):
         self.assertFalse(wide.read_log('test t ... \nerror: test failed (signal: 6, SIGABRT)\n')['ran'])
 
-    def test_the_case_test_without_its_case_does_not_count(self):
-        self.assertEqual(wide.read_log('test one_corpus_case ... FAILED\nfailures:\n    one_corpus_case\n\n'
-                                       'test result: FAILED. 0 passed; 1 failed; 0\n')['failed'], [])
-
 
 class Judge(unittest.TestCase):
     def new(self, item, base):
@@ -72,18 +69,28 @@ class Judge(unittest.TestCase):
         self.assertEqual(self.new(log('a/x.cinch'), None), ['corpus'])
 
 
+class Ends(unittest.TestCase):
+    def test_what_runs_past_its_limit_goes_with_all_it_started(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / 'late'
+            self.assertFalse(wide.ends(['bash', '-c', f'(sleep 1.5; touch {f}) & sleep 9'], 0.5))
+            time.sleep(1.6)
+            self.assertFalse(f.exists())
+        self.assertTrue(wide.ends(['true'], 9))
+
+
 @unittest.skipUnless(shutil.which('cargo') and shutil.which('git'), 'needs cargo and git')
 class Seed(unittest.TestCase):
     """The seed side end to end on a toy crate: a base made once, then an item that breaks a suite it
     does not touch."""
 
-    def test_the_corpus_goes_first_then_what_the_item_names(self):
+    def test_what_the_item_names_goes_first_and_the_corpus_is_left_out(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / 'seed/tests').mkdir(parents=True)
             for name, text in (('a', ''), ('b', 'nominal'), ('c', 'nominal unify'), ('d', 'nominally'), ('cinch_corpus', '')):
                 (Path(tmp) / f'seed/tests/{name}.rs').write_text(text)
             self.assertEqual(wide.ordered(wide.suites_of(tmp), ['d'], ['nominal', 'unify'], tmp),
-                             ['cinch_corpus', 'd', 'c', 'b', 'a'])
+                             ['d', 'c', 'b', 'a'])
 
     def test_an_item_that_breaks_an_untouched_suite_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -117,6 +124,17 @@ class Seed(unittest.TestCase):
             self.assertIn('seed holds: fails, to be run again alone: one', broken.stdout)
             self.assertNotIn(f'base {base[:9]}', broken.stdout)
             self.assertEqual(list((top / 'item/build').glob('wide-target*')), [])
+            # Named suites alone: the item's judged, the base's kept and the rest left for later.
+            shutil.rmtree(top / 'results')
+            some = subprocess.run([*line, '--suite', 'holds'], env=env, capture_output=True, text=True, check=False)
+            self.assertEqual(some.returncode, 1, some.stdout + some.stderr)
+            self.assertIn('seed holds: failing with the item, not on the base: one', some.stdout)
+            self.assertNotIn('known', some.stdout)
+            self.assertFalse((top / 'results/seed/results.json').exists())
+            self.assertEqual(list(json.loads((top / 'results/seed/partial.json').read_text())['suites']), ['holds'])
+            wrong = subprocess.run([*line, '--suite', 'cinch_corpus'], env=env, capture_output=True, text=True, check=False)
+            self.assertIn('no such suite here: cinch_corpus', wrong.stderr)
+            subprocess.run(line[:line.index('--item')], env=env, capture_output=True, text=True, check=True)
             # A base run stopped part way goes on from what it has.
             results = top / 'results/seed/results.json'
             (results.parent / 'partial.json').write_text(json.dumps({'of': base, 'suites': {'known': json.loads(results.read_text())['suites']['known']}}))

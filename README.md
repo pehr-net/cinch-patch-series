@@ -27,15 +27,18 @@ What `pr.py` asks of a runner, so that you can write one for your own machines:
 - r4. **The phases**: `--phase build` needs a machine's build capacity (`--jobs N` of it) and keeps
   the tree; `--phase test` runs the remaining gates on that tree and removes it. Together they are
   the whole check, so a runner can build several items at once and test each as it is ready. A
-  check that ends leaves its logs, bundle and base results; `--keep` leaves its trees too.
+  check that ends leaves its logs, bundle and base results (one made wrong goes with `pr.py forget RECORD --base COMMIT`); `--keep` leaves its trees too.
 - r6. **The wide gate** (`wide.py`): every upstream `seed/tests` suite with the item applied, on the
-  seed and on Stage 3, judged against plain upstream test by test and corpus case by case. An item
+  seed and on Stage 3, judged against plain upstream test by test. The corpus suite is left to the test phase, which judges
+  every case, so a combined branch needs that phase too. An item
   that changes `compiler/` or `seed/src` can break a suite it never touches, so its check says a
   wide run is owed, and it needs one before it is posted: `--wide` in a whole check, or `--phase
   wide` on a kept tree, whose item may be a branch combining several. `pr.py base seed` and `pr.py
   base stage3` make upstream's own results, once per base revision, for every item to read; both
   sides run on one machine, since a result may depend on it. It is hours of work: `--jobs N` is for
   each side, failures print as they land, and `--first SUITE` puts a suite early.
+  For early evidence, `--phase wide --side stage3 --suite A --suite B` runs only what it names, on
+  the item and, where not yet kept, on the base; it says that the whole run is still owed.
 - r5. **The record**: a check that passes leaves `N.bundle`, the branch, and `N.json`: the item, its
   commit, the base, the compiler and the commit that compiler was built from.
 - r7. **Taking a branch**: `pr.py take N` leaves the `passes on base: REASON` comment lines, which the
