@@ -14,6 +14,20 @@ from unittest import mock
 import pr
 
 
+class OpenRequests(unittest.TestCase):
+    """`merge` prints how an item stands against upstream's open pull requests, and goes on whatever it finds."""
+
+    def asked(self, n):
+        with mock.patch.object(pr, 'conf', SimpleNamespace(PR={'fork': '/fork'}), create=True), \
+                mock.patch.object(pr.subprocess, 'run', return_value=SimpleNamespace(returncode=1)) as run:
+            pr.open_requests(n)
+        return [c.args[0][1:] for c in run.call_args_list]
+
+    def test_a_patch_is_asked_about_and_a_documentation_item_is_not(self):
+        self.assertEqual(self.asked('0076'), [[str(pr.REPO / 'upstream_conflicts.py'), '--repo', '/fork', '--fetch', '--ours', '0076']])
+        self.assertEqual(self.asked('d0004'), [])
+
+
 class ItemPatches(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -1042,6 +1056,38 @@ class MergeGate(unittest.TestCase):
     def test_the_check_runs_it_before_it_builds_and_the_merge_step_stops_there(self):
         order = [pr.CHECK.index(x) for x in ('gate merge merged', 'if [ "$PHASE" = merge ]; then exit 0', '@TAKE@', 'gate bootstrap-check')]
         self.assertEqual(order, sorted(order))
+
+
+class FlakyReport(unittest.TestCase):
+    """The text-file-busy report counts test phases since a merge step last failed that way, and
+    never fails a check, whether its program runs or not."""
+
+    def report(self, program, seen=''):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / 'text_file_busy.rs').write_text('')
+            (root / 'text-file-busy.txt').write_text(seen)
+            bin_ = root / 'bin'
+            bin_.mkdir()
+            (bin_ / 'rustc').write_text('#!/bin/sh\nfor o; do last=$out; out=$o; [ "$last" != -o ] || t=$o; done\n'
+                                        f"printf '#!/bin/sh\\n{program}\\n' > $t; chmod 755 $t\n")
+            (bin_ / 'rustc').chmod(0o755)
+            script = 'set -e\nN=0001\n' + pr.FLAKY_REPORT.format(BUNDLES=root / 'pr-bundles', INPUT=root) + 'flaky_report || true\necho after\n'
+            done = subprocess.run(['bash', '-c', script], capture_output=True, text=True,
+                                  env={**os.environ, 'PATH': f'{bin_}:{os.environ["PATH"]}'})
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn('after', done.stdout)
+            return done.stdout
+
+    def test_counts_from_the_last_recurrence(self):
+        self.assertIn(' 2 test phases', self.report('echo ran', 'phase a 1\nrecurred b 1\nphase c 1\n'))
+
+    def test_says_when_to_remove_it(self):
+        self.assertNotIn('remove', self.report('echo ran', 'phase a 1\n' * 18))
+        self.assertIn('so remove', self.report('echo ran', 'phase a 1\n' * 19))
+
+    def test_a_failing_variant_fails_no_check(self):
+        self.assertIn('must hold failed', self.report('exit 1'))
 
 
 class CacheWiring(unittest.TestCase):

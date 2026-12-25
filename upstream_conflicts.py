@@ -249,7 +249,7 @@ def main():
         if o['commit'] and o['on_main']['merged']:
             _, o['on_all_theirs'] = repo.merge(stack, o['on_main']['merged'])
     pile, order, refused = top, [], {}
-    for k in CANDIDATES:
+    for k in [c for c in CANDIDATES if not args.ours or c in args.ours]:
         # The branch named for the item, or its newest suffix, before any patch file.
         named = [o for o in items if number(o['name']) == k and o['on_main'] and o['on_main']['merged']]
         named.sort(key=lambda o: (o['name'] == f'pr/{k}', o['from'] == 'branch', o['name']), reverse=True)

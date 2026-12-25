@@ -181,6 +181,16 @@ def takes_slot(phase, n):
     return phase != 'merge' and not (phase == 'test' and n.startswith('d'))
 
 
+def open_requests(n):
+    """How item `n` stands against upstream's open pull requests, printed from here before the gate.
+    It decides nothing: which of the two lands first is upstream's choice."""
+    if n.startswith('d'):
+        return   # upstream_conflicts.py reads compiler patches only
+    subprocess.run([sys.executable, str(REPO / 'upstream_conflicts.py'), '--repo', os.path.expanduser(conf.PR['fork']),
+                    '--fetch', '--ours', n], check=False)
+    print(flush=True)
+
+
 def check_line(unit, inbox, holder, script, reads=(), slot=None):
     """The line a check runs as root on the VM: the item into `inbox`, then the lane's own unit
     (`unit`, the runner's sandbox.unit), which takes the lane's lock exclusive and only then
@@ -248,6 +258,23 @@ def seed(stage3, stack, rev):
     choose = getattr(stage3, 'plain_tree', None)
     tree = choose(stack, rev) if choose else stage3.TREE
     return f'{tree}/build/bootstrap/stage3/cinch'
+
+
+# Near variants of an upstream test that failed once with "Text file busy" (tests/flaky/text_file_busy.rs,
+# which says when, why, and when to remove all of this). It reports and never fails a check: what it
+# measures is upstream's test and the machine, not the item. text-file-busy.txt, beside the bundles,
+# holds a line for each test phase and for each time a merge step failed that way.
+FLAKY_REPORT = """flaky_report() {{
+  local seen=$(dirname {BUNDLES})/text-file-busy.txt d n
+  d=$(mktemp -d) || return 0
+  if rustc --edition 2021 -O -o $d/t {INPUT}/text_file_busy.rs > $d/log 2>&1 && TMPDIR=$d timeout 120 $d/t > $d/log 2>&1
+  then cat $d/log; else echo "text-file-busy: a variant that must hold failed, or did not run (this fails no check):"; tail -n 15 $d/log; fi
+  rm -rf $d
+  echo "phase $(date '+%Y-%m-%d %H:%M') $N" >> $seen || return 0
+  n=$(awk '/^recurred/ {{ n = 0 }} /^phase/ {{ n++ }} END {{ print n + 0 }}' $seen)
+  echo "text-file-busy: $n test phases since it was last seen here$([ $n -lt 20 ] || echo ': 20 or more, so remove tests/flaky/text_file_busy.rs and FLAKY_REPORT')"
+}}
+"""
 
 
 # The suites an item adds or changes, on the seed and on Stage 3, judged against plain upstream:
@@ -684,6 +711,9 @@ merged() (
     local s=$(date +%s)
     if merge_step $1 > {LOGS}/merge-$1.log 2>&1; then echo "ok $1 ($(( $(date +%s) - s )) s)"; return 0; fi
     echo "FAILED $1 ($(( $(date +%s) - s )) s), {LOGS}/merge-$1.log:"; tail -n 15 {LOGS}/merge-$1.log
+    ! grep -aq "Text file busy" {LOGS}/merge-$1.log || {{ # FLAKY_REPORT counts from here; the log is kept, since a rerun writes over it
+      echo "recurred $(date '+%Y-%m-%d %H:%M') $N $1" >> $(dirname {BUNDLES})/text-file-busy.txt
+      cp {LOGS}/merge-$1.log $(dirname {BUNDLES})/text-file-busy-$(date +%Y%m%d-%H%M%S).log; }}
     return 1
   }}
   merge_step() {{
@@ -849,7 +879,8 @@ corpus() {{
   cargo test --offline --manifest-path seed/Cargo.toml --test cinch_corpus > {LOGS}/corpus-seed-all.log 2>&1 || true
   judge_corpus seed {LOGS}/corpus-seed-all.log
 }}
-""" + SUITES_GATE + NEW_TESTS_GATE + """CRATES=$(crate_tests)
+""" + SUITES_GATE + NEW_TESTS_GATE + FLAKY_REPORT + """CRATES=$(crate_tests)
+flaky_report || true
 gate corpus-seed corpus
 grep -ah "^corpus " {LOGS}/corpus-seed.log || true
 [ -z "$SUITES" ] || gate suites-seed suites
@@ -914,7 +945,7 @@ python3 {INPUT}/wide.py $SIDE --base $BASE_REV --results {WORK}/pr-base-suites/$
 
 
 def with_wide(payload=None):
-    """`payload`, a tar of the item (none for the base alone), with wide.py and caselimit.py beside the item."""
+    """`payload`, a tar of the item (none for the base alone), with the scripts a check runs beside the item."""
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode='w:gz') as out:
         if payload:
@@ -923,6 +954,7 @@ def with_wide(payload=None):
                     out.addfile(info, tar.extractfile(info) if info.isfile() else None)
         for name in ('wide.py', 'caselimit.py'):
             out.add(REPO / name, name)
+        out.add(REPO / 'tests/flaky/text_file_busy.rs', 'text_file_busy.rs')
     return buf.getvalue()
 
 
@@ -1092,7 +1124,7 @@ def main():
     ap.add_argument('step', choices=('check', 'merge', 'take', 'base', 'forget'),
                     help='check writes work/cinch-pr-LANE and a bundle on the VM; merge runs its first gate alone, in a '
                          'minute or two, keeping nothing: the item merged with the newest upstream main fetched, through '
-                         "upstream's own quick steps; take fetches it here; base makes the "
+                         "upstream's own quick steps, after how it stands against upstream's open pull requests; take fetches it here; base makes the "
                          "wide gate's results of plain upstream on one side, once per base revision; forget removes one record of plain upstream on the VM, named "
                          "as its file, that was made wrong (--base, the full commit)")
     ap.add_argument('n', help='the item number, as in the patch file names (0013); for base, seed or stage3; '
@@ -1136,6 +1168,7 @@ def main():
     stack = hosts.pick(args.stack)
     if args.step == 'merge':
         apart(n)
+        open_requests(n)
         args.phase = 'merge'
     elif args.phase != 'both' and n.startswith('d'):
         sys.exit('a docs item builds nothing: check it whole, without --phase')
