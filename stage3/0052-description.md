@@ -49,18 +49,21 @@ matter), with the precondition for its symbol, and refuses one that differs with
 it also refuses a `natToI64` that drops the result relation `data/nat` gives it, as Stage 3's result
 comparison does.
 Its table, `guarded_runtime_contract` in `check_decls.rs`, mirrors the guards in Stage 3's rows and
-says so. Only `data/bytes` and `data/nat` declare these symbols, and they already state these guards,
+says so. The seed keeps this table of its own rather than reading the guards from a shared source,
+as it already keeps its own reading of every other intrinsic. Only `data/bytes` and `data/nat` declare these symbols, and they already state these guards,
 so nothing in the repository changes behaviour.
 
-One range is left as it is today: `bytes/set`'s 0 to 255 value. A value parameter's own refinement
-is read as its carrier, as it already is for every intrinsic but `bytes/copy-range` and
-`nat/from-i64`, which this change brings into line; their rows refine no parameter, so nothing they
-accepted changes. So a redeclaration without the range
-still compiles, and the runtime's test traps a value above 255. The library writes the value as
-`InRange 0 255 Nat`, whose bounds are Int. It normalizes to a promoted refinement
-(`0 <= integer-index x`) that a Nat row cannot equal, and a module that imports `bytes/set` may not
-have `algebra/arithmetic` in scope to name `InRange` in the row. The seed leaves it alone in the
-same way.
+One range is left as it is today: `bytes/set`'s 0 to 255 value. The comparison reads a value
+parameter by its carrier and leaves its refinement out, as Stage 3 already does for every intrinsic
+but `bytes/copy-range` and `nat/from-i64`, which this change brings into line; their rows refine no
+parameter, so nothing they accepted changes. The library writes the value as `InRange 0 255 Nat`,
+whose bounds are Int. It normalizes to a promoted refinement (`0 <= integer-index x`) that a Nat row
+cannot equal, and a module that imports `bytes/set` may not have `algebra/arithmetic` in scope to
+name `InRange` in the row. So a redeclaration without the range still compiles, and the runtime's
+test traps a value above 255. That is safe: the range test stops a wider value before it is stored,
+so the most such a redeclaration can do is reach that trap, which is the behaviour today. What the
+change refuses is a missing or weaker guard, the bounds a call must prove before the runtime's word
+runs. The seed leaves the value range alone in the same way.
 
 Tests: `seed/tests/cinch/guarded_intrinsic_declarations/`, nine cases. The access with no bound, with
 a weaker bound (no `0 <= i`), `nat/sub` without `b <= a`, `nat/to-i64` without its range and
@@ -72,14 +75,3 @@ range left above. Each holds on the seed and on Stage 3.
 Checked on `078988572`: `tooling/bootstrap.sh --seed-stage3 auto check` as AGENTS.md gives it, with
 plain `078988572`'s Stage 3 named as the seed in place of `auto` (its stages, fixed point, smokes and
 interface self-check), and the nine cases on the seed and on Stage 3, all passing.
-
-Questions for review:
-
-- How would you like a value parameter's refinement compared at a declaration? Matching
-  `InRange 0 255 Nat` structurally fails on the Int promotion; proving each refinement implies the
-  other, as `byte-read-result-contract` does for `bytesGet`'s result, would hold it. This change
-  leaves it out.
-- The seed states these twenty guards a second time, in its own table. For `natSub` and
-  `natToI64`, a precondition column in `runtime_builtins!` (`seed/runtime/abi_source_manifest.rs`),
-  which both compilers read, could hold them once, though `natFromI64` takes its guard from its
-  contract row today. Would you rather have that column?
