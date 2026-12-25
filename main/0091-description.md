@@ -41,7 +41,7 @@ a program and starts it, or has it started, in a file with other tests that star
 - b. `seed/tests/bootstrap_pipeline.rs`, the fake `clang` (3 tests);
 - c. `seed/tests/prim_verify_diff.rs`, the mock `cvc5` (13 tests);
 - d. `seed/tests/staging.rs`, `schema_tool` (32 tests);
-- e. `tools/cinch-bootstrap/tests/bootstrap_tests.rs`, `write_fake_clang` and eight more places (27 tests,
+- e. `tools/cinch-bootstrap/tests/bootstrap_tests.rs`, `write_fake_clang` and other places (27 tests,
   some of them one at a time under a lock). It runs in the same CI step as `filter_tests`.
 
 `tools/cinch-llvm-daemon/src/lib.rs` does it too, but has only one test. The Stage 3 runner uses one
