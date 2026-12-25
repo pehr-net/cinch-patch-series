@@ -4,7 +4,8 @@ The Cinch Patch Series, one of our three Cinch projects (the fork's `pehr/projec
 patches against Cinch at commit `e5cec2255531`, the pin in the private runner's `infra/conf.py`, from what the
 ports and the bindings taught us. Each item goes upstream only when Pehr decides to send it,
 and the reason it would be valued upstream is written beside it, because a finished patch is
-not by itself a reason. One has been sent and merged: 0014, as iand675/cinch#351.
+not by itself a reason. One has been sent and merged: 0014, as iand675/cinch#351. One is posted
+and open: 0071, as iand675/cinch#389.
 
 The commands named `infra/...` below are the private runner's: the maintainers' tooling that
 builds Cinch with these patches on their own machines. `pr.py` runs here, with the runner's
@@ -261,7 +262,8 @@ add the line here when it is given. Each line names the change and the workspace
 - z. 0073: an import form opening no bare names; dropped, since `import X as x` already is one
   (workspace imports, held/0073-evidence-whole-module-imports.md).
 
-- za. 0071: a finalized block's reclaimer on the fast free (the relgraph session).
+- za. 0071: a finalized block's reclaimer on the fast free (the relgraph session). Posted
+  2026-12-24 as iand675/cinch#389, at `cda0f3456`.
 - zb. 0072: `String` as an export parameter, deferred (the export routes).
 - zc. 0074 to 0079: taken; 0080: the line of an imported declaration in its errors (0056's sister).
 
@@ -663,7 +665,7 @@ face, with the table of all three.
 | `friction-rust-seed.md` | The friction log's parked seed items |
 | `cinch-upstream.md` | What Cinch's repository has done since our pin |
 | `pr.py` | An item made into a pull-request branch and checked on a build machine, through the private runner |
-| `stage3/0071-*` | none | The small heap's fast free leaves a finalized block (`Managed`, `LocalManaged`, `Owned`) to the slow path that runs its reclaimer, in `dispose_fast` (rc.rs) and `cinch_free` (abi.rs) | At `078988572`, on Stage 3 with a base artifact built from the tree, a program whose reclaimer sets a byte exits 0 without the change and 1 with it; `seed/runtime/tests/finalized_fast_free.rs` fails without it and passes with it. The kit's check at `dd48b4847` is running (`stage3/0071-description.md`) | A `Managed` value's reclaimer never ran with the fast free on, the default since 54af62faa, so a program holding a file or a foreign handle never released it |
+| `stage3/0071-*` | none | The small heap's fast free leaves a finalized block (`Managed`, `LocalManaged`, `Owned`) to the slow path that runs its reclaimer, in `dispose_fast` (rc.rs) and `cinch_free` (abi.rs) | At `078988572`, on Stage 3 with a base artifact built from the tree, a program whose reclaimer sets a byte exits 0 without the change and 1 with it; `seed/runtime/tests/finalized_fast_free.rs` fails without it and passes with it. Checked at `dd48b4847`, 2026-12-24: every gate passed, and what fails on the corpus fails on the base too, 31 of 751 on the seed and the same 74 on Stage 3. Its branch merged with upstream main `c8348fcce` builds from cold | A `Managed` value's reclaimer never ran with the fast free on, the default since 54af62faa, so a program holding a file or a foreign handle never released it |
 
 ## Licence
 
