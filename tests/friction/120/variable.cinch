@@ -1,0 +1,8 @@
+-- The arm's k is the scrutinee itself: any reading gives 2.
+f: Int -> Int -> Int
+f n k = case n of
+  0 -> 0
+  k -> k
+
+main: Int
+main = f 2 7

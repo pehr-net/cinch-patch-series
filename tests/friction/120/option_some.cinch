@@ -1,0 +1,8 @@
+-- The arm's n is the value held, not the option.
+held: Option Int -> Int
+held n = case n of
+  Some n -> n
+  None -> 0
+
+main: Int
+main = held (Some 2)

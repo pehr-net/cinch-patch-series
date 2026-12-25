@@ -1414,6 +1414,35 @@ the hub for the next one rather than taking a gap.
     *Change:* item 0086, which binds the moved `let` under a hidden name. The programs are in
     tests/friction/118.
 
+120. **A pattern variable with the scrutinee's name means the scrutinee, and the answer is silently
+    wrong.** With
+
+    ```
+    rest: List I64 -> List I64
+    rest xs = case xs of
+      x : xs -> xs
+      [] -> []
+    ```
+
+    `rest [1, 2, 3]` has three elements from plain Stage 3 at `dd48b4847` (cincha, 2026-12-24), and two
+    from the seed at `078988572`. No error is reported. Naming the tail `ws` gives two on both. The
+    compilers were at different commits, so the seed is still to be run at `dd48b4847`.
+
+    *Forms.* Wrong: a list pattern, also under a guard. Refused, where the seed accepts:
+    `case p of (p, q) -> p` ("type mismatch: expected Int, found (Int, Int)"), and recursion on the
+    reused name ("not proved terminating"), so it does not loop. Right: `Some n` on `n`, and a plain
+    variable pattern, where both readings are one value. Open: whether a false bound or equation is
+    accepted this way.
+
+    *Cause*, by reading: `proof-case-alias` (`infer/singleton.cinch`) gives a `case` on a local its
+    refined value by a new binding under the local's name, in front of the pattern's variables, and
+    names are looked up by name.
+
+    *Here:* nowhere in our ports, by the search of friction 118, which has the same blind spots.
+    *Workaround:* give the pattern variable a name of its own.
+    *Change:* item 0087, which binds the refined value under a hidden name where the pattern has
+    taken the local's; not built yet. The programs are in tests/friction/120.
+
 ## To recheck on Stage 3
 
 What the seed's parser and checker accepted or reported, which Stage 3 decides with its
