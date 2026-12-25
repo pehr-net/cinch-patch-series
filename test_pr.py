@@ -99,6 +99,19 @@ class BaseCompiler(unittest.TestCase):
     def test_the_named_tree_comes_before_the_runners(self):
         self.assertEqual(self.pick('/c/tree', SimpleNamespace(base_compiler=lambda *_: '/r')), '/c/tree')
 
+    def test_a_base_without_its_own_compiler_is_refused(self):
+        bare = SimpleNamespace(plain_tree=lambda stack, rev: f'/pin/{rev[:3]}')
+        none = SimpleNamespace(base_compiler=lambda *_: None, plain_tree=bare.plain_tree)
+        for runner in (bare, none):
+            with self.assertRaises(SystemExit) as e:
+                pr.seed_tree(runner, 'm', self.BASE, None, 'b' * 40)
+            self.assertIn(f'no plain compiler of the base {self.BASE} on m', str(e.exception))
+            self.assertEqual(pr.seed_tree(runner, 'm', self.BASE, None, self.BASE)[0], None)
+            self.assertEqual(pr.seed_tree(runner, 'm', self.BASE, None, 'a' * 9)[0], None)   # a pin given short
+            self.assertIn('/pin/bbb/', pr.seed_tree(runner, 'm', self.BASE, None, 'b' * 40, docs=True)[1])
+        own = SimpleNamespace(base_compiler=lambda stack, base: f'/r/{base[:3]}')
+        self.assertEqual(pr.seed_tree(own, 'm', self.BASE, None, 'b' * 40), ('/r/aaa', '/r/aaa/build/bootstrap/stage3/cinch'))
+
     def test_a_check_records_what_it_used_beside_the_bundle(self):
         with tempfile.TemporaryDirectory() as tmp:
             script = pr.CHECK[pr.CHECK.index("printf '{{\"item\""):].format(BUNDLES=tmp, SEED='/c/tree/cinch')
@@ -704,41 +717,6 @@ class NewTestsFailOnTheBase(GateTree, unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which('git'), 'needs git')
-class PinNote(unittest.TestCase):
-    """CHECK's note before suites-stage3, run on a throwaway repository with two commits."""
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.repo = Path(self.tmp.name)
-        git = ['git', '-C', str(self.repo), '-c', 'user.name=t', '-c', 'user.email=t@t']
-        subprocess.run(['git', 'init', '-q', str(self.repo)], check=True)
-        self.revs = []
-        for text in ('pin', 'base'):
-            subprocess.run([*git, 'commit', '-q', '--allow-empty', '-m', text], check=True)
-            self.revs.append(subprocess.run([*git, 'rev-parse', 'HEAD'], capture_output=True, text=True,
-                                            check=True).stdout.strip())
-        lines = pr.CHECK.splitlines()
-        start = next(i for i, x in enumerate(lines) if x.startswith('if ') and 'PIN^{{commit}}' in x)
-        self.note = '\n'.join(lines[start:start + 3]).replace('{{', '{').replace('}}', '}')
-
-    def tearDown(self):
-        self.tmp.cleanup()
-
-    def run_note(self, pin, base):
-        script = f'G="git -C {self.repo}"\nSUITES=ffi\nPIN={pin}\nBASE={base}\n{self.note}\n'
-        return subprocess.run(['bash', '-c', script], capture_output=True, text=True, check=True).stdout
-
-    def test_a_base_past_the_pin_is_noted(self):
-        pin, base = self.revs
-        self.assertIn(f"from the pin's plain Stage 3 ({pin[:7]}", self.run_note(pin, base))
-
-    def test_a_base_at_the_pin_says_nothing(self):
-        self.assertEqual(self.run_note(self.revs[1], self.revs[1]), '')
-
-    def test_a_short_pin_at_the_base_says_nothing(self):
-        self.assertEqual(self.run_note(self.revs[1][:9], self.revs[1]), '')
-
-
 class LibraryArtifact(unittest.TestCase):
     """CHECK's base-artifact step and the bootstrap gate after it, run on a throwaway repository
     with a stub `gate` and a stub builder; the Stage 3 gates read from the script's text."""

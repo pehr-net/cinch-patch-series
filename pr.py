@@ -69,7 +69,8 @@ the full commit it used. --compiler TREE (or CINCH_SERIES_COMPILER) names a tree
 plain upstream at exactly that commit, whose built Stage 3 is the SEED, so the seed stands at the
 item's own base and base results on Stage 3 come from it; the check holds TREE.lock shared while
 it runs. Without one the runner's stage3.base_compiler(stack, base) may give such a tree;
-otherwise the SEED is the plain Stage 3 at the pin, as above. The check writes what it used, item
+otherwise the SEED is the plain Stage 3 at the pin, as above, and the base must be the pin: the
+check refuses to start on another base without that base's own compiler (NOT_THE_BASES). The check writes what it used, item
 commit, base, compiler and the compiler's commit, to target/pr-bundles/N.json beside the bundle.
 --phase build stops after bootstrap-check, compiles the test binaries the remaining gates run (the
 seed's corpus and suite tests, those --lib and --seed-test name, the bootstrap crate's when the
@@ -220,6 +221,23 @@ def base_compiler(stage3, stack, base, given=None):
         sys.exit(f'--compiler {tree} stands at {got.stdout.strip()}, not at the base {base}: base results come from it, '
                  'so it must be plain upstream at the item\'s own base')
     return tree
+
+
+NOT_THE_BASES = """no plain compiler of the base {base} on {stack}, and the pin's is of {pin}.
+What fails on the base is judged with the base's own compiler: another commit's lacks what the base's
+tests came with, so its failures would excuse the item's. Have the runner make the base's plain
+Stage 3, or name a tree of it with --compiler."""
+
+
+def seed_tree(stage3, stack, base, given, pin, docs=False):
+    """(the base's own compiler tree or None, the SEED): the base's own, else the pin's where the pin
+    is the base, or for a documentation item, which runs no compiler. Anything else ends the check."""
+    own = base_compiler(stage3, stack, base, given)
+    if own:
+        return own, f'{own}/build/bootstrap/stage3/cinch'
+    if not base.startswith(pin) and not docs:
+        sys.exit(NOT_THE_BASES.format(base=base, stack=stack, pin=pin))
+    return None, seed(stage3, stack, pin)
 
 
 def seed(stage3, stack, rev):
@@ -781,9 +799,6 @@ corpus3() {{
 }}
 gate corpus-stage3 corpus3
 grep -h "^corpus " {LOGS}/corpus-stage3.log || true
-if [ "$($G rev-parse --verify -q "$PIN^{{commit}}")" != "$BASE" ]; then
-  echo "note: Stage 3 base results come from the pin's plain Stage 3 ($($G rev-parse --short "$PIN" 2>/dev/null || echo $PIN)) with the tests of base $($G rev-parse --short $BASE)"
-fi
 # The series' refusal corpus (refuse/): each case this item's build can be held to, through
 # the same runner, measuring the item's commit with the one copied case beside it. A case naming
 # another item on its `-- needs:` line waits for that item.
@@ -1073,8 +1088,7 @@ def main():
     own, compiler = None, ''
     print('base:', base)
     if args.step != 'merge':
-        own = base_compiler(stage3, stack, base, args.compiler)
-        compiler = f'{own}/build/bootstrap/stage3/cinch' if own else seed(stage3, stack, conf.CINCH['commit'])
+        own, compiler = seed_tree(stage3, stack, base, args.compiler, conf.CINCH['commit'], docs=n.startswith('d'))
         print('seed:', compiler, '(at the base)' if own else '(at the pin)')
     script = with_cache(WIDE_BASE if args.step == 'base' else CHECK, sandbox, stage3).format(
                           CACHE_GB=stage3.CACHE_GB, TREE=TREE, WATCH=stage3.WATCH, INPUT=INPUT, CACHE=stage3.CACHE, LOGS=LOGS,
