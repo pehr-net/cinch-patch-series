@@ -1355,8 +1355,8 @@ the hub for the next one rather than taking a gap.
     Plain Stage 3 at `dd48b4847` builds and runs it. The seed at `078988572`, with cinch-patch-series'
     seed patches, refuses the call: "the obligation `(pos + len) <= n` needs `Dec` evidence or a
     branch fact at this use ... no evidence for `(pos + len) <= n` is in scope here" (both cincha,
-    2026-12-24). The two compilers were at different commits, so the seed is still to be run at
-    `dd48b4847`. The program is tests/friction/seed/119.cinch.
+    2026-12-24). At `dd48b4847`, with the same patches, the seed refuses the same guard in cinch-arrow's
+    `buf-slice`, by the same message. The program is tests/friction/seed/119.cinch.
 
     *Cause:* not looked for. In programs cut from arrow/buf the seed also refused `nat/from-i64 pos + nat/from-i64 len
     <= nat/from-i64 n`, `checked-add-i64` with a test of its result, and `case decide (pos + len <= n)`,
