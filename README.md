@@ -153,6 +153,8 @@ the change makes work. Sending each one stays Pehr's decision, item by item.
     what upstream builds: `python3 pr.py merge N`. A compiler file at its line ceiling
     (`tools/cinch-tooling/src/layout.rs`) is split first, in a commit of its own, never
     raised;
+  - it is checked against upstream's other open pull requests, `python3 upstream_conflicts.py
+    --repo CLONE --fetch`, and any printed as `unread` is read first (`reports/upstream-prs.md`);
   - it changes none of the files the train keeps for `main` (`MAIN_ONLY_FILES` in that
     script: the stage 0 and library provider locks and the telemetry baseline). A fix that
     needs a pin to move leaves that part to upstream and says so;
