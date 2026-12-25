@@ -192,8 +192,14 @@ def main():
         if heads[p['number']] != p['head']['sha']:
             raise SystemExit(f'#{p["number"]}: fetched {heads[p["number"]][:9]}, now {p["head"]["sha"][:9]}: run with --fetch')
     items = ours(repo, set(args.ours or ()))
-    # A pull request of ours is compared as theirs, but not with its own item.
-    posted = {n: {number(o['name']) for o in items if o['commit'] == h} for n, h in heads.items()}
+    # A pull request of ours is compared as theirs, but not with its own item. It may carry a
+    # maintainer's commits on top of ours, so a branch of ours within it counts.
+    def within(o, head):
+        def holds(tip):
+            return repo.run('merge-base', '--is-ancestor', o['commit'], tip, ok=(0, 1)).returncode == 0
+        return o['from'] == 'branch' and holds(head) and not holds(top)
+
+    posted = {n: {number(o['name']) for o in items if within(o, h)} for n, h in heads.items()}
 
     def on_main(commit):
         merged, paths = repo.merge(top, commit)
@@ -222,7 +228,7 @@ def main():
                 paths = sorted(set(paths) - set(mine['behind']))
             close = near(mine['hunks'], other['hunks'])
             shared = sorted(mine['hunks'].keys() & other['hunks'].keys())
-            long = {f: n for f, n in repo.too_long(both).items() if f not in {**mine['too_long'], **other['too_long']}} if both and shared else {}
+            long = {f: n for f, n in repo.too_long(both).items() if f in shared and f not in other['too_long']} if both and shared else {}
             return {'state': 'conflict' if paths else 'too long' if long else 'near' if close else 'same file' if shared else 'clear',
                     'paths': paths or [f'{f} ({n} lines)' for f, n in long.items()] or shared, **({'near': close} if close else {})}
 
@@ -274,7 +280,7 @@ def main():
             for o in items:
                 r = (o.get('with') or {}).get(str(n))
                 if r and r['state'] == state:
-                    said.setdefault(', '.join(r.get('near') or r['paths'])[:300], []).append(o['name'])
+                    said.setdefault(', '.join(r['paths'] if state in ('conflict', 'too long') else r.get('near') or r['paths'])[:300], []).append(o['name'])
             for where, names in said.items():
                 print(f'    {state}: {where}: ' + ', '.join(sorted(set(names))))
     print('\ntoo long on main by themselves:', *(f'{o["name"]} ({f}: {n})' for o in items if o['on_main'] for f, n in o['on_main']['too_long'].items()), sep='\n    ')

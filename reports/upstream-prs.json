@@ -1,52 +1,50 @@
 {
  "main": "970e0380b215898a9df1d48ad3dcf0a7a15a99ac",
- "read": "2026-12-24",
+ "read": "2026-12-25",
  "pull_requests": [
   {
    "number": 372,
-   "head": "44a950bd2514531c8f47868df432f8e612775fd7",
-   "updated": "2026-12-24T16:12:09Z",
+   "head": "1c17325f848b33db12aaaa184c87072a341b3682",
+   "updated": "2026-12-25T05:58:39Z",
    "author": "sjakobi",
    "draft": false,
    "too_long": {},
-   "title": "Fix `nub` and add `ord-nub` and `hash-nub`",
-   "shared": "None",
-   "meaning": "None. No patch or branch of ours calls `nub` or changes `data/list` or `data/set`",
+   "title": "Fix `list/nub` and add `Category.Filterable` + strategy-dispatched `Data.Distinct` `nub`",
+   "shared": "0066, in `repl/runtime.cinch`: other lines",
+   "meaning": "None. Now a larger change: a `Data.Distinct` module and a `Filterable` class. No patch or branch of ours calls `nub` or changes a file of it but 0066's one. It adds no `prim` and no foreign import, so 0063, 0076 and 0083 have nothing new to judge",
    "ours": "Keep all",
    "test": "None. It lists new objects in `compiler/pins/current-library-object-roots.json`; its own text says Stage 3's tests wait for the library pin to move"
   },
   {
    "number": 377,
-   "head": "8ef01f3652bce8016e590d083fd32c2701d084e1",
-   "updated": "2026-12-24T18:29:27Z",
+   "head": "d7d7caac50a10074271c8c5da039d50034299ae6",
+   "updated": "2026-12-25T05:58:51Z",
    "author": "sjakobi",
-   "draft": true,
+   "draft": false,
    "too_long": {},
-   "title": "WIP: Stage 3: check or refuse temporal contracts",
-   "shared": "0004, in `parse/decl.cinch`: different functions",
-   "meaning": "Helps 0004. On main 0004 takes that file to 2055 lines of 2035 allowed; #377 takes 47 out, and both together fit. 0080 reads a declaration's line from its own tokens, and #377 moves a property's tokens after its machine but keeps their positions",
+   "title": "Stage 3: check or refuse temporal contracts",
+   "shared": "0004, in `parse/decl.cinch`: other functions; 0080, in `resolve.cinch`: an import line two lists away and another function",
+   "meaning": "Refuses attributes it does not know. Every attribute our patches add and our ports use is on its list, by a search of the names. Helps 0004, which is over the line limit on main without it. 0080 places the errors of name resolution; #377's own errors are found earlier, in the module being compiled, and need no placing",
    "ours": "Keep all; 0004 waits for #377 or splits the file first",
    "test": "It repairs cases in `machine_clauses` that fail on Stage 3 today, so our lists of known base failures get shorter when it lands"
   },
   {
    "number": 383,
-   "head": "d0f86679d6ae6afefa5d2b2e2d327b4d118744d7",
-   "updated": "2026-12-24T20:00:51Z",
+   "head": "038b6a057499b77b03a6327c60c4ce6f2fb8fd6f",
+   "updated": "2026-12-25T05:59:04Z",
    "author": "pehr-net",
-   "draft": true,
-   "too_long": {
-    "compiler/cinch/core/reduce.cinch": "4394 of 4390"
-   },
+   "draft": false,
+   "too_long": {},
    "title": "Prove every FixedArray index is below the array's length",
    "shared": "0052 near one export list; 0081, 0009, 0013 in `core/reduce.cinch`; 0086 and 0084 in `infer/expr.cinch`, other functions",
-   "meaning": "Too long on main: `core/reduce.cinch` becomes 4394 lines of 4390 allowed, so upstream's `layout` step refuses the merge. 0081 first gives the room; `pr/0057-on-0081` is that branch",
-   "ours": "Post 0081 first, then move #383 onto it",
+   "meaning": "The maintainer added a commit, `038b6a057`, that moves grind's ground search to `cinch/core/grind/solve`, the split 0081 makes. The line limit is met (4151 of 4180). 0081 and `pr/0057-on-0081` now conflict with it. 0009 fits on it; 0013 is 8 lines over",
+   "ours": "Drop 0081 when #383 lands; 0013 needs 8 lines moved out",
    "test": "None new"
   },
   {
    "number": 388,
    "head": "26e888074311d125b681984d6bd1bb155784d2e7",
-   "updated": "2026-12-24T22:16:06Z",
+   "updated": "2026-12-25T05:59:16Z",
    "author": "Loufe",
    "draft": false,
    "too_long": {},
@@ -59,7 +57,7 @@
   {
    "number": 389,
    "head": "cda0f34562cb57fe0b0bc4adec0a68ae8e0031a4",
-   "updated": "2026-12-25T00:40:41Z",
+   "updated": "2026-12-25T05:59:28Z",
    "author": "pehr-net",
    "draft": false,
    "too_long": {},
@@ -72,7 +70,7 @@
   {
    "number": 390,
    "head": "4989366ab4c26b4ab1b045bf102fcedc69d779ea",
-   "updated": "2026-12-25T00:58:26Z",
+   "updated": "2026-12-25T05:59:41Z",
    "author": "pehr-net",
    "draft": false,
    "too_long": {},
@@ -85,7 +83,7 @@
   {
    "number": 391,
    "head": "e0629504954cdcb2d909f72d8536fcd21536107c",
-   "updated": "2026-12-25T01:46:42Z",
+   "updated": "2026-12-25T05:59:54Z",
    "author": "benswift",
    "draft": false,
    "too_long": {},
@@ -98,7 +96,7 @@
   {
    "number": 392,
    "head": "117aeb6f857f533a4c730da2ab2c1ae62f0ea6d1",
-   "updated": "2026-12-25T04:56:17Z",
+   "updated": "2026-12-25T06:00:07Z",
    "author": "Loufe",
    "draft": false,
    "too_long": {},
@@ -110,14 +108,14 @@
   },
   {
    "number": 393,
-   "head": "bd90c85e5bf94d78b33612239fef8f64ede3a2fb",
-   "updated": "2026-12-25T05:36:08Z",
+   "head": "a469b7937a20a5b60db582f04148cb93450b1a54",
+   "updated": "2026-12-25T06:00:20Z",
    "author": "iand675",
    "draft": false,
    "too_long": {},
    "title": "ci(train): harden integration train and PR builds against hosted macOS runner drops",
    "shared": "None",
-   "meaning": "Changes when we are built on macOS, not whether we merge. Runs there: 0071 (#389), 0080, 0081, 0008, 0011 and 0057 on 0081. Linux only: 0086, 0087, 0002, 0056, 0075 (#390), 0076, 0052, 0074, 0078. The list of files the train refuses is unchanged, so `pr.py merge` still reads it right",
+   "meaning": "Changes when we are built on macOS, not whether we merge. Runs there: 0071 (#389), 0064, 0080, 0008, 0011 and now #383, for `tools/cinch-tooling`. Linux only: 0086, 0087, 0002, 0056, 0075 (#390), 0076, 0052, 0074, 0078. The list of files the train refuses is unchanged, so `pr.py merge` still reads it right",
    "ours": "Keep all",
    "test": "None"
   }
@@ -146,5 +144,105 @@
   "stage3/0066-a-runtime-intrinsic-that-reaches-the-os-carries-io": [
    "compiler/cinch/infer/alloc.cinch"
   ]
- }
+ },
+ "unsent": [
+  {
+   "patch": "0002",
+   "applies": "Clean (`pr/0002`)",
+   "needless": "No",
+   "form": "`stage3/0002` has fallen behind main; `pr/0002` is the form to send",
+   "owner": "trust base"
+  },
+  {
+   "patch": "0056",
+   "applies": "Clean (`pr/0056-v5`)",
+   "needless": "No",
+   "form": "None for this. Two of its tests are being corrected for reasons of its own",
+   "owner": "combined"
+  },
+  {
+   "patch": "0080",
+   "applies": "Clean (`pr/0080`)",
+   "needless": "No",
+   "form": "None. #377 also edits `resolve.cinch`, and the two merge",
+   "owner": "combined"
+  },
+  {
+   "patch": "0076",
+   "applies": "Clean (`pr/0076`)",
+   "needless": "No",
+   "form": "None. #388 and #391 share `check_decls.rs`, in other functions",
+   "owner": "effects"
+  },
+  {
+   "patch": "0083",
+   "applies": "Clean",
+   "needless": "No",
+   "form": "None. #372 adds no `prim` for it to refuse",
+   "owner": "effects"
+  },
+  {
+   "patch": "0074",
+   "applies": "Clean (`pr/0074`)",
+   "needless": "No",
+   "form": "None",
+   "owner": "byte access"
+  },
+  {
+   "patch": "0063",
+   "applies": "Clean by itself",
+   "needless": "No",
+   "form": "None for the nine. After our own 0062 it conflicts, in `runtime-ir/alloc`, `runtime-ir/post-pass`, `learn/20` and `tests/ffi.rs`: whichever is second is redone",
+   "owner": "export routes"
+  },
+  {
+   "patch": "0064",
+   "applies": "Clean on its 0062 (`main/0064-0`, or `main/0062`)",
+   "needless": "No",
+   "form": "None. It needs 0062 first; by itself it does not apply to main either. Those are the forms on `exports/results`; series main's older 0062 no longer applies",
+   "owner": "export routes"
+  },
+  {
+   "patch": "0082",
+   "applies": "Clean (`pr/0082`)",
+   "needless": "No",
+   "form": "None",
+   "owner": "trust base"
+  },
+  {
+   "patch": "0084",
+   "applies": "Clean",
+   "needless": "No",
+   "form": "None. #383 edits `infer/expr.cinch` too, in another function",
+   "owner": "DEFLATE proofs"
+  },
+  {
+   "patch": "0049",
+   "applies": "Conflicts with main already, not with the nine",
+   "needless": "**Yes, by #371**",
+   "form": "Withdraw. Main's `cpr-term-ctor` reads a tuple of two or three fields as `#tuple`, `cpr-plan` sizes it, and the tail caller folds any product. Left over: a tuple with a 128-bit field, and a leaf behind a `let` or `case` on something that is not a word, which main does not plan",
+   "owner": "effects"
+  },
+  {
+   "patch": "0068",
+   "applies": "Conflicts with main already, not with the nine",
+   "needless": "Half",
+   "form": "Redo smaller. #371 lends the worker's borrowed parameters (`cpr-borrow-mask`), so that half goes. A leaf that calls the function itself still gives no plan on main, so a self-recursive function still allocates its pair: keep the neutral self call and `cpr-tail-call`. The stack-allocated argument part is also not on main; whether it is worth keeping needs a measurement",
+   "owner": "effects"
+  },
+  {
+   "patch": "0081",
+   "applies": "Conflicts with #383",
+   "needless": "**Yes, by #383**",
+   "form": "Drop when #383 lands",
+   "owner": "trust base"
+  },
+  {
+   "patch": "0009, 0013",
+   "applies": "Clean (the stage3/ forms)",
+   "needless": "No",
+   "form": "0009 fits under #383's line limit; 0013 is 8 lines over",
+   "owner": "prover friction"
+  }
+ ]
 }
