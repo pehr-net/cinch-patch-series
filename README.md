@@ -664,6 +664,7 @@ face, with the table of all three.
 | `tests/N/` | Each item's test cases, laid out as upstream's tree |
 | `held/`, `superseded/`, `parked-seed/` | Items held back, replaced, or parked with the seed work |
 | `friction.md` | The friction log: what using Cinch taught us, item by item, numbered |
+| `bisect.md`, `bisect.py` | When two silent wrong answers (frictions 118 and 120) entered upstream's main: every tag, the points between, and each run |
 | `friction-rust-seed.md` | The friction log's parked seed items |
 | `cinch-upstream.md` | What Cinch's repository has done since our pin |
 | `pr.py` | An item made into a pull-request branch and checked on a build machine, through the private runner |
