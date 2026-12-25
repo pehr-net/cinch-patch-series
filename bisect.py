@@ -2,7 +2,7 @@
 
     python3 bisect.py CLONE      # CLONE: a clone of iand675/cinch that has the head named in bisect.json
 
-Rewrites the part of bisect.md between its two markers. Positions, commit times and the "expected" column
+Rewrites the part of bisect.md between its two markers. Positions, commit times and what is "expected"
 come from CLONE; tags and publish times from GitHub, through `gh` (reads only); the untagged points and
 every result from bisect.json. A result there is good, bad or "won't build", the last as {"got": "won't build"}.
 """
@@ -48,7 +48,7 @@ def main():
                 got = 'good' if run[-1]['got'] == about['right'] else 'bad'
             has = subprocess.run(['git', '-C', sys.argv[1], 'grep', '-qF', about['rule'], commit, '--', '*.cinch'],
                                  check=False).returncode == 0
-            cells += [f'**{got}**' if run else got, 'bad' if has else 'good']
+            cells.append(f'**{got}**' if run else f"{got}, expected {'bad' if has else 'good'}")
         return ' | '.join(cells)
 
     tags = []
@@ -64,9 +64,8 @@ def main():
     if any(t[0] is None for t in tags):
         sys.exit("a tag is newer than bisect.json's head, or off main's line: move the head")
 
-    faults = list(data['faults'])
-    columns = ' | '.join(f'{f} | {f} expected' for f in faults)
-    rule = ' | '.join(['---'] * (2 * len(faults)))
+    columns = ' | '.join(f"[{f}](friction.md): {about['title']}" for f, about in data['faults'].items())
+    rule = ' | '.join(['---'] * len(data['faults']))
     text = [f"Main's official line is `git rev-list --first-parent --reverse {head}`, read on {data['read']}: "
             f'{len(line):,} commits, {len(merges)} of them merges. A position counts from 1, the oldest.', '',
             '**Table 1. Every upstream tag.**', '',
@@ -77,9 +76,9 @@ def main():
     points = sorted((at[c], c, about) for c, about in ((git('rev-parse', k).strip(), v) for k, v in data['points'].items()))
     text += [f'| {p} | {c[:12]} | {when(c)} | {about} | {results(c)} |' for p, c, about in points]
     text += ['', '**Table 3. The runs behind each good and bad.**', '',
-             '| Commit | Fault | Program gave | Right answer | Control gave | Control should give | Date | Compiler | Library |',
-             '| --- | --- | --- | --- | --- | --- | --- | --- | --- |']
-    text += [f"| {git('rev-parse', r['commit']).strip()[:12]} | {r['fault']} | {r['got']} | {data['faults'][r['fault']]['right']} "
+             '| Commit | Fault | Program | It gave | Right answer | Control gave | Control should give | Date | Compiler | Library |',
+             '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |']
+    text += [f"| {git('rev-parse', r['commit']).strip()[:12]} | {r['fault']} | {r['program']} | {r['got']} | {data['faults'][r['fault']]['right']} "
              f"| {r.get('control', '')} | {data['faults'][r['fault']]['control']} | {r['date']} | {r['compiler']} | {r['library']} |"
              for r in data['runs']]
     text += ['', '**Bounds, from runs alone.**', '']
