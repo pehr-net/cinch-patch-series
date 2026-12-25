@@ -107,6 +107,26 @@
       "control": "2",
       "compiler": "Stage 3 built from this commit, no patches",
       "library": "its own"
+    },
+    {
+      "commit": "7acf6a73a",
+      "fault": "friction 118",
+      "program": "tests/friction/118/smallest_old.cinch",
+      "date": "2026-12-24",
+      "got": "won't build",
+      "control": "",
+      "compiler": "Stage 0 stops: its runtime library defines `PollFd` twice on Linux (seed/runtime src/sys/mod.rs)",
+      "library": ""
+    },
+    {
+      "commit": "7acf6a73a",
+      "fault": "friction 120",
+      "program": "tests/friction/120/smallest_old.cinch",
+      "date": "2026-12-24",
+      "got": "won't build",
+      "control": "",
+      "compiler": "Stage 0 stops: its runtime library defines `PollFd` twice on Linux (seed/runtime src/sys/mod.rs)",
+      "library": ""
     }
   ],
   "seed_runs": [
