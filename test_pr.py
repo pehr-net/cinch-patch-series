@@ -1108,7 +1108,17 @@ carry; cat f; $G status --porcelain"""
             return subprocess.run(['bash', '-c', script], capture_output=True, text=True, check=True).stdout.splitlines()
 
     def test_applies(self):
-        self.assertEqual(self.carry('one')[-2:], ['carries 0091', 'two'])
+        self.assertEqual(self.carry('one')[-2:], ['with our 0091 in the test tree', 'two'])
+
+    def test_the_result_line_says_so(self):
+        body = pr.CHECK[pr.CHECK.index('carried() {{'):]
+        with tempfile.TemporaryDirectory() as d:
+            script = 'hung() { :; }\n' + body[:body.index('\n}}\n') + 4].format(LOGS=d) + (
+                'gate merge echo with our 0091 in the test tree\ngate merge echo without our 0091\ngate corpus echo with our 0091')
+            out = subprocess.run(['bash', '-c', script], capture_output=True, text=True, check=True).stdout.splitlines()
+        self.assertRegex(out[0], r'^PASS merge \(\d+ s\), with our 0091 in the test tree$')
+        self.assertRegex(out[1], r'^PASS merge \(\d+ s\)$')
+        self.assertRegex(out[2], r'^PASS corpus \(\d+ s\)$')
 
     def test_goes_on_where_it_does_not_apply(self):
         self.assertEqual(self.carry('three')[-1], 'three')
