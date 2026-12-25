@@ -169,16 +169,16 @@
   },
   {
    "patch": "0076",
-   "applies": "Clean (`pr/0076`)",
+   "applies": "Clean (`unbox/0076`, `ef54ebe`: both its seed and Stage 3 patches)",
    "needless": "No",
-   "form": "None. #388 and #391 share `check_decls.rs`, in other functions",
+   "form": "None. #388 and #391 share `check_decls.rs`, in other functions. Not compiled yet in this form. Not to be used: the older `pr/0076`",
    "owner": "effects"
   },
   {
    "patch": "0083",
-   "applies": "Clean",
+   "applies": "Clean (`unbox/effects-audit2`, `d55157b`), before or after 0076",
    "needless": "No",
-   "form": "None. #372 adds no `prim` for it to refuse",
+   "form": "None. #372 adds no `prim` for it to refuse. Not compiled yet in this form",
    "owner": "effects"
   },
   {
@@ -220,14 +220,14 @@
    "patch": "0049",
    "applies": "Conflicts with main already, not with the nine",
    "needless": "**Yes, by #371**",
-   "form": "Withdraw. Main's `cpr-term-ctor` reads a tuple of two or three fields as `#tuple`, `cpr-plan` sizes it, and the tail caller folds any product. Left over: a tuple with a 128-bit field, and a leaf behind a `let` or `case` on something that is not a word, which main does not plan",
+   "form": "Withdraw, probe pending: its owner first shows on plain Stage 3 that a pair comes back without an allocation. Main's `cpr-term-ctor` reads a tuple of two or three fields as `#tuple`, `cpr-plan` sizes it, and the tail caller folds any product. Left over: a tuple with a 128-bit field, and a leaf behind a `let` or `case` on something that is not a word, which main does not plan",
    "owner": "effects"
   },
   {
    "patch": "0068",
    "applies": "Conflicts with main already, not with the nine",
    "needless": "Half",
-   "form": "Redo smaller. #371 lends the worker's borrowed parameters (`cpr-borrow-mask`), so that half goes. A leaf that calls the function itself still gives no plan on main, so a self-recursive function still allocates its pair: keep the neutral self call and `cpr-tail-call`. The stack-allocated argument part is also not on main; whether it is worth keeping needs a measurement",
+   "form": "Redo smaller, once a probe shows on plain Stage 3 that a self-recursive function still allocates its pair. #371 lends the worker's borrowed parameters (`cpr-borrow-mask`), so that half goes. A leaf that calls the function itself still gives no plan on main, so a self-recursive function still allocates its pair: keep the neutral self call and `cpr-tail-call`. The stack-allocated argument part is also not on main; whether it is worth keeping needs a measurement",
    "owner": "effects"
   },
   {
