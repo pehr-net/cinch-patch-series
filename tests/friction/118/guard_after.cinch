@@ -1,3 +1,6 @@
+-- expect: run 100
+-- needs: 0086
+-- The guard and the read are of the function's own `n`, 0.
 import data/bytes
 import data/core
 

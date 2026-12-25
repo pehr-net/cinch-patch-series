@@ -988,7 +988,7 @@ class MergeGate(unittest.TestCase):
 
     def run_gate(self, newest=''):
         script = (f'G=git; N=0001; BASE_MAIN=main; NEWEST={newest}\n'
-                  + pr.MERGE_GATE.format(TREE=self.item, WATCH=self.watch, LOGS=self.root / 'logs', BUNDLES=self.root / 'pr-bundles-lane') + 'merged\n')
+                  + pr.MERGE_GATE.format(TREE=self.item, WATCH=self.watch, LOGS=self.root / 'logs', BUNDLES=self.root / 'pr-bundles-lane', INPUT=self.root) + 'merged\n')
         env = {**os.environ, 'PATH': f'{self.root / "bin"}:{os.environ["PATH"]}', 'GIT_COMMITTER_NAME': 't',
                'GIT_COMMITTER_EMAIL': 't@t', 'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t'}
         return subprocess.run(['bash', '-c', script], capture_output=True, text=True, env=env, check=False)
@@ -1059,35 +1059,59 @@ class MergeGate(unittest.TestCase):
 
 
 class FlakyReport(unittest.TestCase):
-    """The text-file-busy report counts test phases since a merge step last failed that way, and
-    never fails a check, whether its program runs or not."""
+    """The text-file-busy report keeps each run's counts, and never fails a check, whether its
+    program runs or not."""
 
-    def report(self, program, seen=''):
+    def report(self, program):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             (root / 'text_file_busy.rs').write_text('')
-            (root / 'text-file-busy.txt').write_text(seen)
             bin_ = root / 'bin'
             bin_.mkdir()
             (bin_ / 'rustc').write_text('#!/bin/sh\nfor o; do last=$out; out=$o; [ "$last" != -o ] || t=$o; done\n'
-                                        f"printf '#!/bin/sh\\n{program}\\n' > $t; chmod 755 $t\n")
+                                        f"cat > $t <<'END'\n#!/bin/sh\n{program}\nEND\nchmod 755 $t\n")
             (bin_ / 'rustc').chmod(0o755)
             script = 'set -e\nN=0001\n' + pr.FLAKY_REPORT.format(BUNDLES=root / 'pr-bundles', INPUT=root) + 'flaky_report || true\necho after\n'
             done = subprocess.run(['bash', '-c', script], capture_output=True, text=True,
                                   env={**os.environ, 'PATH': f'{bin_}:{os.environ["PATH"]}'})
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertIn('after', done.stdout)
-            return done.stdout
+            return done.stdout, (root / 'text-file-busy.txt').read_text()
 
-    def test_counts_from_the_last_recurrence(self):
-        self.assertIn(' 2 test phases', self.report('echo ran', 'phase a 1\nrecurred b 1\nphase c 1\n'))
-
-    def test_says_when_to_remove_it(self):
-        self.assertNotIn('remove', self.report('echo ran', 'phase a 1\n' * 18))
-        self.assertIn('so remove', self.report('echo ran', 'phase a 1\n' * 19))
+    def test_keeps_each_variants_count(self):
+        _, kept = self.report('echo "text-file-busy alone: 0 of 100 starts refused, held (9 ms)"\n'
+                              'echo "text-file-busy by-child: 2 of 100 starts refused, held (9 ms)"')
+        self.assertRegex(kept, r'^run \S+ \S+ 0001 alone 0/100 by-child 2/100\n$')
 
     def test_a_failing_variant_fails_no_check(self):
-        self.assertIn('must hold failed', self.report('exit 1'))
+        out, kept = self.report('exit 1')
+        self.assertIn('must hold failed', out)
+        self.assertRegex(kept, r'^run \S+ \S+ 0001\n$')
+
+
+class Carry(unittest.TestCase):
+    """The merge tree carries our repair of the racing test where it applies, and goes on without it
+    where it does not."""
+
+    def carry(self, content):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            git = 'git -c user.name=t -c user.email=t@t'
+            text = pr.MERGE_GATE
+            body = text[text.index('carry() {{'):text.index('merged() (')].format(INPUT=root)
+            script = f"""set -e
+cd {root}; git init -q r; cd r; G="{git}"
+echo one > f; $G add f; $G commit -q -m a; echo two > f; $G diff > ../0091.patch; $G checkout -q f
+echo {content} > f; $G commit -q -a -m b || true
+{body}
+carry; cat f; $G status --porcelain"""
+            return subprocess.run(['bash', '-c', script], capture_output=True, text=True, check=True).stdout.splitlines()
+
+    def test_applies(self):
+        self.assertEqual(self.carry('one')[-2:], ['carries 0091', 'two'])
+
+    def test_goes_on_where_it_does_not_apply(self):
+        self.assertEqual(self.carry('three')[-1], 'three')
 
 
 class CacheWiring(unittest.TestCase):

@@ -1,3 +1,6 @@
+-- expect: refuse "could not prove"
+-- needs: 0086
+-- False of the source: `f` returns its own `n`.
 same: (n: I64) -> { r: I64 | r <= n }
 same n = n
 

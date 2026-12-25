@@ -30,7 +30,7 @@ while IFS= read -r entry; do
   name=$(basename "$entry" .cinch)
   out=$PORT_CACHE/refuse/$(basename "$(dirname "$entry")")-$name
   rm -rf "$out"; mkdir -p "$out"
-  CINCH_SHARED_CACHE=$store "$CINCH_PROJECT" --stage "$stage" --root "$(dirname "$entry")" --out "$out" "$entry" > "$out/build.txt" 2>&1
+  CINCH_SHARED_CACHE=$store timeout 300 "$CINCH_PROJECT" --stage "$stage" --root "$(dirname "$entry")" --out "$out" "$entry" > "$out/build.txt" 2>&1
   code=$?
   ok=1 why=""
   case $kind in
@@ -47,7 +47,7 @@ while IFS= read -r entry; do
     run)
       want=${spec#run }
       if [ $code -ne 0 ]; then ok=0 why="refused"; else
-        "$out/$name" > "$out/run.txt" 2>&1; got=$?
+        timeout 60 "$out/$name" > "$out/run.txt" 2>&1; got=$?
         [ "$got" = "$want" ] || { ok=0; why="exit $got, wanted $want"; }
       fi ;;
     *) ok=0 why="unknown expectation: $kind" ;;

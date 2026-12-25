@@ -1,3 +1,5 @@
+-- expect: run 2
+-- needs: 0087
 -- The arm's p is the first field, not the pair.
 first: (Int, Int) -> Int
 first p = case p of (p, q) -> p

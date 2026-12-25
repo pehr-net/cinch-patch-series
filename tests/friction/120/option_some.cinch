@@ -1,3 +1,4 @@
+-- expect: run 2
 -- The arm's n is the value held, not the option.
 held: Option Int -> Int
 held n = case n of

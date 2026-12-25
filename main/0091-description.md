@@ -1,7 +1,8 @@
 # 0091: filter_tests writes its fake cargo from a child process
 
-**State:** written on `970e0380b`; it changes one test file and no compiler, so it owes no build. The
-commit message is the pull request's text. Not sent.
+**State: held on Pehr's word, 2026-12-25; not to be sent.** We keep it for our own runs: `pr.py`'s merge
+step carries it, so that the race fails nobody's item. Written on `970e0380b`; it changes one test file
+and no compiler, so it owes no build.
 
 **Symptom.** `unmatched_filter_is_not_passing_evidence` failed once in `ci/run.sh diagnostics`, on
 2026-12-25 with pull request 383 merged onto that main: "run cargo test fixture: Text file busy (os

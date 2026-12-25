@@ -1,3 +1,5 @@
+-- expect: run 3
+-- needs: 0087
 -- Exits 3 by the source: the call is on the tail. A compiler with the fault refuses it as not terminating.
 count: List I64 -> Int
 count xs = case xs of

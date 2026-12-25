@@ -261,18 +261,16 @@ def seed(stage3, stack, rev):
 
 
 # Near variants of an upstream test that failed once with "Text file busy" (tests/flaky/text_file_busy.rs,
-# which says when, why, and when to remove all of this). It reports and never fails a check: what it
-# measures is upstream's test and the machine, not the item. text-file-busy.txt, beside the bundles,
-# holds a line for each test phase and for each time a merge step failed that way.
+# which says when and why). It reports and never fails a check: what it measures is upstream's test and
+# the machine, not the item. text-file-busy.txt, beside the bundles, keeps a line for each run with every
+# variant's count, so a change in the rate shows, and one for each time a merge step failed that way.
 FLAKY_REPORT = """flaky_report() {{
   local seen=$(dirname {BUNDLES})/text-file-busy.txt d n
   d=$(mktemp -d) || return 0
   if rustc --edition 2021 -O -o $d/t {INPUT}/text_file_busy.rs > $d/log 2>&1 && TMPDIR=$d timeout 120 $d/t > $d/log 2>&1
   then cat $d/log; else echo "text-file-busy: a variant that must hold failed, or did not run (this fails no check):"; tail -n 15 $d/log; fi
+  echo "run $(date '+%Y-%m-%d %H:%M') $N$(sed -n 's/^text-file-busy \\([a-z-]*\\): \\([0-9]*\\) of \\([0-9]*\\) .*/ \\1 \\2\\/\\3/p' $d/log | tr -d '\\n')" >> $seen || true
   rm -rf $d
-  echo "phase $(date '+%Y-%m-%d %H:%M') $N" >> $seen || return 0
-  n=$(awk '/^recurred/ {{ n = 0 }} /^phase/ {{ n++ }} END {{ print n + 0 }}' $seen)
-  echo "text-file-busy: $n test phases since it was last seen here$([ $n -lt 20 ] || echo ': 20 or more, so remove tests/flaky/text_file_busy.rs and FLAKY_REPORT')"
 }}
 """
 
@@ -691,6 +689,10 @@ last_check() {{ # what item $2's last whole check stood on, against main $1
   both=$(comm -12 <($G diff --name-only $was $1 | sort) <($G diff --name-only $1...$2 | sort))
   echo "  main has moved $n commits since; files both changed: $([ -n "$both" ] && echo $both || echo none)"
 }}
+carry() {{ # our own repair of a test that races (main/0091, held), so that the race fails no item; upstream's train runs without it
+  if $G apply --index {INPUT}/0091.patch 2>/dev/null && $G commit -q -m "ours: 0091"; then echo "carries 0091"
+  else $G reset -q --hard; echo "does not carry 0091: it no longer applies, or is here already"; fi
+}}
 merged() (
   rm -rf {TREE}-merge
   $G clone -q --shared --no-checkout {WATCH} {TREE}-merge && cd {TREE}-merge || exit 1
@@ -705,13 +707,14 @@ merged() (
   last_check $main $item
   ! main_only $main $item || exit 1
   $G merge -q --no-ff -m "merge pr/$N" $item || {{ echo "CONFLICT with upstream main in:"; $G diff --name-only --diff-filter=U; exit 1; }}
+  carry
   export CARGO_NET_OFFLINE=true CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
   rm -f {LOGS}/merge-*.log
   one() {{ # one: step $1, passing or naming what failed, and whether main alone fails it too
     local s=$(date +%s)
     if merge_step $1 > {LOGS}/merge-$1.log 2>&1; then echo "ok $1 ($(( $(date +%s) - s )) s)"; return 0; fi
     echo "FAILED $1 ($(( $(date +%s) - s )) s), {LOGS}/merge-$1.log:"; tail -n 15 {LOGS}/merge-$1.log
-    ! grep -aq "Text file busy" {LOGS}/merge-$1.log || {{ # FLAKY_REPORT counts from here; the log is kept, since a rerun writes over it
+    ! grep -aq "Text file busy" {LOGS}/merge-$1.log || {{ # the log is kept, since a rerun writes over it
       echo "recurred $(date '+%Y-%m-%d %H:%M') $N $1" >> $(dirname {BUNDLES})/text-file-busy.txt
       cp {LOGS}/merge-$1.log $(dirname {BUNDLES})/text-file-busy-$(date +%Y%m%d-%H%M%S).log; }}
     return 1
@@ -728,7 +731,7 @@ merged() (
   all diagnostics cinch-stdlib-bench cinch-malleable cinch-unicode-tools cinch-base32-bench & q=$!
   bad=0; wait $p || bad=1; wait $q || bad=1
   if [ $bad = 1 ]; then
-    failed=$(cat .failed); $G checkout -q --detach $main || exit 1
+    failed=$(cat .failed); $G checkout -q --detach $main || exit 1; carry
     for t in $failed; do
       if merge_step $t > {LOGS}/merge-$t-main.log 2>&1; then echo "$t passes on upstream main alone"
       else echo "$t FAILS on upstream main alone too, {LOGS}/merge-$t-main.log"; fi
@@ -955,6 +958,7 @@ def with_wide(payload=None):
         for name in ('wide.py', 'caselimit.py'):
             out.add(REPO / name, name)
         out.add(REPO / 'tests/flaky/text_file_busy.rs', 'text_file_busy.rs')
+        out.add(next((REPO / 'main').glob('0091-*.patch')), '0091.patch')
     return buf.getvalue()
 
 

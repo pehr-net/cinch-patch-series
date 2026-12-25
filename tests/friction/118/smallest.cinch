@@ -1,3 +1,5 @@
+-- expect: run 100
+-- needs: 0086
 -- Exits 100 by the source: `f` returns its own `n`. A compiler with the fault exits 9.
 cap: (n: I64) -> Option { r: I64 | r <= n }
 cap n = Some n
