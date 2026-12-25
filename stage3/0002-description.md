@@ -52,3 +52,19 @@ Checked on this branch, on x86-64 Linux: `tooling/bootstrap.sh check -j 3` passe
 case runs to exit 7 on the seed (`cargo test --test cinch_corpus`) and on Stage 3
 (`tooling/run-stage-targets.sh --stage 3`). On the base it fails on Stage 3 with the
 refusal above.
+
+---
+
+For readers of this series, not part of the pull request:
+
+a. **The form carried here has a fault.** An instance method with a condition of its own (`apply-op: (y <= x) => ...`),
+   exported from a module, is refused with "bootstrap.object: conditional method has no compiled object unit". Stage 3
+   without 0002 builds it. The repaired form, 5a8862a3f, keeps such a method a root of its home module and has that
+   program among its tests. It replaces this one in the same change as 0086 and 0087. Until then, a module that
+   exports such a method needs a compiler without 0002. No port has an instance (every branch, 2026-12-24).
+b. **It does not let two opposite proofs be joined** (friction 118). 134 programs gave no false claim on dd48b4847 with
+   0002, 0003, 0009, 0013 and 0015, nor on plain dd48b4847 (2026-12-24, --opt 0, this form of 0002). A library module
+   whose proof names an imported function now builds, so a false fact about that function can stand in a library
+   module too; a proof imported from another module is still refused wherever it is cited, true or false.
+c. **Not tested:** passing an equation through an imported proof that takes a proof as its argument. A library module
+   with such a proof builds on neither compiler ("definition needs dictionary or unsupported runtime lowering").
