@@ -1,0 +1,14 @@
+-- smallest.cinch in the older syntax. For versions before 29ac4849b (2026-12-14).
+module Main where
+  rest :: List I64 -> List I64
+  rest xs = case xs of
+    x : xs -> xs
+    [] -> []
+
+  count :: List I64 -> Int
+  count ys = case ys of
+    z : zs -> 1 + count zs
+    [] -> 0
+
+  main :: Int
+  main = count (rest [1, 2, 3])

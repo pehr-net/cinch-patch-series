@@ -1,0 +1,14 @@
+-- smallest_control.cinch in the older syntax. For versions before 29ac4849b (2026-12-14).
+module Main where
+  import Data.Machine (wrapping-sub-i64)
+
+  cap :: (n :: I64) -> Option (refined (r <= n) I64)
+  cap n = Some n
+
+  f :: I64 -> I64 -> I64
+  f m n =
+    let v = (let k = wrapping-sub-i64 m 1 in cap k) in
+    n
+
+  main :: Int
+  main = if f 10 100 == 100 then 100 else if f 10 100 == 9 then 9 else 1
