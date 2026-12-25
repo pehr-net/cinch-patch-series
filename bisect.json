@@ -6,13 +6,15 @@
       "title": "an inner let takes over an outer name",
       "rule": "let-result-escapes",
       "right": "100",
-      "control": "100"
+      "control": "100",
+      "wrong": "9"
     },
     "friction 120": {
       "title": "a pattern that reuses the matched name",
       "rule": "proof-case-alias",
       "right": "2",
-      "control": "2"
+      "control": "2",
+      "wrong": "3"
     }
   },
   "points": {
@@ -32,7 +34,7 @@
       "date": "2026-12-24",
       "compiler": "Stage 3 built from this commit, no patches",
       "library": "its own",
-      "program": "the copy in bisect.md"
+      "program": "an earlier copy with other variable names (bisect.md at 6539432)"
     },
     {
       "commit": "dd48b4847",
@@ -42,7 +44,7 @@
       "date": "2026-12-24",
       "compiler": "Stage 3 built from this commit, no patches",
       "library": "its own",
-      "program": "the copy in bisect.md"
+      "program": "an earlier copy with other variable names (bisect.md at 6539432)"
     }
   ]
 }

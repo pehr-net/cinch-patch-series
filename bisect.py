@@ -45,7 +45,7 @@ def main():
             elif run[-1]['control'] != about['control']:
                 got = 'no verdict (control failed)'
             else:
-                got = 'good' if run[-1]['got'] == about['right'] else 'bad'
+                got = {about['right']: 'good', about['wrong']: 'bad'}.get(run[-1]['got'], f"no verdict ({run[-1]['got']})")
             has = subprocess.run(['git', '-C', sys.argv[1], 'grep', '-qF', about['rule'], commit, '--', '*.cinch'],
                                  check=False).returncode == 0
             cells.append(f'**{got}**' if run else f"{got}, expected {'bad' if has else 'good'}")
@@ -85,7 +85,7 @@ def main():
     for fault, about in data['faults'].items():
         valid = [(at[git('rev-parse', r['commit']).strip()], r['got']) for r in data['runs']
                  if r['fault'] == fault and r.get('control') == about['control']]
-        bad = min((p for p, got in valid if got != about['right']), default=None)
+        bad = min((p for p, got in valid if got == about['wrong']), default=None)
         good = max((p for p, got in valid if got == about['right'] and (bad is None or p < bad)), default=None)
         inside = sum((good or 0) < m <= (bad or len(line)) for m in merges)
         text += [f"- **{fault}:** newest good {good or 'none'}, oldest bad {bad or 'none'}; "

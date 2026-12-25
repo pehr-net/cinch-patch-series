@@ -45,8 +45,8 @@ Main's official line is `git rev-list --first-parent --reverse 970e0380b215898a9
 
 | Commit | Fault | Program | It gave | Right answer | Control gave | Control should give | Date | Compiler | Library |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| dd48b48474aa | friction 118 | the copy in bisect.md | 9 | 100 | 100 | 100 | 2026-12-24 | Stage 3 built from this commit, no patches | its own |
-| dd48b48474aa | friction 120 | the copy in bisect.md | 3 | 2 | 2 | 2 | 2026-12-24 | Stage 3 built from this commit, no patches | its own |
+| dd48b48474aa | friction 118 | an earlier copy with other variable names (bisect.md at 6539432) | 9 | 100 | 100 | 100 | 2026-12-24 | Stage 3 built from this commit, no patches | its own |
+| dd48b48474aa | friction 120 | an earlier copy with other variable names (bisect.md at 6539432) | 3 | 2 | 2 | 2 | 2026-12-24 | Stage 3 built from this commit, no patches | its own |
 
 **Bounds, from runs alone.**
 
@@ -64,38 +64,12 @@ Main's official line is `git rev-list --first-parent --reverse 970e0380b215898a9
 
 ## The programs
 
-In today's syntax; versions before 14 December need the older one.
+Each program's answer is its exit code. A result counts only when the control gives its answer too; any other
+exit, or a refusal, is recorded as what it said and is neither good nor bad.
 
-**Friction 118.** The last `n` is `f`'s own parameter, so this gives 100. The control renames the inner `n` to `k`.
+| Fault | Program | Right | With the fault | Control | Gives |
+| --- | --- | --- | --- | --- | --- |
+| friction 118 | [smallest.cinch](tests/friction/118/smallest.cinch) | 100 | 9 | [smallest_control.cinch](tests/friction/118/smallest_control.cinch) | 100 |
+| friction 120 | [smallest.cinch](tests/friction/120/smallest.cinch) | 2 | 3 | [smallest_control.cinch](tests/friction/120/smallest_control.cinch) | 2 |
 
-```
-cap: (n: I64) -> Option { r: I64 | r <= n }
-cap n = Some n
-
-f: I64 -> I64 -> I64
-f m n =
-  let v = (let n = wrapping-sub-i64 m 1 in cap n)
-  in n
-
-main: Int
-main = if f 10 100 == 100 then 100 else if f 10 100 == 9 then 9 else 1
-```
-
-**Friction 120.** The arm's `xs` is the tail, so this gives 2. The control names the scrutinee `ws`.
-
-```
-rest: List I64 -> List I64
-rest xs = case xs of
-  x : xs -> xs
-  [] -> []
-
-count: List I64 -> Int
-count ws = case ws of
-  y : ys -> 1 + count ys
-  [] -> 0
-
-main: Int
-main = count (rest [1, 2, 3])
-```
-
-Each program's answer is its exit code.
+Versions before `29ac4849b` (2026-12-14) run the `_old` copy beside each, the same program in the older syntax.
