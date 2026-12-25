@@ -690,8 +690,8 @@ last_check() {{ # what item $2's last whole check stood on, against main $1
   echo "  main has moved $n commits since; files both changed: $([ -n "$both" ] && echo $both || echo none)"
 }}
 carry() {{ # our own repair of a test that races (main/0091, held), so that the race fails no item; upstream's train runs without it
-  if $G apply --index {INPUT}/0091.patch 2>/dev/null && $G commit -q -m "ours: 0091"; then echo "carries 0091"
-  else $G reset -q --hard; echo "does not carry 0091: it no longer applies, or is here already"; fi
+  if $G apply --index {INPUT}/0091.patch 2>/dev/null && $G commit -q -m "ours: 0091"; then echo "with our 0091 in the test tree"
+  else $G reset -q --hard; echo "without our 0091: it no longer applies, or is here already"; fi
 }}
 merged() (
   rm -rf {TREE}-merge
@@ -795,11 +795,13 @@ mkdir -p {LOGS}
 rm -f {LOGS}/hung.log
 python3 {INPUT}/caselimit.py {LOGS}/hung.log > /dev/null 2>&1 &
 hung() {{ [ ! -s {LOGS}/hung.log ] || {{ cat {LOGS}/hung.log; rm -f {LOGS}/hung.log; }}; }}
+carried() {{ [ "$1" != merge ] || sed -n '/^with our 0091/{{s/^/, /p;q}}' {LOGS}/$1.log; }}
 gate() {{
   name=$1; shift
   s=$(date +%s)
-  if "$@" > {LOGS}/$name.log 2>&1; then echo "PASS $name ($(( $(date +%s) - s )) s)"
-  else hung; echo "FAIL $name ($(( $(date +%s) - s )) s); last lines of {LOGS}/$name.log:"; tail -n 25 {LOGS}/$name.log; exit 1; fi
+  # A result says so when what it tested is not the item exactly as it is sent (carry).
+  if "$@" > {LOGS}/$name.log 2>&1; then echo "PASS $name ($(( $(date +%s) - s )) s)$(carried $name)"
+  else hung; echo "FAIL $name ($(( $(date +%s) - s )) s)$(carried $name); last lines of {LOGS}/$name.log:"; tail -n 25 {LOGS}/$name.log; exit 1; fi
   hung
 }}
 """ + MERGE_GATE + """if [ "$PHASE" != test ] && [ "$PHASE" != wide ]; then
