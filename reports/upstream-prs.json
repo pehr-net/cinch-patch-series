@@ -148,9 +148,9 @@
  "unsent": [
   {
    "patch": "0002",
-   "applies": "Clean (`pr/0002`)",
+   "applies": "Clean (`trustbase/0002-on-970e`, `f588cdc7b` on devops)",
    "needless": "No",
-   "form": "`stage3/0002` has fallen behind main; `pr/0002` is the form to send",
+   "form": "That branch is the current form, to be rebased once more on the next base, so not final. Not to be used: `pr/0002` on the GitHub fork (`efb263c92`, a known fault) and `stage3/0002` (old)",
    "owner": "trust base"
   },
   {
@@ -242,6 +242,13 @@
    "applies": "Clean (the stage3/ forms)",
    "needless": "No",
    "form": "0009 fits under #383's line limit; 0013 is 10 lines over",
+   "owner": "prover friction"
+  },
+  {
+   "patch": "9077",
+   "applies": "Not tried here",
+   "needless": "No",
+   "form": "Over the limit with 0013 under it: 4199 of 4180 lines on #383, by its owner's count",
    "owner": "prover friction"
   }
  ]

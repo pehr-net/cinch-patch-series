@@ -14,7 +14,7 @@ needless" and "What changes for it" are from reading the code; nothing was built
 
 | Patch | Applies once the nine land | Made needless | What changes for it | Owner |
 | --- | --- | --- | --- | --- |
-| 0002 | Clean (`pr/0002`) | No | `stage3/0002` has fallen behind main; `pr/0002` is the form to send | trust base |
+| 0002 | Clean (`trustbase/0002-on-970e`, `f588cdc7b` on devops) | No | That branch is the current form, to be rebased once more on the next base, so not final. Not to be used: `pr/0002` on the GitHub fork (`efb263c92`, a known fault) and `stage3/0002` (old) | trust base |
 | 0056 | Clean (`pr/0056-v5`) | No | None for this. Two of its tests are being corrected for reasons of its own | combined |
 | 0080 | Clean (`pr/0080`) | No | None. #377 also edits `resolve.cinch`, and the two merge | combined |
 | 0076 | Clean (`pr/0076`) | No | None. #388 and #391 share `check_decls.rs`, in other functions | effects |
@@ -28,6 +28,7 @@ needless" and "What changes for it" are from reading the code; nothing was built
 | 0068 | Conflicts with main already, not with the nine | Half | Redo smaller. #371 lends the worker's borrowed parameters (`cpr-borrow-mask`), so that half goes. A leaf that calls the function itself still gives no plan on main, so a self-recursive function still allocates its pair: keep the neutral self call and `cpr-tail-call`. The stack-allocated argument part is also not on main; whether it is worth keeping needs a measurement | effects |
 | 0081 | Conflicts with #383 | **Yes, by #383** | Drop when #383 lands | trust base |
 | 0009, 0013 | Clean (the `stage3/` forms; `pr/0009` and `pr/0013` are older and conflict) | No | #383 leaves `core/reduce.cinch` 29 lines under its limit. 0009 adds 27 and fits; 0013 comes to 4190 of 4180, 10 over, so it moves something out first, and so do the two together. On main today both are over | prover friction |
+| 9077 | Not tried here | No | Over the limit with 0013 under it: 4199 of 4180 lines on #383, by its owner's count. Its merge gate, passed on 0081's split, is to be repeated on #383's | prover friction |
 
 0086 and 0087 are the DEFLATE proofs session's to report.
 
