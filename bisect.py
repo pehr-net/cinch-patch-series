@@ -81,6 +81,12 @@ def main():
     text += [f"| {git('rev-parse', r['commit']).strip()[:12]} | {r['fault']} | {r['program']} | {r['got']} | {data['faults'][r['fault']]['right']} "
              f"| {r.get('control', '')} | {data['faults'][r['fault']]['control']} | {r['date']} | {r['compiler']} | {r['library']} |"
              for r in data['runs']]
+    text += ['', '**Table 4. The seed compiler on the same programs.** These rows decide no good or bad above.', '',
+             '| Commit | Fault | Program | It gave | Right answer | Control gave | Control should give | Date |',
+             '| --- | --- | --- | --- | --- | --- | --- | --- |']
+    text += [f"| {git('rev-parse', '--short=12', r['commit']).strip()} | {r['fault']} | {r['program']} | {r['got']} "
+             f"| {data['faults'][r['fault']]['right']} | {r['control']} | {data['faults'][r['fault']]['control']} | {r['date']} |"
+             for r in data['seed_runs']]
     text += ['', '**Bounds, from runs alone.**', '']
     for fault, about in data['faults'].items():
         valid = [(at[git('rev-parse', r['commit']).strip()], r['got']) for r in data['runs']

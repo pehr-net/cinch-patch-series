@@ -88,5 +88,23 @@
       "compiler": "Stage 3 built from this commit, no patches",
       "library": "its own"
     }
+  ],
+  "seed_runs": [
+    {
+      "commit": "dd48b4847",
+      "fault": "friction 118",
+      "program": "tests/friction/118/smallest.cinch",
+      "got": "100",
+      "control": "100",
+      "date": "2026-12-24"
+    },
+    {
+      "commit": "dd48b4847",
+      "fault": "friction 120",
+      "program": "tests/friction/120/smallest.cinch",
+      "got": "2",
+      "control": "2",
+      "date": "2026-12-24"
+    }
   ]
 }

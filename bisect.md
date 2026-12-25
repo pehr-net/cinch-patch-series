@@ -54,6 +54,13 @@ Main's official line is `git rev-list --first-parent --reverse 970e0380b215898a9
 | c8348fcceca7 | friction 118 | an earlier copy with other variable names (bisect.md at 6539432) | 9 | 100 | 100 | 100 | 2026-12-24 | Stage 3 built from this commit, no patches | its own |
 | c8348fcceca7 | friction 120 | an earlier copy with other variable names (bisect.md at 6539432) | 3 | 2 | 2 | 2 | 2026-12-24 | Stage 3 built from this commit, no patches | its own |
 
+**Table 4. The seed compiler on the same programs.** These rows decide no good or bad above.
+
+| Commit | Fault | Program | It gave | Right answer | Control gave | Control should give | Date |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| dd48b48474aa | friction 118 | tests/friction/118/smallest.cinch | 100 | 100 | 100 | 100 | 2026-12-24 |
+| dd48b48474aa | friction 120 | tests/friction/120/smallest.cinch | 2 | 2 | 2 | 2 | 2026-12-24 |
+
 **Bounds, from runs alone.**
 
 - **friction 118:** newest good none, oldest bad 6450; 186 merges could have brought it in.
