@@ -89,6 +89,7 @@ the hub for the next one rather than taking a gap.
     page and in tutorial 01 which compiler users get and which chapters do not apply to
     it; one build-from-source route; a signature from a key published elsewhere.
     (Seed log item 36.)
+    *Upstream issues:* [iand675/cinch#387](https://github.com/iand675/cinch/issues/387) (open, related): the nightly lacks the library and runtime files; [iand675/cinch#347](https://github.com/iand675/cinch/issues/347) (closed, related): chapter 1's commands against the installed compiler's.
     *On 078988572, 2026-12-23:* open, partly fixed upstream: one build route, and the docs say they track the current compiler. No chapter list and no signed checksum.
 5. **Counts, versions and syntax disagree between pages.** The homepage says 22 tutorial
     and 29 reference chapters; the documentation index says 24 and 31, and its navigation
@@ -99,6 +100,7 @@ the hub for the next one rather than taking a gap.
     libraries. *Change:* generate the counts and the clang version from one source; one
     refinement syntax on the homepage, the reference's.
     (Seed log item 37.)
+    *Upstream issues:* [iand675/cinch#336](https://github.com/iand675/cinch/issues/336) (closed, related): another such disagreement.
     *On 078988572, 2026-12-23:* open. Counts, the clang version, the refinement syntax and the libc claim still disagree between pages.
 6. **What the proof system can do is stated three ways.** Reference 06 lists "broader proof
     automation ... a tactic surface" as Coming soon; reference 16 and tutorial 25 document a
@@ -190,6 +192,7 @@ the hub for the next one rather than taking a gap.
     `cinch-bootstrap` crate (`module_build` with `pack_interfaces`), which ships no
     command for it. *Change:* say so on the downloads page; give Stage 3 the lookup the
     docs describe, or expose that crate's project build as a command.
+    *Upstream issues:* [iand675/cinch#347](https://github.com/iand675/cinch/issues/347) (closed, related): closed by #359, whose bundle function in learn/08 builds a program of several files from one input.
     *On 078988572, 2026-12-24:* open (bare Stage 3, cincha). tests/friction/cli/check.sh: the build exits 4, and its `prog.ll.diagnostics` says "missing source module or checked interface: lib" at `import lib`, with or without `package.toml`; the same command builds and runs a single-file program (exit 7, its value). The runtime archive is the one `base-objects.json` names (`runtime_archive`). reference/01 still describes the lookup beside the entry.
 11. **A module's object refusal names no symbol.** Stage 3 refused a FlatBuffers module
     with "bootstrap.object: source and provider symbols collide", for any of three
@@ -203,6 +206,7 @@ the hub for the next one rather than taking a gap.
     builds the same program. This stopped every cinch-flatbuffers program, whose reader
     proves facts about the builder's `abs-of`. *Patch:* `stage3/0002`, with an
     eight-line reproducer.
+    *Upstream issues:* [iand675/cinch#305](https://github.com/iand675/cinch/issues/305) (open, related): the seed builds the program and Stage 3 refuses it, a gap that list is for; [iand675/cinch#43](https://github.com/iand675/cinch/issues/43) (open, related): imported names in proofs, for two proofs of upstream's own; not run with 0002.
     *On 078988572, 2026-12-23:* fixed by our patch (stage3/0002), open upstream. tests/friction/12 is refused at the object pass with the collision of 11.
 13. **A reserved word used as a name is never called reserved.** `own`, `proof` and the
     rest of the reference's keyword table (`reference/02-lexical-structure.md`, "Identifiers
@@ -230,6 +234,7 @@ the hub for the next one rather than taking a gap.
     line and column, with the reference's anchor; `0006` makes `target` alone a name;
     docs `0003` sets the table to what the lexer reads and lists the retired words, and
     docs `0010` explains early, in learn 03, why keywords are reserved.
+    *Upstream issues:* [iand675/cinch#301](https://github.com/iand675/cinch/issues/301) (open, related): asks for one documented split of reserved and contextual words.
     *On 078988572, 2026-12-23:* fixed by our patch (stage3/0004, 0006; docs/0003, 0010), open upstream. tests/friction/13: `own` gives "cannot model this declaration", a method named `own` "needs checked default", and `target` alone "`target rewrite` is retired".
 14. **A Stage 3 diagnostic gives the phase where the file name goes.** The seed writes
     `cinch: main.cinch: 3:3: ...`; Stage 3 writes `bootstrap.check:6:14: type mismatch ...`.
@@ -267,6 +272,7 @@ the hub for the next one rather than taking a gap.
     out of range or null) and the kernel (`sum-int-view`), which proves its reads where
     they are defined. *Alternatives:* a reference paragraph on what an exported contract
     may mention; an interface entry for a function by identity (friction 9, f).
+    *Upstream issues:* [iand675/cinch#305](https://github.com/iand675/cinch/issues/305) (open, related): the seed accepts the measure forms; [iand675/cinch#302](https://github.com/iand675/cinch/issues/302) (open, related): an exported scheme that cannot be read back.
     *On 078988572, 2026-12-23:* open. tests/friction/15: a is refused "source nominal projection requires a local proof context", b "function precondition has no checked argument scope".
 16. **A `let`-bound lambda that converts its result does not compile on Stage 3.**
     `let g = \k -> u8-to-i64 (h8 k) in g at` is refused with "typed core contains an
@@ -274,6 +280,7 @@ the hub for the next one rather than taking a gap.
     lambda returning the `U8`, converted at its use, compiles, as do lambdas passed as
     arguments. The seed accepts it; `--check` accepts it too, and only a full build
     refuses it. *Here:* `be32` in `arrow/endian` converts at each use.
+    *Upstream issues:* [iand675/cinch#305](https://github.com/iand675/cinch/issues/305) (open, related): the seed accepts it.
     *On 078988572, 2026-12-23:* open. tests/friction/16 is refused at 1:1: "a clause body is not scoped".
 17. **The `Foreign` effect has three forms, and none works across modules on Stage 3.**
     Learn chapter 20 names a boundary, `[Foreign Clock, IO]`, and says a foreign import
@@ -289,6 +296,7 @@ the hub for the next one rather than taking a gap.
     names no boundary (`effect/clock`). `[IO r]`, which both compilers also accept, upstream
     calls legacy, and it left upstream's compiler on 2026-12-21 (`df9366bb9`); Arrow and
     FlatBuffers write `[IO]` throughout.
+    *Upstream issues:* [iand675/cinch#305](https://github.com/iand675/cinch/issues/305) (open, related): the seed accepts the named form.
     *On 078988572, 2026-12-23:* open. tests/friction/17: a bare `[Foreign, IO]` gives "a global scheme is ill-formed"; the named boundary imported gives "cannot parse imported scheme".
 18. **A comparison passed as a value once failed in lowering.** `opt-eq eq-i64 ...` in
     `arrow/integration` was refused by Stage 3's runtime lowering ("foreign call must
@@ -319,6 +327,7 @@ the hub for the next one rather than taking a gap.
     through a constructor a program's build cannot reach. *Patch:* `stage3/0011`,
     `Base::import_scalars`; `cinch-project` uses it at `--opt` 1 or more. With it the same
     sum runs at 0.5 ns a slot. Calls between a program's own modules are friction 22.
+    *Upstream issues:* [iand675/cinch#161](https://github.com/iand675/cinch/issues/161) (open, related): imported bodies loaded where they pay.
     *On 078988572, 2026-12-23:* fixed by our patch (stage3/0011), open upstream. Not probed by a case.
 22. **Calls between a program's own modules stay out of line, and plain ThinLTO keeps most
     of them.** Upstream builds nothing with link-time optimisation, and its program build
@@ -335,6 +344,7 @@ the hub for the next one rather than taking a gap.
     `-no-pie` (the library object is not position-independent); `--no-lto` measures
     without. Every result is the same: Arrow's gold files 91/91, FlatBuffers 51/51.
     *Change:* the crate could offer the same as its program build's default at `-O2`.
+    *Upstream issues:* [iand675/cinch#161](https://github.com/iand675/cinch/issues/161) (open, related): the same.
     *On 078988572, 2026-12-23:* open. Not probed by a case; no link-time optimisation flag in the bootstrap's object build.
 23. **An `I64` bound written with a wrapping step is not read as arithmetic.** A word load
     states its precondition in `I64` (`i + 4 <= bytes/len-i64 b`), but `+` and `-` on
@@ -376,6 +386,7 @@ the hub for the next one rather than taking a gap.
     *Workaround:* `cinch-project --lib` (cinch-bindings' project/README.md).
     *Alternative:* a library output in the build, its caller's rule in reference/15, and
     the four changes cinch-bindings' docs/cross-language.md ("Library mode on Stage 3") proposes.
+    *Upstream issues:* [iand675/cinch#379](https://github.com/iand675/cinch/issues/379) (open, related): a program with a `main` whose C code calls an export on another thread; a library with no `main` is not exposed.
     *On 078988572, 2026-12-23:* open. CONFORMANCE.md D65 and runtime-ir/plan.cinch are unchanged. stage3/0036 enables reclamation on load.
 27. **`cinch build --shared` is documented as the way to build a library, and the compiler
     users install has no such option.** reference/01's command table and reference/15
@@ -384,6 +395,7 @@ the hub for the next one rather than taking a gap.
     seed only ... the self-hosted driver does not implement these yet". *Workaround:*
     `cinch-project --lib` and `--route`. *Alternative:* the same qualifier beside the
     option in reference/01 and reference/15, until Stage 3 has it.
+    *Upstream issues:* [iand675/cinch#306](https://github.com/iand675/cinch/issues/306) (open, same request): its task 3 asks for the option this entry lacks.
     *On 078988572, 2026-12-24:* open (bare Stage 3, cincha). tests/friction/cli/check.sh: `build --shared` exits 1 with no message; `-C shared` is accepted and dropped, the build ending "runtime entry has no main definition" (exit 5), as it does with no option. At the pin, reference/01's option table (`--shared` / `-C shared`) and reference/15 still state it without a qualifier, as do reference/32 (`cinch watch build --shared`) and examples/cxx/exports/README.md; reference/16 alone says "Rust seed only".
 28. **The standard library object makes every library carry text relocations, and no
     option builds it without them.** The object Stage 3 links is the pinned
@@ -437,6 +449,7 @@ the hub for the next one rather than taking a gap.
     operation on a freed or corrupt block"). *Change:* stage3/0015, which keeps the
     run-time count test unless uniqueness was proved; its message carries a 30-line
     reproducer. *Here:* the builder is a record of mutable buffers rather than a `%1` value.
+    *Upstream issues:* [iand675/cinch#340](https://github.com/iand675/cinch/issues/340) (closed, related): the same wrong reading of `%1`, in the allocation bound; its repair (#358) leaves this one; [iand675/cinch#328](https://github.com/iand675/cinch/issues/328) (closed, related): where 340 began.
     *On 078988572, 2026-12-23:* fixed by our patch (stage3/0015), open upstream. tests/friction/32 exits 1 where 0 is wanted: the cell is freed while held.
 33. **A dead binding is released at the end of its let chain, not where reference/10 says.**
     reference/10 (Automatic reference-counted reclamation) says "a dead binding releases at
@@ -446,6 +459,7 @@ the hub for the next one rather than taking a gap.
     is never unique inside the callee. In cinch-flatbuffers' builder those calls, which are
     out of line, are 41% of the instructions. *Change:* move a binding's last use into the
     call that consumes it, as the reference describes, or say in the reference what is done.
+    *Upstream issues:* [iand675/cinch#339](https://github.com/iand675/cinch/issues/339) (closed, same fault): the same fault in a nested call, better described there, with the code Stage 3 emits.
     *On 078988572, 2026-12-23:* open. Not probed at run time; reference/10 still says a binding releases at the start of its path.
 34. **`copyOut` cannot read a `Bytes` field through a borrow.** reference/10 gives `copyOut`
     as the way to read out of a `Ref`, for a `Copy` value; a `Bytes` field of a borrowed record
@@ -530,6 +544,7 @@ the hub for the next one rather than taking a gap.
     program, and finds the one application inside a strict argument. The probe's `direct`
     went from 878.0 M to 22.4 M; every nested form (the load first, last, under `I64` or
     `Nat` fuel, in a call to another function) costs what the let-bound form costs.
+    *Upstream issues:* [iand675/cinch#89](https://github.com/iand675/cinch/issues/89) (open, related): one argument spine split by lets, made one call; [iand675/cinch#90](https://github.com/iand675/cinch/issues/90) (closed, related): its repair (pull request 298) covers an imported partial application only.
     *On 078988572, 2026-12-23:* open, smaller. tests/friction/41 at --opt 2: direct 678,774,954 instructions against let_bound 63,260,130, 10.7 times (41 times at e5cec2255).
     `stage3/0041` is now in main's spellings and passes upstream's gates on 078988572
     (`pr.py check 0041`, cincha, 2026-12-24); its count on main is not yet measured.
@@ -586,6 +601,7 @@ the hub for the next one rather than taking a gap.
     does not read. *Patch:* `stage3/0037` reads each `[[dependencies]]` row as the seed reads it
     (`source` registry, path or git) and refuses a row missing what its source needs, in the
     seed's words; reference 29 and the seed already give both forms.
+    *Upstream issues:* [iand675/cinch#309](https://github.com/iand675/cinch/issues/309) (open, related): the umbrella for the self-hosted `cinch pkg`; it does not name this fault.
     *On 078988572, 2026-12-23:* fixed by our patch (stage3/0037), open upstream. tests/friction/pkg/check.sh: exit 0, "installed 0 package(s)", nothing vendored.
 45. **A git dependency cannot be installed offline.** `cinch pkg` clones every git source
     into a fresh `mktemp /tmp/cinch-pkg-git-*`; there is no cache in the package store to
@@ -596,6 +612,7 @@ the hub for the next one rather than taking a gap.
     installs from a clean one there without fetching. A lookup in a documented layout, so it
     joins the series rather than `held/`. The private runner's `infra/gitcache.py` (branch
     `pkgcache/work`) seeds that entry from the workstation's checkout.
+    *Upstream issues:* [iand675/cinch#309](https://github.com/iand675/cinch/issues/309) (open, related): the umbrella for the self-hosted `cinch pkg`; it does not name this fault.
     *On 078988572, 2026-12-23:* fixed by our patch (stage3/0038), open upstream. tests/friction/pkg/check.sh: with the remote gone, "failed to clone git package".
 46. **`pkg install --locked` checks nothing but the lock's syntax.** It parses `.cinchlock`
     and prints "locked lockfile OK (N package(s))", without comparing the lock with
@@ -606,6 +623,7 @@ the hub for the next one rather than taking a gap.
     the lock records. A vendored copy that differs from the lock is not refused by `--locked`,
     which rewrites `vendor/` from the checked source, as the seed does; `cinch pkg verify`
     refuses it.
+    *Upstream issues:* [iand675/cinch#309](https://github.com/iand675/cinch/issues/309) (open, related): the umbrella for the self-hosted `cinch pkg`; it does not name this fault.
     *On 078988572, 2026-12-23:* fixed by our patch (stage3/0039), open upstream. tests/friction/pkg/check.sh: a lock naming greet is accepted for a manifest naming other.
 
 47. **A continuation a program writes cannot take a `Held`.** cinch-bindings' route/held
@@ -660,6 +678,7 @@ the hub for the next one rather than taking a gap.
     ../greet has no package.toml manifest"; run from `app/` it installs. Stage 3 with 0037 to
     0039 on main e90a92023, cincha, 2026-12-23. Does not touch cinch-arrow's dependency on
     cinch-flatbuffers, a git source, so no patch is proposed for now.
+    *Upstream issues:* [iand675/cinch#309](https://github.com/iand675/cinch/issues/309) (open, related): the umbrella for the self-hosted `cinch pkg`; it does not name this fault.
     *On 078988572, 2026-12-23:* open. tests/friction/pkg/check.sh: "path package ../greet has no package.toml manifest".
 53. **`cinch pkg install` installs a project's own dependencies and none of theirs.** Reference
     29's `cinch pkg` "resolves closures", and the seed's `plan_packages` walks each package's own
@@ -668,6 +687,7 @@ the hub for the next one rather than taking a gap.
     "installed acme/mid 0.1.0" and vendors `mid` alone; `leaf` is neither vendored nor locked, and
     a build importing `mid` cannot find `leaf`'s modules. Same build and date as 52.
     cinch-flatbuffers declares no dependencies, so cinch-arrow does not meet it; no patch for now.
+    *Upstream issues:* [iand675/cinch#309](https://github.com/iand675/cinch/issues/309) (open, related): the umbrella for the self-hosted `cinch pkg`; it does not name this fault.
     *On 078988572, 2026-12-23:* open. tests/friction/pkg/check.sh: the middle package is vendored, the leaf is not.
 54. **A registry dependency is reported installed and nothing is written.** Stage 3's
     `install-registry` fetches the release's metadata and prints "installed NAME VERSION" with an
@@ -677,6 +697,7 @@ the hub for the next one rather than taking a gap.
     metadata file, `CINCH_REGISTRY=http://127.0.0.1:8787`), `cinch pkg install` prints
     "installed acme/greet 0.1.0", exits 0, and leaves no `vendor/` and no lock. Same build and
     date as 52. cinch-arrow has no registry dependency; no patch for now.
+    *Upstream issues:* [iand675/cinch#309](https://github.com/iand675/cinch/issues/309) (open, related): the umbrella for the self-hosted `cinch pkg`; it does not name this fault.
     *On 078988572, 2026-12-23:* open. tests/friction/pkg/check.sh: exit 0 and "installed acme/greet 0.1.0", with no vendor/ and no lock.
 
 55. **No growable array a decoder can build cheaply: `data/array-list` allocates per element.**
@@ -726,6 +747,7 @@ the hub for the next one rather than taking a gap.
     the code. It costs nothing at run time (162,555 to 8,482 instructions a verification
     with the per-step records gone), but it is an encoding that a two-word return would make
     unnecessary.
+    *Upstream issues:* [iand675/cinch#128](https://github.com/iand675/cinch/issues/128) (open, related): a product written into the caller's storage; pull request 371 now returns pairs in registers.
     *On 078988572, 2026-12-23:* open. tests/friction/56 at --opt 2: pair 364,391,579 instructions against cell 283,065,606, 1.29 times.
 60. **A byte intrinsic declared again without its bound compiles, and its calls need no proof.**
     `data/bytes` declares each byte access with its bound as a precondition
@@ -866,6 +888,7 @@ the hub for the next one rather than taking a gap.
     vendored `.cinch` files to the tree's root after `pkg install --locked`. *Change:* the
     driver (or Stage 3's project resolution) adds each locked package's `source_dir` to the
     module search.
+    *Upstream issues:* [iand675/cinch#309](https://github.com/iand675/cinch/issues/309) (open, related): the umbrella for the self-hosted `cinch pkg`; it does not name this fault.
     *On 078988572, 2026-12-23:* open. tests/friction/pkg/check.sh: "missing source module or checked interface: greet".
 69. **The seed refuses a `.cinchlock` Stage 3 wrote, once `vendor/` is there.** With the same
     tree as 68, the seed with the series (`cinch check probe.cinch`, `cinch run`) stops with
@@ -878,6 +901,7 @@ the hub for the next one rather than taking a gap.
     68. cinch-arrow sets `vendor/` aside after copying its modules out. *Change:* one install
     model for both: the seed accepting a source-only vendored package, or Stage 3 writing the
     object the seed expects.
+    *Upstream issues:* [iand675/cinch#309](https://github.com/iand675/cinch/issues/309) (open, related): the umbrella for the self-hosted `cinch pkg`; it does not name this fault.
     *On 078988572, 2026-12-23:* open. tests/friction/pkg/check.sh: "installed package disagrees with .cinchlock".
 
 70. **Stage 3 bounds a FixedArray index only when it is a literal.** `fixedArrayGet a i`,
@@ -895,6 +919,7 @@ the hub for the next one rather than taking a gap.
     proof and Stage 3's literal check. Case: `refuse/fixed_array/`; write-up
     `reports/friction-70-fixed-array-index.md`. *Change:* Stage 3 proves `i < n` as the seed
     does (patch 0057, which also accepts a branch fact the seed does not read).
+    *Upstream issues:* [iand675/cinch#305](https://github.com/iand675/cinch/issues/305) (open, related): Stage 3 accepts what the seed refuses.
     *On 078988572, 2026-12-24:* open; 0057 written against it, with its tests in `tests/0057`.
 71. **A `cinch_` symbol skips the rule that a refined foreign result needs
     `#[trust-contract]`.** `compiler/cinch/foreign.cinch` exempts any symbol beginning
@@ -909,12 +934,14 @@ the hub for the next one rather than taking a gap.
     nowhere outside the JPL profile (read in `foreign.cinch`, not built). *Change:* a question
     for upstream's design: whether an assumed body is listed in `assumptions.declared`, and
     whether a profile below JPL can deny it.
+    *Upstream issues:* [iand675/cinch#304](https://github.com/iand675/cinch/issues/304) (open, related): asks for a report that names every trust boundary.
     *On 078988572, 2026-12-23:* open; design question. The checks in compiler/cinch/foreign.cinch are unchanged, and assumed bodies are listed under `assumptions.primitives`.
 73. **No refusal test runs on Stage 3 in CI.** Upstream's roughly 1,700 refusals (some 1,480
     inside `seed/tests/*.rs`, 200 `-- expect: refuse` files) run only by hand, on the seed
     unless `run-stage-targets.sh --stage 3` is used; the workflows build the ladder and test
     `tools/`. 70 survives that way: the seed refuses it and nothing asks Stage 3. *Change:* the
     corpus on Stage 3 in CI; the series runs `refuse/` on every Stage 3 it builds.
+    *Upstream issues:* [iand675/cinch#305](https://github.com/iand675/cinch/issues/305) (open, related): its acceptance asks for the whole test matrix on Stage 3; [iand675/cinch#308](https://github.com/iand675/cinch/issues/308) (open, related): asks for the suite to run in CI on the self-hosted compiler; pull request 360 is a first step.
     *On 078988572, 2026-12-23:* open. ci/run.sh runs one smoke refusal, not the corpus.
 74. **Stage 3's proof checkers have no forged-certificate tests.** The LRAT kernel and the
     seed's omega and Alethe checkers are tested against forged evidence; Stage 3's
@@ -938,6 +965,7 @@ the hub for the next one rather than taking a gap.
     draws random bytes. The manifest lists a declared intrinsic as `kind: "intrinsic"`, not in
     `assumptions.foreign`. *Change:* patch 0066, `[IO]` on the 64 contracts and one refusal
     in both compilers' words; held/effects-soundness.md, section c2.
+    *Upstream issues:* [iand675/cinch#304](https://github.com/iand675/cinch/issues/304) (open, related): the same; this effect is in no list.
     *On 078988572, 2026-12-24:* open; built on both compilers. 0066 is written in main form and
     waits for upstream's next stage0 bump, since the pinned stage0 seed refuses the compiler's
     own `[IO]` declarations at stage 1.
@@ -949,6 +977,7 @@ the hub for the next one rather than taking a gap.
     tool, so anything that checks a package's exported effects or foreign symbols depends on
     the bootstrap tree rather than the compiler users install. *Change:* `cinch iface dump
     --json` in Stage 3, printing what `inspect-package` prints.
+    *Upstream issues:* [iand675/cinch#309](https://github.com/iand675/cinch/issues/309) (open, related): the umbrella for the command line; it does not name `iface dump`.
     *On 078988572, 2026-12-23:* open. Not probed by a case; the command line lists no `iface`.
 83. **A function that writes into a `Bytes` it is given looks pure in its interface.** A
     `Bytes` is a reference-counted handle, and `bytes/set` writes through it, so
@@ -1052,6 +1081,7 @@ the hub for the next one rather than taking a gap.
     without its callees, so their effects appear nowhere. *Change:* a prim's row includes every
     label of its `uses` entries, on both compilers (Stage 3 `foreign.cinch` `contained-ir`, the
     seed's `uses` check); held/effects-soundness.md, section c3.
+    *Upstream issues:* [iand675/cinch#304](https://github.com/iand675/cinch/issues/304) (open, related): the same; these callees are in no list.
     *On 078988572, 2026-12-24:* open. Rerun on cincha: the pure `prim` over the `[IO]` `uses`
     entry still compiles.
     *Patch:* `stage3/0076` with its seed half `compiler/0076` refuses it on both compilers.
@@ -1148,6 +1178,7 @@ the hub for the next one rather than taking a gap.
     So the unknown type is the library alias with `Int` parameters. `InRange` is the only
     one in the library. *Change:* Stage 3 resolves an imported type alias with value
     parameters as it resolves one declared in the program.
+    *Upstream issues:* [iand675/cinch#305](https://github.com/iand675/cinch/issues/305) (open, related): the seed accepts it; [iand675/cinch#302](https://github.com/iand675/cinch/issues/302) (open, related): names `InRange` as a type whose printed form loses its contract.
 
 93. **`export module X` re-exports only the names of X its own module imported.** At
     `078988572`, module `p/m` has `import p/x (foo)` and `export module p/x`, and `p/x` exports
@@ -1288,6 +1319,7 @@ the hub for the next one rather than taking a gap.
     inflate whose result says it stays within that limit.
     *Workaround:* bind the argument with `let`.
     *Change:* `main/0084`, written and not built.
+    *Upstream issues:* [iand675/cinch#305](https://github.com/iand675/cinch/issues/305) (open, related): the seed accepts all three programs.
 116. **A function whose result type names its parameter cannot be called on its own result.** With
     110's `cap`,
 
@@ -1315,6 +1347,7 @@ the hub for the next one rather than taking a gap.
     *Here:* met while looking for the smallest form of 110. No port needs it yet.
     *Workaround:* give the second call a function of its own.
     *Change:* accept the call; until then, name its line.
+    *Upstream issues:* [iand675/cinch#305](https://github.com/iand675/cinch/issues/305) (open, related): the seed accepts both programs.
 117. **A proof cannot be applied to a computed argument.** For a proved `assoc x y z`,
 
     ```
@@ -1339,6 +1372,7 @@ the hub for the next one rather than taking a gap.
     *Workaround:* `by simp [lemma]`, if the lemma's own proof is a tactic. Otherwise take the
     equality as a hypothesis of a helper lemma, and rewrite with it.
     *Change:* compare the two spellings as equal, or spell both one way.
+    *Upstream issues:* [iand675/cinch#305](https://github.com/iand675/cinch/issues/305) (open, related): the seed accepts both programs.
 119. **The seed refuses a range proof over `I64` that Stage 3 accepts.** The guard rules out overflow
     by comparing in `Nat`:
 
@@ -1413,6 +1447,7 @@ the hub for the next one rather than taking a gap.
     *Workaround:* give the inner variable a name of its own.
     *Change:* item 0086, which binds the moved `let` under a hidden name. The programs are in
     tests/friction/118.
+    *Upstream issues:* [iand675/cinch#305](https://github.com/iand675/cinch/issues/305) (open, related): Stage 3 accepts a false bound that the seed refuses.
 
 120. **A pattern variable with the scrutinee's name means the scrutinee, and the answer is silently
     wrong.** With
@@ -1466,3 +1501,4 @@ own. Each joins the log above when it reproduces there, and is dropped when it d
 
 Not carried, as they concern the seed's own build, command line, code generation or
 speed: seed log items 1, 2, 3, 4, 5, 17, 18, 20, 21, 29, 35 and 40.
+    *Upstream issues:* [iand675/cinch#305](https://github.com/iand675/cinch/issues/305) (open, related): Stage 3 gives a wrong value where the seed gives the right one.

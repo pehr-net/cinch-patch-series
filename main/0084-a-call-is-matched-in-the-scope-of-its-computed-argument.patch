@@ -25,6 +25,8 @@ which matches such a scrutinee inside its let, as bind-do-value does for a do
 step. The let is bound under a hidden name, as apply-monotype-argument binds
 one, so a name bound inside the scrutinee is not in scope in the alternatives.
 
+Part of #305.
+
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ---
  .cinch-lint.baseline                          |  1 +

@@ -13,6 +13,8 @@ declaration's line), and the retired words that cannot start a
 top-level definition (compiler/cinch/parse/retired.cinch), whose
 `target rewrite` assumes compiler patch stage3/0006.
 
+Part of #301.
+
 --- a/reference/02-lexical-structure.md
 +++ b/reference/02-lexical-structure.md
 @@ -97,12 +97,22 @@

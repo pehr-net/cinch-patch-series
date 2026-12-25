@@ -11,6 +11,9 @@ follows, when a depth measure is needed and how mutual recursion must be
 merged to satisfy it, what a measure may contain (including the exact
 rule for I64 steps), saturation, and the tuple-scrutinee difference
 between the two checkers, with two examples that run.
+
+Related to #363.
+
 ---
  reference/08-dependent-types-and-proofs.md | 51 ++++++++++++++++++++++
  1 file changed, 51 insertions(+)
