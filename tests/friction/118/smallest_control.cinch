@@ -1,3 +1,4 @@
+-- expect: run 100
 -- The control: the inner variable has a name of its own. Exits 100.
 cap: (n: I64) -> Option { r: I64 | r <= n }
 cap n = Some n

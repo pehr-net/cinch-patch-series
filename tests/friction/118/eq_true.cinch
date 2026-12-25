@@ -1,3 +1,6 @@
+-- expect: run 0
+-- needs: 0086
+-- True of the source: `f` returns its own `n`.
 same: (n: I64) -> { r: I64 | r <= n }
 same n = n
 

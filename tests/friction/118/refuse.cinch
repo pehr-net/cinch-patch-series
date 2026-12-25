@@ -1,4 +1,5 @@
 -- expect: refuse "the obligation `n <= 9` needs"
+-- needs: 0086
 -- The bound holds of the `n` inside the value, and is asked of the function's own parameter.
 cap: (n: I64) -> Option { r: I64 | r <= n }
 cap n = Some n

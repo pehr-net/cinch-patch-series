@@ -1,4 +1,5 @@
 -- expect: run 0
+-- needs: 0086
 -- `cap`'s result type names its argument, so a `let` inside the value stays in scope of what
 -- follows it. Its name does not: the last `n` of each function is the function's own parameter.
 cap: (n: I64) -> Option { r: I64 | r <= n }

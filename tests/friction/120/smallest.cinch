@@ -1,3 +1,5 @@
+-- expect: run 2
+-- needs: 0087
 -- Exits 2 by the source: `rest` returns the tail. A compiler with the fault exits 3.
 rest: List I64 -> List I64
 rest xs = case xs of

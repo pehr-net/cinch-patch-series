@@ -12,11 +12,12 @@
 //!
 //! The cause, found the same day: a child that another thread forks while the script is being written
 //! holds a copy of the open file until its exec. Upstream's own test, unchanged on 970e0380b, failed 42 of 1,500
-//! runs, all this way; with the script written by a shell, 0 of 1,500 (main/0091, the fix).
+//! runs, all this way; with the script written by a shell, 0 of 1,500 (main/0091, the fix, which we
+//! keep for our own runs and do not send).
 //!
-//! REMOVE THIS FILE, and pr.py's FLAKY_REPORT that runs it, once 20 full test phases in a row have
-//! passed without upstream's test failing this way (the report prints the count), or once upstream's
-//! test no longer writes the program it starts.
+//! It runs on every compiler build of ours and stays on (Pehr, 2026-12-25). It may go if the failure
+//! never comes back. At the rate measured, about 3 runs in 100, 105 clean runs of upstream's own test
+//! in a row leave a 4% chance that it was luck. Runs that carry 0091 do not count toward that.
 //!
 //! The variants, one after another, each a few hundred starts:
 //!   alone     write and start, nothing else running. A failure here means the machine or the
