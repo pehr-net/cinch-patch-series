@@ -1,0 +1,15 @@
+-- Friction 114: refused by Stage 3 with "actual Core/primitive projection declined".
+import algebra/arithmetic
+import algebra/bits
+import data/bytes hiding (set)
+import data/machine
+import data/nat hiding (rem)
+
+f: I64 -> I64
+f a = a >> 13
+
+proof p: (a: I64) -> f a == wrapping-shr-i64 a 13
+p a = by bv_decide
+
+main: Unit -> Int
+main _ = 0
