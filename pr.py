@@ -181,6 +181,16 @@ def takes_slot(phase, n):
     return phase != 'merge' and not (phase == 'test' and n.startswith('d'))
 
 
+def open_requests(n):
+    """How item `n` stands against upstream's open pull requests, printed from here before the gate.
+    It decides nothing: which of the two lands first is upstream's choice."""
+    if n.startswith('d'):
+        return   # upstream_conflicts.py reads compiler patches only
+    subprocess.run([sys.executable, str(REPO / 'upstream_conflicts.py'), '--repo', os.path.expanduser(conf.PR['fork']),
+                    '--fetch', '--ours', n], check=False)
+    print(flush=True)
+
+
 def check_line(unit, inbox, holder, script, reads=(), slot=None):
     """The line a check runs as root on the VM: the item into `inbox`, then the lane's own unit
     (`unit`, the runner's sandbox.unit), which takes the lane's lock exclusive and only then
@@ -1092,7 +1102,7 @@ def main():
     ap.add_argument('step', choices=('check', 'merge', 'take', 'base', 'forget'),
                     help='check writes work/cinch-pr-LANE and a bundle on the VM; merge runs its first gate alone, in a '
                          'minute or two, keeping nothing: the item merged with the newest upstream main fetched, through '
-                         "upstream's own quick steps; take fetches it here; base makes the "
+                         "upstream's own quick steps, after how it stands against upstream's open pull requests; take fetches it here; base makes the "
                          "wide gate's results of plain upstream on one side, once per base revision; forget removes one record of plain upstream on the VM, named "
                          "as its file, that was made wrong (--base, the full commit)")
     ap.add_argument('n', help='the item number, as in the patch file names (0013); for base, seed or stage3; '
@@ -1136,6 +1146,7 @@ def main():
     stack = hosts.pick(args.stack)
     if args.step == 'merge':
         apart(n)
+        open_requests(n)
         args.phase = 'merge'
     elif args.phase != 'both' and n.startswith('d'):
         sys.exit('a docs item builds nothing: check it whole, without --phase')

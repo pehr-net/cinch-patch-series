@@ -14,6 +14,20 @@ from unittest import mock
 import pr
 
 
+class OpenRequests(unittest.TestCase):
+    """`merge` prints how an item stands against upstream's open pull requests, and goes on whatever it finds."""
+
+    def asked(self, n):
+        with mock.patch.object(pr, 'conf', SimpleNamespace(PR={'fork': '/fork'}), create=True), \
+                mock.patch.object(pr.subprocess, 'run', return_value=SimpleNamespace(returncode=1)) as run:
+            pr.open_requests(n)
+        return [c.args[0][1:] for c in run.call_args_list]
+
+    def test_a_patch_is_asked_about_and_a_documentation_item_is_not(self):
+        self.assertEqual(self.asked('0076'), [[str(pr.REPO / 'upstream_conflicts.py'), '--repo', '/fork', '--fetch', '--ours', '0076']])
+        self.assertEqual(self.asked('d0004'), [])
+
+
 class ItemPatches(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
