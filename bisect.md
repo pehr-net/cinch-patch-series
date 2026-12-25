@@ -38,7 +38,7 @@ Main's official line is `git rev-list --first-parent --reverse 970e0380b215898a9
 | 346 | ac827155896e | 2026-11-03T13:59:15Z | the first record of matching Stage 2 and Stage 3 | not run, expected bad | not run, expected good |
 | 5722 | 8ee1443b34ab | 2026-12-03T08:59:11Z | the merge before friction 120's suspect | **bad** | **good** |
 | 5725 | bdda395ce07f | 2026-12-03T14:18:57Z | friction 120's suspect: brings in 1984b0ba7, which adds `proof-case-alias` | **won't build** | **won't build** |
-| 5726 | 7acf6a73ab10 | 2026-12-03T16:10:54Z | the next commit: pins a newer seed and library for that merge | not run, expected bad | not run, expected bad |
+| 5726 | 7acf6a73ab10 | 2026-12-03T16:10:54Z | the next commit: pins a newer seed and library for that merge | **won't build** | **won't build** |
 | 6445 | 078988572f93 | 2026-12-24T01:12:40Z | the ports' pin | not run, expected bad | not run, expected bad |
 | 6450 | dd48b48474aa | 2026-12-24T14:55:45Z | the first version run | **bad** | **bad** |
 | 6452 | c8348fcceca7 | 2026-12-24T17:28:20Z | the newest version run so far | **bad** | **bad** |
@@ -55,6 +55,8 @@ Main's official line is `git rev-list --first-parent --reverse 970e0380b215898a9
 | c8348fcceca7 | friction 120 | an earlier copy with other variable names (bisect.md at 6539432) | 3 | 2 | 2 | 2 | 2026-12-24 | Stage 3 built from this commit, no patches | its own |
 | 8ee1443b34ab | friction 118 | tests/friction/118/smallest_old.cinch | 9 | 100 | 100 | 100 | 2026-12-24 | Stage 3 built from this commit, no patches | its own |
 | 8ee1443b34ab | friction 120 | tests/friction/120/smallest_old.cinch | 2 | 2 | 2 | 2 | 2026-12-24 | Stage 3 built from this commit, no patches | its own |
+| 7acf6a73ab10 | friction 118 | tests/friction/118/smallest_old.cinch | won't build | 100 |  | 100 | 2026-12-24 | Stage 0 stops: its runtime library defines `PollFd` twice on Linux (seed/runtime src/sys/mod.rs) |  |
+| 7acf6a73ab10 | friction 120 | tests/friction/120/smallest_old.cinch | won't build | 2 |  | 2 | 2026-12-24 | Stage 0 stops: its runtime library defines `PollFd` twice on Linux (seed/runtime src/sys/mod.rs) |  |
 
 **Table 4. The seed compiler on the same programs.** These rows decide no good or bad above.
 
@@ -69,14 +71,18 @@ Main's official line is `git rev-list --first-parent --reverse 970e0380b215898a9
 - **friction 120:** newest good 5722, oldest bad 6450; 71 merges could have brought it in.
 <!-- bisect_tables.py: end -->
 
-## Next probes
+## Where it ended, 2026-12-24
 
-- **friction 118:** none planned. Its rule is on the line before the first matching Stage 2 and Stage 3, so every tag is
-  expected bad; the oldest tag would show that it is older than every release.
-- **friction 120:** `7acf6a73a`, the commit after `bdda395ce`, which does not build. If it gives 3, the fault
-  entered in one of four commits: the merge `bdda395ce`, or the direct commits `1982c316c` (decimal
-  formatting), `279d05445` (pins) and `7acf6a73a` itself. Of these only the merge adds `proof-case-alias`.
-  This is the last build planned.
+No further builds are planned: the repairs go on the current head whatever a bisect says.
+
+- **friction 118:** no good version found; wrong in every version run, the oldest `8ee1443b3` (2026-12-03). By
+  reading, its rule (a moved `let` keeps its source name) is on the line from `621760238` (2026-11-01), before the
+  first record of matching Stage 2 and Stage 3.
+- **friction 120:** right at `8ee1443b3` (2026-12-03) and wrong at `dd48b4847` (2026-12-24), both run. By reading, it
+  came in with the merge `bdda395ce`, three commits after the good one, which brings in `1984b0ba7` and its
+  `proof-case-alias`. No run shows that: neither `bdda395ce` nor `7acf6a73a`, the commit after it, builds.
+- **What the runs do not separate:** `8ee1443b3` takes only the older syntax and `dd48b4847` ran today's, so the two
+  ran different spellings of one program. No version run takes both.
 
 ## The programs
 

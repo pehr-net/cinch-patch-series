@@ -68,3 +68,5 @@ b. **It does not let two opposite proofs be joined** (friction 118). 134 program
    module too; a proof imported from another module is still refused wherever it is cited, true or false.
 c. **Not tested:** passing an equation through an imported proof that takes a proof as its argument. A library module
    with such a proof builds on neither compiler ("definition needs dictionary or unsupported runtime lowering").
+
+Part of #305.

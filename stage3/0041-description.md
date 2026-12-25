@@ -65,3 +65,5 @@ alternative, lambda or handler) are those `fuse-prefix` already had, and the exi
 **Gates.** `python3 pr.py check 0041` on `078988572` (cincha, 2026-12-24): bootstrap-check (the
 Stage 3 fixed point), corpus-seed and corpus-stage3 pass. With 0042 and the series on the
 earlier pin, Stage 3 built itself through stage 3 and cinch-arrow's gold files passed, 91 of 91.
+
+Part of #89.

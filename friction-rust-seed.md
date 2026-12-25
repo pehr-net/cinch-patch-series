@@ -132,6 +132,7 @@ commit `19f6497a8f86`; "reference 02" is `reference/02-lexical-structure.md`, an
     is not admitted at this position (attribute annotations specification section 1.1)``,
     with or without a doc comment before it. *Change:* admit it, or remove it from the
     table and the three examples. *Here:* the import carries no attribute.
+    *Upstream issue:* [iand675/cinch#382](https://github.com/iand675/cinch/issues/382) (open, same fault): better described there; pull request 388 repairs it.
 14. **`main` with two effects needs the form one tutorial page shows.** `main: [IO r,
     Foreign Codec] Int` and `main: Unit -> [IO r, Foreign Codec] Int` are both refused
     with `main must have type Int, [IO r] Int, or Unit -> [e] Int (with at most one root

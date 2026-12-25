@@ -34,3 +34,5 @@ on Stage 3.
 
 Checked on `078988572`: `tooling/bootstrap.sh --seed-stage3 check` (its stages, fixed point, smokes
 and interface self-check), and `imported_proof_fields` on the seed and on Stage 3.
+
+Part of #305. Related to #302.
