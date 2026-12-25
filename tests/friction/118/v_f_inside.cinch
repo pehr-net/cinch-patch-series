@@ -1,0 +1,4 @@
+import tests/friction/118/libuse
+
+main: Int
+main = if f-here 10 100 == 9 then 9 else if f-here 10 100 == 100 then 100 else 1

@@ -1,0 +1,7 @@
+import tests/friction/118/bound
+
+tell: I64 -> Int
+tell x = if x == 1000000000 then 100 else if x == 10 then 10 else if x == 9 then 9 else if x == 5 then 5 else 1
+
+main: Int
+main = tell (below-nine 5 1000000000)

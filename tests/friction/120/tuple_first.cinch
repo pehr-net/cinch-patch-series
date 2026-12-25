@@ -1,0 +1,6 @@
+-- The arm's p is the first field, not the pair.
+first: (Int, Int) -> Int
+first p = case p of (p, q) -> p
+
+main: Int
+main = first (2, 7)

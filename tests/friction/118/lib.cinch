@@ -1,0 +1,16 @@
+same: (n: I64) -> { r: I64 | r <= n }
+same n = n
+
+f: I64 -> I64 -> I64
+f m n =
+  let v = (let n = wrapping-sub-i64 m 1 in same n)
+  in n
+
+proof inside: (m: I64) -> (n: I64) -> f m n == wrapping-sub-i64 m 1
+inside m n = by bv_decide
+
+-- Control: no reused name.
+g: I64 -> I64 -> I64
+g m n =
+  let v = (let k = wrapping-sub-i64 m 1 in same k)
+  in n

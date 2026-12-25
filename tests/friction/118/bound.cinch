@@ -1,0 +1,13 @@
+cap: (n: I64) -> Option { r: I64 | r <= n }
+cap n = Some n
+
+nine: I64 -> { r: I64 | r <= 9 }
+nine m = if m <= 9 then m else 9
+
+below-nine: I64 -> I64 -> { r: I64 | r <= 9 }
+below-nine m n =
+  let v = (let n = nine m in cap n)
+  in n
+
+here: I64 -> I64 -> I64
+here m n = below-nine m n
