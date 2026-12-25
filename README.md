@@ -257,7 +257,8 @@ add the line here when it is given. Each line names the change and the workspace
 - v. 0067: method resolution and inlining (the ML-DSA session).
 - w. 0068: a self tail call in CPR (the effects session).
 - x. 0069: `Nat` as machine words.
-- y. 0070: `release_graph`'s walk.
+- y. 0070: `release_graph`'s walk; held, since real programs gain under 0.2%
+  (held/0070-batched-release-walk.md).
 - z. 0073: an import form opening no bare names; dropped, since `import X as x` already is one
   (workspace imports, held/0073-evidence-whole-module-imports.md).
 
