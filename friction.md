@@ -1339,6 +1339,33 @@ the hub for the next one rather than taking a gap.
     *Workaround:* `by simp [lemma]`, if the lemma's own proof is a tactic. Otherwise take the
     equality as a hypothesis of a helper lemma, and rewrite with it.
     *Change:* compare the two spellings as equal, or spell both one way.
+119. **The seed refuses a range proof over `I64` that Stage 3 accepts.** The guard rules out overflow
+    by comparing in `Nat`:
+
+    ```
+    cut: (0 <= pos, 0 <= len, pos + len <= n) => (n: I64) -> (pos: I64) -> (len: I64) -> I64
+    cut n pos len = pos
+
+    slice: I64 -> I64 -> I64 -> I64
+    slice n pos len =
+      if 0 <= pos && 0 <= len && len <= n && nat/from-i64 pos <= nat/from-i64 n - nat/from-i64 len
+        then cut n pos len else -1
+    ```
+
+    Plain Stage 3 at `dd48b4847` builds and runs it. The seed at `078988572`, with cinch-patch-series'
+    seed patches, refuses the call: "the obligation `(pos + len) <= n` needs `Dec` evidence or a
+    branch fact at this use ... no evidence for `(pos + len) <= n` is in scope here" (both cincha,
+    2026-12-24). The two compilers were at different commits, so the seed is still to be run at
+    `dd48b4847`. The program is tests/friction/seed/119.cinch.
+
+    *Cause:* not looked for. In programs cut from arrow/buf the seed also refused `nat/from-i64 pos + nat/from-i64 len
+    <= nat/from-i64 n`, `checked-add-i64` with a test of its result, and `case decide (pos + len <= n)`,
+    the form the message suggests, for which it gives entry 3's refusal.
+
+    *Here:* cinch-arrow's `buf-slice` and `view-cut`, so the port builds on Stage 3 only.
+    *Workaround:* none found that keeps the proof on the seed.
+    *Change:* the seed carries `Nat` comparisons of `nat/from-i64` to the `I64` obligation, as Stage 3
+    does; or the reference says which of the two decides what a program may prove.
 
 118. **A `let` inside a value takes over an outer variable of its name, and the answer is silently
     wrong.** With
