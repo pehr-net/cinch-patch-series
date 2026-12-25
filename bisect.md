@@ -36,7 +36,7 @@ Main's official line is `git rev-list --first-parent --reverse 970e0380b215898a9
 | --- | --- | --- | --- | --- | --- |
 | 216 | 62176023896c | 2026-11-01T16:42:30Z | moves a `let` outward, bound under its source name (the rule of friction 118) | not run, expected bad | not run, expected good |
 | 346 | ac827155896e | 2026-11-03T13:59:15Z | the first record of matching Stage 2 and Stage 3 | not run, expected bad | not run, expected good |
-| 5722 | 8ee1443b34ab | 2026-12-03T08:59:11Z | the merge before friction 120's suspect | not run, expected bad | not run, expected good |
+| 5722 | 8ee1443b34ab | 2026-12-03T08:59:11Z | the merge before friction 120's suspect | **bad** | **good** |
 | 5725 | bdda395ce07f | 2026-12-03T14:18:57Z | friction 120's suspect: brings in 1984b0ba7, which adds `proof-case-alias` | **won't build** | **won't build** |
 | 5726 | 7acf6a73ab10 | 2026-12-03T16:10:54Z | the next commit: pins a newer seed and library for that merge | not run, expected bad | not run, expected bad |
 | 6445 | 078988572f93 | 2026-12-24T01:12:40Z | the ports' pin | not run, expected bad | not run, expected bad |
@@ -53,6 +53,8 @@ Main's official line is `git rev-list --first-parent --reverse 970e0380b215898a9
 | bdda395ce07f | friction 120 | tests/friction/120/smallest.cinch | won't build | 2 |  | 2 | 2026-12-24 | Stage 1 is refused by the seed this commit pins: `Cinch.Structural.StructuralPattern` "occurs nested inside another type constructor" |  |
 | c8348fcceca7 | friction 118 | an earlier copy with other variable names (bisect.md at 6539432) | 9 | 100 | 100 | 100 | 2026-12-24 | Stage 3 built from this commit, no patches | its own |
 | c8348fcceca7 | friction 120 | an earlier copy with other variable names (bisect.md at 6539432) | 3 | 2 | 2 | 2 | 2026-12-24 | Stage 3 built from this commit, no patches | its own |
+| 8ee1443b34ab | friction 118 | tests/friction/118/smallest_old.cinch | 9 | 100 | 100 | 100 | 2026-12-24 | Stage 3 built from this commit, no patches | its own |
+| 8ee1443b34ab | friction 120 | tests/friction/120/smallest_old.cinch | 2 | 2 | 2 | 2 | 2026-12-24 | Stage 3 built from this commit, no patches | its own |
 
 **Table 4. The seed compiler on the same programs.** These rows decide no good or bad above.
 
@@ -63,18 +65,18 @@ Main's official line is `git rev-list --first-parent --reverse 970e0380b215898a9
 
 **Bounds, from runs alone.**
 
-- **friction 118:** newest good none, oldest bad 6450; 186 merges could have brought it in.
-- **friction 120:** newest good none, oldest bad 6450; 186 merges could have brought it in.
+- **friction 118:** newest good none, oldest bad 5722; 115 merges could have brought it in.
+- **friction 120:** newest good 5722, oldest bad 6450; 71 merges could have brought it in.
 <!-- bisect_tables.py: end -->
 
 ## Next probes
 
 - **friction 118:** none planned. Its rule is on the line before the first matching Stage 2 and Stage 3, so every tag is
   expected bad; the oldest tag would show that it is older than every release.
-- **friction 120:** `bdda395ce` does not build, so `7acf6a73a`, the commit after it, stands in for it; then
-  `8ee1443b3`. If they come out as expected, the fault entered between them: the merge `bdda395ce`, or one of
-  the direct commits `1982c316c` (decimal formatting), `279d05445` (pins) and `7acf6a73a` itself. Of these only
-  the merge adds `proof-case-alias`. If either surprises, halve the merges between the nearest runs.
+- **friction 120:** `7acf6a73a`, the commit after `bdda395ce`, which does not build. If it gives 3, the fault
+  entered in one of four commits: the merge `bdda395ce`, or the direct commits `1982c316c` (decimal
+  formatting), `279d05445` (pins) and `7acf6a73a` itself. Of these only the merge adds `proof-case-alias`.
+  This is the last build planned.
 
 ## The programs
 
