@@ -1,0 +1,10 @@
+-- expect: check
+-- Friction 117: a proof applied to a computed argument, inside another proof.
+proof assoc: (x: I64) -> (y: I64) -> (z: I64) -> wrapping-add-i64 x (wrapping-add-i64 y z) == wrapping-add-i64 (wrapping-add-i64 x y) z
+assoc x y z = by bv_decide
+
+proof use: (x: I64) -> (y: I64) -> (z: I64) -> (t: I64) -> wrapping-add-i64 x (wrapping-add-i64 y (wrapping-add-i64 z t)) == wrapping-add-i64 (wrapping-add-i64 x y) (wrapping-add-i64 z t)
+use x y z t = assoc x y (wrapping-add-i64 z t)
+
+main: Int
+main = 0
