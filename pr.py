@@ -107,6 +107,8 @@ import tempfile
 import time
 from pathlib import Path
 
+import wide
+
 REPO = Path(__file__).resolve().parent
 # The runner checkout whose infra/ supplies the scripts a check runs through (hosts, sandbox,
 # stage3) and their settings (conf, with PR: authorship, trailer and the fork's push-only copy).
@@ -866,14 +868,20 @@ wide_side() {{
     --logs {LOGS} --jobs $JOBS $FIRST
 }}
 wide() {{
-  local bad=0 s p pids=""
+  local bad=0 told=0 s p r pids=""
   for s in $SIDES; do wide_side $s 2>&1 & pids="$pids $!"; done
-  for p in $pids; do wait $p || bad=1; done
-  [ $bad = 0 ]
+  for p in $pids; do
+    r=0; wait $p || r=$?
+    case $r in 0) told=1;; {NOTHING}) ;; *) bad=1;; esac
+  done
+  [ $bad = 0 ] || return 1
+  [ $told = 1 ] || return {NOTHING}
 }}
 if [ "$PHASE" = wide ]; then
   # Unbuffered by a gate, so each failure is seen as it lands.
-  wide || {{ echo "FAIL wide"; exit 1; }}
+  r=0; wide || r=$?
+  if [ $r = {NOTHING} ]; then echo "NO VERDICT wide: no test in it passes on the base, so none could show a fault"; exit {NOTHING}; fi
+  [ $r = 0 ] || {{ echo "FAIL wide"; exit 1; }}
   if [ "$PART" = 1 ]; then echo "PASS wide, in part ($SIDES;$FIRST): the whole wide run is still owed"; else echo "PASS wide"; fi
   exit 0
 fi
@@ -1229,7 +1237,7 @@ def main():
         print('seed:', compiler, '(at the base)' if own else '(at the pin)')
     script = with_cache(WIDE_BASE if args.step == 'base' else CHECK, sandbox, stage3).format(
                           CACHE_GB=stage3.CACHE_GB, TREE=TREE, WATCH=stage3.WATCH, INPUT=INPUT, CACHE=stage3.CACHE, LOGS=LOGS,
-                          BUNDLES=BUNDLES, WORK=sandbox.WORK, SEED=compiler)
+                          BUNDLES=BUNDLES, WORK=sandbox.WORK, SEED=compiler, NOTHING=wide.NOTHING)
     head = (f'N={n}\nSEEDTESTS={shlex.quote(" ".join(args.seed_test))}\nLIB={int(args.lib)}\nDOCS={int(n.startswith("d"))}\nAUTHOR={shlex.quote(author)}\nEMAIL={shlex.quote(email)}\nBRANCH={shlex.quote(branch)}\nDATE={shlex.quote(date)}\nPIN={shlex.quote(base if own else conf.CINCH['commit'])}\n'
             f'BASE_MAIN=origin/main\nNEWEST={newest_main()}\nBASE_REV={base}\nPHASE={args.phase}\nJOBS={args.jobs}\nWIDE={int(args.wide)}\nKEEP={int(args.keep)}\nFIRST={shlex.quote(' '.join([f'--first {f}' for f in args.first] + [f'--suite {s}' for s in args.suite]))}\nSIDES={shlex.quote(args.side or 'seed stage3')}\nPART={int(bool(args.side or args.suite))}\nSIDE={shlex.quote(args.n)}\n')
     holder = (f'pr.py {args.step} {n} from {socket.gethostname()}:{REPO}, pid {os.getpid()}, '

@@ -38,7 +38,9 @@ What `pr.py` asks of a runner, so that you can write one for your own machines:
   sides run on one machine, since a result may depend on it. It is hours of work: `--jobs N` is for
   each side, failures print as they land, and `--first SUITE` puts a suite early.
   For early evidence, `--phase wide --side stage3 --suite A --suite B` runs only what it names, on
-  the item and, where not yet kept, on the base; it says that the whole run is still owed.
+  the item and, where not yet kept, on the base; it says that the whole run is still owed. Each named
+  suite's line counts the tests that pass on the base, the only ones that can show a fault in the
+  item; one with none `says nothing`, and a run of nothing else ends `NO VERDICT`, never PASS.
 - r5. **The record**: a check that passes leaves `N.bundle`, the branch, and `N.json`: the item, its
   commit, the base, the compiler and the commit that compiler was built from.
 - r7. **Taking a branch**: `pr.py take N` leaves the `passes on base: REASON` comment lines, which the
