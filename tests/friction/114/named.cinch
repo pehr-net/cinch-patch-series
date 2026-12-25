@@ -1,0 +1,27 @@
+-- Friction 114, the control: the same four on the named primitives, which build.
+import algebra/arithmetic
+import algebra/bits
+import data/bytes hiding (set)
+import data/machine
+import data/nat hiding (rem)
+
+f: I64 -> I64 -> I64
+f a b = wrapping-add-i64 a b
+
+g: I64 -> I64
+g a = wrapping-shr-i64 a 13
+
+proof p: (a: I64) -> (b: I64) -> f a b == wrapping-add-i64 b a
+p a b = by bv_decide
+
+proof q: (a: I64) -> (b: I64) -> bit-and-i64 a b == bit-and-i64 b a
+q a b = by bv_decide
+
+proof r: (a: I64) -> (b: I64) -> (h: lt-i64 a b == True) -> ge-i64 a b == False
+r a b h = by bv_decide
+
+proof s: (a: I64) -> g a == wrapping-shr-i64 a 13
+s a = by bv_decide
+
+main: Unit -> Int
+main _ = 0
