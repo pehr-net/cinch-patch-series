@@ -61,6 +61,16 @@ class Judge(unittest.TestCase):
     def test_what_fails_on_both_is_not_the_item_s(self):
         self.assertEqual(self.new(log('a/x.cinch'), log('a/x.cinch', 'b/y.cinch')), [])
 
+    def test_what_a_suite_can_show_is_what_passes_on_the_base(self):
+        def got(ran=True, passed=0, failed=(), cases=()):
+            return {'ran': ran, 'passed': passed, 'failed': list(failed), 'cases': list(cases)}
+        self.assertEqual(wide.weight('s', got(), got(passed=2, failed=['a'])), (2, '2 of 3 pass on the base'))
+        self.assertEqual(wide.weight('s', got(), got(failed=['a', 'b'])), (0, 'says nothing: 0 of 2 pass on the base'))
+        self.assertEqual(wide.weight('s', got(), got())[0], 0)
+        self.assertEqual(wide.weight('s', got(passed=4), got(ran=False))[0], 0)
+        self.assertEqual(wide.weight('s', got(passed=2, failed=['a']), None)[0], 3)
+        self.assertEqual(wide.weight('s', got(), got(failed=['a'], cases=['a::x.cinch', 'a::y.cinch']))[0], 1)
+
     def test_a_suite_only_the_item_cannot_run_fails(self):
         self.assertEqual(self.new('', log('a/x.cinch')), ['(did not run)'])
         self.assertEqual(self.new('', 'aborted'), [])
@@ -130,8 +140,13 @@ class Seed(unittest.TestCase):
             self.assertEqual(some.returncode, 1, some.stdout + some.stderr)
             self.assertIn('seed holds: failing with the item, not on the base: one', some.stdout)
             self.assertNotIn('known', some.stdout)
+            self.assertIn('seed holds: 1 of 1 pass on the base', some.stdout)
+            self.assertIn('seed: judged by 1 tests in 1 of 1 suites', some.stdout)
+            silent = subprocess.run([*line, '--suite', 'known'], env=env, capture_output=True, text=True, check=False)
+            self.assertEqual(silent.returncode, wide.NOTHING, silent.stdout + silent.stderr)
+            self.assertIn('seed known: says nothing: 0 of 1 pass on the base', silent.stdout)
             self.assertFalse((top / 'results/seed/results.json').exists())
-            self.assertEqual(list(json.loads((top / 'results/seed/partial.json').read_text())['suites']), ['holds'])
+            self.assertEqual(sorted(json.loads((top / 'results/seed/partial.json').read_text())['suites']), ['holds', 'known'])
             wrong = subprocess.run([*line, '--suite', 'cinch_corpus'], env=env, capture_output=True, text=True, check=False)
             self.assertIn('no such suite here: cinch_corpus', wrong.stderr)
             subprocess.run(line[:line.index('--item')], env=env, capture_output=True, text=True, check=True)

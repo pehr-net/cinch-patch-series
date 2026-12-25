@@ -1325,6 +1325,31 @@ class Phases(unittest.TestCase):
         self.assertIn('LIBART=$(sed -n 2p $BUILT)', pr.CHECK)
 
 
+class TheWideGate(unittest.TestCase):
+    """CHECK's wide phase, rendered as a check renders it, its sides replaced by ones that exit as told."""
+
+    def ends(self, **sides):
+        # A plain `wait` on each side, so the text is the shell's own; every other name is left as a word.
+        class Names(dict):
+            def __missing__(self, key):
+                return key
+        text = pr.CHECK.format_map(Names(NOTHING=pr.wide.NOTHING))
+        start = text.index('\nwide() {')
+        end = text.index('\nfi\n', text.index('if [ "$PHASE" = wide ]; then', start)) + 4
+        script = ('set -e\nPHASE=wide PART=0 FIRST=\n' + f'SIDES="{" ".join(sides)}"\n'
+                  + 'wide_side() { case $1 in ' + ' '.join(f'{s}) return {n};;' for s, n in sides.items()) + ' esac; }\n'
+                  + text[start:end])
+        done = subprocess.run(['bash', '-c', script], capture_output=True, text=True, check=False)
+        return done.returncode, done.stdout.strip().split(':')[0], done.stderr
+
+    def test_a_run_that_judged_nothing_is_no_pass(self):
+        self.assertEqual(self.ends(seed=0, stage3=0), (0, 'PASS wide', ''))
+        self.assertEqual(self.ends(seed=pr.wide.NOTHING, stage3=0), (0, 'PASS wide', ''))
+        self.assertEqual(self.ends(seed=pr.wide.NOTHING, stage3=pr.wide.NOTHING), (pr.wide.NOTHING, 'NO VERDICT wide', ''))
+        self.assertEqual(self.ends(seed=1, stage3=pr.wide.NOTHING), (1, 'FAIL wide', ''))
+        self.assertEqual(self.ends(seed=0, stage3=1), (1, 'FAIL wide', ''))
+
+
 class TheBaseBuildsApart(unittest.TestCase):
     """A base run never shares the item's cargo target directory."""
 

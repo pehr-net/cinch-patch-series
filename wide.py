@@ -11,6 +11,10 @@ cases (`suite/case.cinch: outcome` lines) is compared case by case, so a case th
 although the test already failed. Each suite with something new runs once more alone, and only what
 fails again counts: suites run several at a time, and some fail under load.
 
+What the base already fails can show nothing about the item. A suite with no test that passes on the
+base, and no corpus case to compare, says nothing, and is named so. The last line totals the tests that
+could tell. A run where none could exits 3, which is no verdict.
+
 Suites go in chunks: each chunk's test binaries, which carry the whole compiler, are built, run and
 removed, so the disk holds one chunk. The suites that name what the item changes go first, and each
 chunk prints its rate and what fails anew. A stopped base run resumes.
@@ -40,6 +44,8 @@ SUITE_S = 45 * 60
 CHUNK = 40
 # pr.py's corpus gates run this one.
 CORPUS = 'cinch_corpus'
+# The exit status of a run that judged nothing.
+NOTHING = 3
 CASE = re.compile(r'^((?!/)[^\s:]+\.cinch): ')
 
 
@@ -166,6 +172,22 @@ def run(side, suites, logs, tree, target, jobs, **kw):
         exe.unlink(missing_ok=True)
     shutil.rmtree(logs / 'tmp', ignore_errors=True)
     return {s: result(logs, s) for s in suites}
+
+
+def weight(suite, item, base):
+    """(tests of `suite` that could show a fault, the words for its line). `base` is None when the item adds the suite."""
+    if base is None:
+        n = item['passed'] + len(item['failed'])
+        return n, f'{n} tests, new with the item'
+    if not base['ran']:
+        return 0, 'says nothing: it did not run on the base'
+    n = base['passed']
+    count = f'{n} of {n + len(base["failed"])} pass on the base'
+    if n:
+        return n, count
+    if base['cases']:
+        return len({c.split('::')[0] for c in base['cases']}), f'{count}; compared by corpus case'
+    return 0, f'says nothing: {count}'
 
 
 def result(logs, suite):
@@ -297,7 +319,15 @@ def item(args, base):
     for s, new in sorted(bad.items()):
         print(f'{args.side} {s}: failing with the item, not on the base: {" ".join(new)}')
     print(f'{args.side}: {"no failure" if not bad else f"{sum(map(len, bad.values()))} failures"} the base does not have')
-    return 1 if bad else 0
+    weights = {s: weight(s, r, base.get(s)) for s, r in got.items()}
+    for s, (n, words) in sorted(weights.items()):
+        # A whole run has hundreds of suites: only those that say nothing are named.
+        if args.suite or not n:
+            print(f'{args.side} {s}: {words}')
+    total, silent = sum(n for n, _ in weights.values()), sum(not n for n, _ in weights.values())
+    print(f'{args.side}: judged by {total} tests in {len(weights) - silent} of {len(weights)} suites'
+          + (f'; {silent} say nothing' if silent else ''))
+    return 1 if bad else 0 if total else NOTHING
 
 
 def main():
