@@ -1,0 +1,31 @@
+-- expect: run 0
+-- passes on base: raising the call must not change the order
+-- `f` holds its first argument, already evaluated, when it is applied inside
+-- an argument of another call. Each `mark` appends its digit to one buffer, so
+-- the word at the end tells the order the arguments were evaluated in.
+import data/bytes as bytes
+import data/nat (from-i64)
+
+word: Bytes -> I64
+word b = if 4 <= bytes/len b then u32-to-i64 (load-le32-at b 0) else 0
+
+#[noinline]
+mark: Bytes -> I64 -> I64
+mark b digit =
+  let _ = (if 4 <= bytes/len b then store-le32-at b 0 (wrapping-i64-to-u32 (wrapping-add-i64 (wrapping-mul-i64 (word b) 10) digit)) else ()) in
+  digit
+
+#[noinline]
+join: I64 -> I64 -> I64 -> I64
+join x y z = wrapping-add-i64 (wrapping-mul-i64 x 100) (wrapping-add-i64 (wrapping-mul-i64 y 10) z)
+
+nested: Bytes -> I64
+nested b =
+  let f = wrapping-add-i64 (mark b 1) in
+  join (mark b 2) (f (mark b 3)) (mark b 4)
+
+main: Int
+main =
+  let b = bytes/new 4 in
+  let r = nested b in
+  if not (eq-i64 r 244) then 1 else if eq-i64 (word b) 1234 then 0 else 2

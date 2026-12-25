@@ -9,26 +9,26 @@ what the compiler makes of it.
 | Mistake | Covered by |
 | --- | --- |
 | A builtin is listed as borrowing while code generation consumes its buffer, so the buffer is freed early or never | read: all ten names are in `builtin-borrow-mask`. No test compares the two lists, so a later edit to one could part them |
-| A function that keeps, returns or captures the buffer is taken for a borrower | inference still counts each of those as an owned use, and 0042 does not touch it; the corpus case covers a store seen by the caller, and **not** a function that stores and then returns or keeps the buffer |
-| A loop that passes a fresh buffer to itself loses its jump or leaks | `check-self-tail-args` makes such a parameter owned, and groups of mutually recursive loops are left out. **No case of ours does it with a store** |
+| A function that keeps, returns or captures the buffer is taken for a borrower | inference still counts each of those as an owned use, and 0042 does not touch it; the corpus case covers a store seen by the caller, and the new case below the function that stores and then returns or keeps it |
+| A loop that passes a fresh buffer to itself loses its jump or leaks | `check-self-tail-args` makes such a parameter owned, and groups of mutually recursive loops are left out. the new case below does it with a store |
 | A write is lost or lands in a copy | the write was already in place whoever held the buffer; the corpus case |
 | The buffer is held longer than before | true, and not a wrong answer: the caller now frees it after the call returns |
 
-**To add before testing:** one corpus case with a function that stores and returns its buffer, one that
-stores and keeps it in a constructor, and a loop that stores into a fresh buffer each pass, all under
-the runtime's leak check.
+**Written, not yet run:** `a_stored_buffer_that_escapes_or_is_replaced_each_pass`: a function that stores and
+returns its buffer, one that stores and keeps it in a pair, and a loop that stores into a new buffer each
+pass, which would need 13 GB if it kept them. It has no direct check for a small leak.
 
 ## 0041: find a raised call's application inside an argument or evidence
 
 | Mistake | Covered by |
 | --- | --- |
 | The partial is used twice, and one use is left without a definition | each step refuses when both sides mention it; branches, lambdas and handlers are not entered |
-| An effect or an argument is evaluated in another order | read: the arguments already given are bound where the partial was, and the call happens where it was applied. The case gives the same sum either way, but **its arguments have no effects**, so it would not show a change of order |
+| An effect or an argument is evaluated in another order | read: the arguments already given are bound where the partial was, and the call happens where it was applied. The case gives the same sum either way, so only the new case below would show a change of order |
 | A piece of evidence mentions the partial after it is gone | `Proof` is not a term, so only `CRefineProof` can, and that is not entered |
 | The wrong argument is filled | the arity must match exactly; the case |
 
-**To add before testing:** a case where the partial's argument, another argument and the call each write
-to one buffer, so that the order shows in the answer.
+**Written, not yet run:** `a_partial_call_nested_in_an_argument_keeps_its_order`: the partial's argument and
+three others each append a digit to one buffer, so the order shows in the answer.
 
 ## 0088: a module exports a prim whose last arrow has an effect
 
@@ -41,4 +41,5 @@ be built from modules at all.
 | An effect is run early, or twice, because the prim is taken for a pure one | the question "may this be evaluated ahead of its branch" keeps its old, stricter answer (`primitive-object-callable`); its own case has a store in a branch that is not taken |
 | A prim is accepted whose entry would be wrong: type parameters, or an effect on an earlier arrow | still refused by `last-arrow-effects`; **no case holds the refusal** |
 
-**To add before testing:** a refusal case for each of those two.
+**Gap:** a refusal case for each of those two. No refusal case in upstream's corpus spans two modules, so it
+may have to be a Rust test.
