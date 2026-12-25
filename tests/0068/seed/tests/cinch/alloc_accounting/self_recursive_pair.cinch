@@ -1,0 +1,15 @@
+import data/core
+
+#[noinline]
+#[diverges]
+walk: Int -> Int -> Int -> (Int, Int)
+walk k lo hi = if k == 0 then (lo, hi) else walk (k - 1) (lo + k) (hi + 2 * k)
+
+#[diverges]
+run: Int -> Int -> Int
+run n acc = if n == 0 then acc else
+  case walk 4 0 0 of
+    (a, b) -> run (n - 1) (acc + b - a)
+
+main: Int
+main = if run {{n}} 0 == 10 * {{n}} then 0 else 1

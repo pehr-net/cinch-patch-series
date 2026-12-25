@@ -1478,6 +1478,32 @@ the hub for the next one rather than taking a gap.
     *Change:* item 0087, which binds the refined value under a hidden name where the pattern has
     taken the local's; not built yet. The programs are in tests/friction/120.
 
+114. **`bv_decide` reads no class operator, and its refusal names nothing.** A goal whose function
+    uses `+`, `>=`, `>>` or `&` is refused even on `I64`, where the instance is a known constant:
+    "bv_decide could not produce an independently checked certificate for this actual Core goal:
+    actual Core/primitive projection declined". Each of these was compared with its named primitive:
+
+    | The function | Against | Result |
+    |---|---|---|
+    | `with (add = WrappingAddI64) in a + b` | `wrapping-add-i64 a b` | refused |
+    | `a >= b` | `ge-i64 a b` | refused |
+    | `a >> 13` | `wrapping-shr-i64 a 13` | refused |
+    | `a & b` | `bit-and-i64 a b` | refused |
+
+    Functions on the named primitives are proved. No other proof was found that links the two
+    forms: on `crypto/ml-dsa`'s `add-q`, `by simp`, `by grind`, `by decide` and the term `Refl`
+    fail too. The same message comes when a call has already been reduced to a constructor:
+    `adrs-of (addr-for-tree l t)`, where `addr-for-tree` only builds a record (cinch-slh-dsa,
+    `for-tree` in proofs/slh-dsa-address.cinch). Plain dd48b4847, on cinchb, 2026-12-24
+    (tests/friction/114). This is the seed log's 34, on Stage 3.
+    The standard library is written with the operators, so a private function copied from it word
+    for word cannot be the subject of a `bv_decide` lemma. cinch-ml-dsa proves the named form and
+    compares the two by running every input (proofs/ranges.cinch), which only a small domain allows.
+    *Workaround:* write what is to be proved with the named primitives; take a record as an
+    argument before stating the goal about it.
+    *Change:* unfold an instance that is a known constant before projecting. Failing that, name
+    the term that could not be read.
+
 ## To recheck on Stage 3
 
 What the seed's parser and checker accepted or reported, which Stage 3 decides with its
@@ -1496,7 +1522,6 @@ own. Each joins the log above when it reproduces there, and is dropped when it d
 - Seed log 28: Whether an imported module's `bv_decide` proof checks depends on the rest of the program.
 - Seed log 31: No law over an index times a stride can be proved on `I64`.
 - Seed log 32: `&&` is refused in a proof's statement, with a carrier message.
-- Seed log 34: A proof cannot see through an instance operator, so proved code is written with prims.
 - Seed log 41: Two parse errors that name the wrong thing.
 
 Not carried, as they concern the seed's own build, command line, code generation or
