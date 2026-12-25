@@ -10,9 +10,9 @@
 //! while the file's other tests, on other threads, start programs of their own. Linux refuses to
 //! start a file that any process holds open for writing.
 //!
-//! The cause, found the same day: a child that another thread starts while the script is being written
-//! inherits it open for writing. Upstream's own test, unchanged on 970e0380b, failed 42 of 1,500
-//! runs, all this way; with the script written by a shell, 0 of 1,500.
+//! The cause, found the same day: a child that another thread forks while the script is being written
+//! holds a copy of the open file until its exec. Upstream's own test, unchanged on 970e0380b, failed 42 of 1,500
+//! runs, all this way; with the script written by a shell, 0 of 1,500 (main/0091, the fix).
 //!
 //! REMOVE THIS FILE, and pr.py's FLAKY_REPORT that runs it, once 20 full test phases in a row have
 //! passed without upstream's test failing this way (the report prints the count), or once upstream's
@@ -24,7 +24,7 @@
 //!   copies    eight threads, each writing and starting a script of its own, as many copies of the
 //!             upstream test at once would.
 //!   beside    one thread writes and starts; three others only start programs and write nothing.
-//!             A failure here means a child of theirs inherited the script while it was open.
+//!             A failure here means a child of theirs still held the script open.
 //!   renamed   as `beside`, with the script written under another name, closed, and renamed into
 //!             place. Failures here as in `beside` mean the open file is the cause, not a script
 //!             seen half written.
