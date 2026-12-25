@@ -1358,7 +1358,7 @@ the hub for the next one rather than taking a gap.
     2026-12-24). The two compilers were at different commits, so the seed is still to be run at
     `dd48b4847`. The program is tests/friction/seed/119.cinch.
 
-    *Cause:* not looked for. In arrow/buf the seed also refused `nat/from-i64 pos + nat/from-i64 len
+    *Cause:* not looked for. In programs cut from arrow/buf the seed also refused `nat/from-i64 pos + nat/from-i64 len
     <= nat/from-i64 n`, `checked-add-i64` with a test of its result, and `case decide (pos + len <= n)`,
     the form the message suggests, for which it gives entry 3's refusal.
 
