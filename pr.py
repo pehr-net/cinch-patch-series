@@ -831,16 +831,15 @@ wide_side() {{
     --logs {LOGS} --jobs $JOBS $FIRST
 }}
 wide() {{
-  local a=0 b=0 p q
-  wide_side seed 2>&1 & p=$!
-  wide_side stage3 2>&1 & q=$!
-  wait $p || a=1; wait $q || b=1
-  [ $a = 0 ] && [ $b = 0 ]
+  local bad=0 s p pids=""
+  for s in $SIDES; do wide_side $s 2>&1 & pids="$pids $!"; done
+  for p in $pids; do wait $p || bad=1; done
+  [ $bad = 0 ]
 }}
 if [ "$PHASE" = wide ]; then
   # Unbuffered by a gate, so each failure is seen as it lands.
   wide || {{ echo "FAIL wide"; exit 1; }}
-  echo "PASS wide"
+  if [ "$PART" = 1 ]; then echo "PASS wide, in part ($SIDES;$FIRST): the whole wide run is still owed"; else echo "PASS wide"; fi
   exit 0
 fi
 # Every corpus case, the item's and the rest, on each compiler: an item that changes how every
@@ -1117,7 +1116,11 @@ def main():
                     help='check: also run every upstream suite with the item applied (hours); without it, an item that '
                          'changes a compiler is reported as owing that run')
     ap.add_argument('--first', action='append', default=[], metavar='SUITE',
-                    help='the wide run and base: run this suite right after the corpus (repeatable)')
+                    help='the wide run and base: run this suite early (repeatable)')
+    ap.add_argument('--suite', action='append', default=[], metavar='SUITE',
+                    help="--phase wide and base: run only this suite (repeatable); evidence, not the wide run an item owes")
+    ap.add_argument('--side', choices=('seed', 'stage3'),
+                    help='--phase wide: run only this side; evidence, as with --suite')
     ap.add_argument('--keep', action='store_true',
                     help="check: leave its trees and what they built when it ends, to look into a failure")
     ap.add_argument('--jobs', type=int, default=3, metavar='N', help='check: cargo and bootstrap jobs of the build (default 3)')
@@ -1125,6 +1128,8 @@ def main():
     args = ap.parse_args()
     if args.step == 'base' and args.n not in ('seed', 'stage3'):
         sys.exit('base takes a side: seed or stage3')
+    if args.side and args.phase != 'wide' or args.suite and args.phase != 'wide' and args.step != 'base':
+        sys.exit('--side and --suite are for --phase wide on a kept tree' + (' (base takes its side by name)' if args.step == 'base' else ''))
     if args.step == 'forget':
         return forget(hosts.pick(args.stack), args.n, args.base)
     n = args.n if args.step == 'base' else 'd' + args.n[1:].zfill(4) if args.n.startswith('d') else args.n.zfill(4)
@@ -1187,7 +1192,7 @@ def main():
                           CACHE_GB=stage3.CACHE_GB, TREE=TREE, WATCH=stage3.WATCH, INPUT=INPUT, CACHE=stage3.CACHE, LOGS=LOGS,
                           BUNDLES=BUNDLES, WORK=sandbox.WORK, SEED=compiler)
     head = (f'N={n}\nSEEDTESTS={shlex.quote(" ".join(args.seed_test))}\nLIB={int(args.lib)}\nDOCS={int(n.startswith("d"))}\nAUTHOR={shlex.quote(author)}\nEMAIL={shlex.quote(email)}\nBRANCH={shlex.quote(branch)}\nDATE={shlex.quote(date)}\nPIN={shlex.quote(base if own else conf.CINCH['commit'])}\n'
-            f'BASE_MAIN=origin/main\nNEWEST={newest_main()}\nBASE_REV={base}\nPHASE={args.phase}\nJOBS={args.jobs}\nWIDE={int(args.wide)}\nKEEP={int(args.keep)}\nFIRST={shlex.quote(' '.join(f'--first {f}' for f in args.first))}\nSIDE={shlex.quote(args.n)}\n')
+            f'BASE_MAIN=origin/main\nNEWEST={newest_main()}\nBASE_REV={base}\nPHASE={args.phase}\nJOBS={args.jobs}\nWIDE={int(args.wide)}\nKEEP={int(args.keep)}\nFIRST={shlex.quote(' '.join([f'--first {f}' for f in args.first] + [f'--suite {s}' for s in args.suite]))}\nSIDES={shlex.quote(args.side or 'seed stage3')}\nPART={int(bool(args.side or args.suite))}\nSIDE={shlex.quote(args.n)}\n')
     holder = (f'pr.py {args.step} {n} from {socket.gethostname()}:{REPO}, pid {os.getpid()}, '
               f'since {time.strftime("%Y-%m-%d %H:%M:%S %Z")}')
     line = check_line(sandbox.unit, inbox, holder, head + script, reads=[f'{own}.lock'] if own else [],
