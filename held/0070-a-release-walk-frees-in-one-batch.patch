@@ -1,0 +1,270 @@
+From d6c4775799c86674feef74e49b119240ef4d819f Mon Sep 17 00:00:00 2001
+From: Pehr Anderson <371595371+pehr-net@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 09:00:00 +0000
+Subject: [PATCH] runtime: a release walk frees its small blocks in one batch
+
+A release walk (release_graph) frees each dead block through
+dispose_fast, which for every block re-reads whether fast free is
+enabled, the small heap's range, the accounting mode and the thread's
+heap, then bumps the thread's freed count and discharges the block's
+bytes against its live-heap credit: about 20 of the 160 instructions
+a freed block costs, over a graph of small constructor cells.
+
+The walk now opens a FreeBatch where dispose_fast would take its fast
+path for every block (fast free on, a thread heap, batched accounting,
+no RC_DEBUG): an inline-shaped constructor, closure or dictionary the
+small heap holds goes straight back to its page, and the count and
+bytes are accounted together: when the walk ends, before any free that
+runs code of its own (a finalized block, a scan-path dispose), and
+whenever the bytes pass CREDIT, so a long walk never withholds more than
+that from another thread's check of the heap cap. A
+constructor's counted-slot mask is read straight from its layout, since
+it has no prefix words or filled count.
+
+Freed blocks, their order and the counts at the end of a walk are
+unchanged; a_walk_counts_each_block_it_frees_once checks the count over
+a thousand-cell list with a tail held elsewhere.
+---
+ seed/runtime/src/heap.rs  | 68 +++++++++++++++++++++++++++++++++++++++++
+ seed/runtime/src/rc.rs    | 78 ++++++++++++++++++++++++++++++++++++++++++++---
+ seed/runtime/src/small.rs |  7 +++++
+ 3 files changed, 149 insertions(+), 4 deletions(-)
+
+diff --git a/seed/runtime/src/heap.rs b/seed/runtime/src/heap.rs
+index 0469bc69d..80cc3fb8f 100644
+--- a/seed/runtime/src/heap.rs
++++ b/seed/runtime/src/heap.rs
+@@ -767,6 +767,74 @@ pub(crate) unsafe fn try_free_small_fast(local: Option<&Heap>, base: *mut u8) ->
+     }
+ }
+ 
++/// The frees of one release walk on the thread that owns `heap`: each small
++/// block goes straight back to its page, and the walk's block count and bytes
++/// reach the thread's tally and its live-heap credit together, when it settles:
++/// at the end of the walk, and whenever they pass [`CREDIT`], so a long walk
++/// never withholds more than that from another thread's check of the cap.
++/// Opened only where [`try_free_small_fast`] would take the same path for
++/// every block (fast free enabled, a thread heap, batched accounting), and
++/// settled before anything else runs or reads those counters.
++pub(crate) struct FreeBatch<'a> {
++    heap: &'a Heap,
++    base: usize,
++    len: usize,
++    freed: u64,
++    bytes: u64,
++}
++
++impl<'a> FreeBatch<'a> {
++    /// A batch for `local`, or `None` where each free must be accounted as it happens.
++    #[inline(always)]
++    pub(crate) fn open(local: Option<&'a Heap>) -> Option<Self> {
++        let heap = local?;
++        if !fast_free_enabled() || MODE.load(Relaxed) != BATCHED {
++            return None;
++        }
++        let (base, len) = small::range();
++        Some(FreeBatch { heap, base, len, freed: 0, bytes: 0 })
++    }
++
++    /// Free the dead block at `base` when this allocator holds it; `false`
++    /// leaves it, untouched, to the caller.
++    ///
++    /// # Safety
++    ///
++    /// As for [`try_free_small_fast`].
++    #[inline(always)]
++    pub(crate) unsafe fn free(&mut self, base: *mut u8) -> bool {
++        if (base as usize).wrapping_sub(self.base) >= self.len {
++            return false;
++        }
++        self.freed += 1;
++        self.bytes += unsafe { small::block_size(base) } as u64;
++        unsafe { small::free(base, Some(self.heap)) };
++        if self.bytes > CREDIT {
++            self.settle();
++        }
++        true
++    }
++
++    /// Account every free so far.
++    #[inline]
++    pub(crate) fn settle(&mut self) {
++        if self.freed != 0 {
++            Counter::of(Some(self.heap)).add(|t| &t.freed, self.freed);
++            #[cfg(test)]
++            THREAD_FREED.with(|c| c.set(c.get() + self.freed));
++            discharge(Some(self.heap), self.bytes as usize);
++            self.freed = 0;
++            self.bytes = 0;
++        }
++    }
++}
++
++impl Drop for FreeBatch<'_> {
++    fn drop(&mut self) {
++        self.settle();
++    }
++}
++
+ #[inline(always)]
+ pub(crate) unsafe fn free_block(local: Option<&Heap>, base: *mut u8, layout: impl FnOnce() -> Layout) {
+     count_freed(local);
+diff --git a/seed/runtime/src/rc.rs b/seed/runtime/src/rc.rs
+index da5d7ba88..9580cab53 100644
+--- a/seed/runtime/src/rc.rs
++++ b/seed/runtime/src/rc.rs
+@@ -894,9 +894,12 @@ unsafe fn release_graph(
+     let mut parent: *mut u8 = std::ptr::null_mut();
+     // The slots of `cur` still to visit, or `None` on a fresh visit.
+     let mut resume: Option<usize> = None;
++    // Inline-shaped blocks the small heap holds are freed through the batch,
++    // and accounted once when the walk ends or reaches a slower free.
++    let mut batch = if !debug && !recording_disposal_order() { crate::heap::FreeBatch::open(local) } else { None };
+     'outer: loop {
+         let mut child: Option<(*mut u8, u64)> = None;
+-        if let Some(mut mask) = unsafe { block::inline_tobj_mask(cur, h) } {
++        if let Some(mut mask) = unsafe { inline_mask(cur, h) } {
+             // Fast path for inline shaped blocks (`CTOR`, `CLOSURE`, `DICT`
+             // with `!shape_escaped`): walk the 1-bit counted-slot mask directly
+             // without SWAR `counted_codes` expansion, and test `mask == 0` for
+@@ -936,14 +939,14 @@ unsafe fn release_graph(
+                 };
+                 if let Some(ch) = dying {
+                     if block::kind(ch) == block::KIND_FINALIZED || unsafe { is_leaf_block(c, ch) } {
+-                        unsafe { dispose_fast(c, ch, debug, local) };
++                        unsafe { free_dead(&mut batch, c, ch, debug, local) };
+                         continue;
+                     }
+                     if !live_kind(block::kind(ch)) {
+                         corrupt();
+                     }
+                     if !debug && !recording_disposal_order() && mask == 0 {
+-                        unsafe { dispose_fast(cur, h, debug, local) };
++                        unsafe { free_dead(&mut batch, cur, h, debug, local) };
+                         cur = c;
+                         h = ch;
+                         continue 'outer;
+@@ -1009,6 +1012,7 @@ unsafe fn release_graph(
+                 if let Some(ch) = dying {
+                     if block::kind(ch) == block::KIND_FINALIZED || unsafe { is_leaf_block(c, ch) } {
+                         // Leaf child: dispose directly without parking `cur`.
++                        settle(&mut batch);
+                         unsafe { dispose(c, ch, debug, local) };
+                         continue;
+                     }
+@@ -1021,6 +1025,7 @@ unsafe fn release_graph(
+                     // lists and right-leaning spines). Disabled under `RC_DEBUG`
+                     // and when test-only disposal-order logging (`freed_by`) is active.
+                     if !debug && !recording_disposal_order() && scan.counted_below(at).is_none() {
++                        settle(&mut batch);
+                         unsafe { dispose(cur, h, debug, local) };
+                         cur = c;
+                         h = ch;
+@@ -1048,7 +1053,7 @@ unsafe fn release_graph(
+             h = ch;
+             continue;
+         }
+-        unsafe { dispose_fast(cur, h, debug, local) };
++        unsafe { free_dead(&mut batch, cur, h, debug, local) };
+         if parent.is_null() {
+             return;
+         }
+@@ -1062,6 +1067,52 @@ unsafe fn release_graph(
+     }
+ }
+ 
++/// [`block::inline_tobj_mask`] with a constructor first: it has no prefix
++/// words and no filled count, so the walk's commonest block takes its
++/// counted-slot mask straight from the layout.
++#[inline(always)]
++unsafe fn inline_mask(p: *const u8, h: u64) -> Option<u64> {
++    if block::kind(h) == block::KIND_CTOR {
++        let l = block::layout(h);
++        return if block::shape_escaped(l) { None } else { Some(block::shape_field_mask(l)) };
++    }
++    unsafe { block::inline_tobj_mask(p, h) }
++}
++
++/// Free the dead block `p` (header `h`), whose children are released: an
++/// inline-shaped constructor, closure or dictionary the small heap holds goes
++/// through the walk's batch; anything else to [`dispose_fast`], after the
++/// batch is settled.
++#[inline(always)]
++unsafe fn free_dead(
++    batch: &mut Option<crate::heap::FreeBatch<'_>>,
++    p: *mut u8,
++    h: u64,
++    debug: bool,
++    local: Option<&crate::small::Heap>,
++) {
++    if let Some(b) = batch.as_mut() {
++        let k = block::kind(h);
++        if k != block::KIND_FINALIZED
++            && block::kind_has_shape(k)
++            && !block::shape_escaped(block::layout(h))
++            && unsafe { b.free(p.sub(block::HEADER_BYTES)) }
++        {
++            return;
++        }
++        b.settle();
++    }
++    unsafe { dispose_fast(p, h, debug, local) };
++}
++
++/// Account the walk's batched frees before a free that runs code of its own.
++#[inline(always)]
++fn settle(batch: &mut Option<crate::heap::FreeBatch<'_>>) {
++    if let Some(b) = batch.as_mut() {
++        b.settle();
++    }
++}
++
+ /// Keep allocator and destructor dispatch out of the scan loop. Inlining
+ /// duplicates both at every leaf and tail-descent site.
+ ///
+@@ -1207,6 +1258,25 @@ mod tests {
+         assert_eq!(handle.join().expect("release thread"), N);
+     }
+ 
++    #[test]
++    fn a_walk_counts_each_block_it_frees_once() {
++        // Without the disposal-order log a walk frees through its batch and
++        // accounts once at the end; the thread's count still sees every block,
++        // and a tail held elsewhere is only decremented.
++        let shared = ctor(CONS_T, &[(7 << 1) | 1, immortal_nil()]);
++        unsafe { cinch_dup(shared) };
++        let mut xs = shared;
++        for i in 0..1000 {
++            xs = ctor(CONS_T, &[((i as i64) << 1) | 1, xs]);
++        }
++        let before = crate::heap::thread_freed();
++        unsafe { cinch_drop(xs) };
++        assert_eq!(crate::heap::thread_freed() - before, 1000);
++        assert_eq!(rc_of(shared), 1);
++        unsafe { cinch_drop(shared) };
++        assert_eq!(crate::heap::thread_freed() - before, 1001);
++    }
++
+     #[test]
+     fn shared_substructure_is_freed_exactly_once() {
+         let shared = ctor(CONS_T, &[(7 << 1) | 1, immortal_nil()]);
+diff --git a/seed/runtime/src/small.rs b/seed/runtime/src/small.rs
+index 20a5d0300..d11141aab 100644
+--- a/seed/runtime/src/small.rs
++++ b/seed/runtime/src/small.rs
+@@ -234,6 +234,13 @@ pub(crate) fn owns(p: *const u8) -> bool {
+     (p as usize).wrapping_sub(HOT.range_base.load(Relaxed)) < HOT.range_len.load(Relaxed)
+ }
+ 
++/// The allocator's address range, base and length, as [`owns`] tests it:
++/// reserved once, so a caller that tests many blocks may read it once.
++#[inline(always)]
++pub(crate) fn range() -> (usize, usize) {
++    (HOT.range_base.load(Relaxed), HOT.range_len.load(Relaxed))
++}
++
+ /// The size of the class of `p`, a live block of this allocator.
+ ///
+ /// # Safety
+-- 
+2.53.0

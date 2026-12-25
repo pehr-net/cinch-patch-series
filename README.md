@@ -258,7 +258,8 @@ add the line here when it is given. Each line names the change and the workspace
 - v. 0067: method resolution and inlining (the ML-DSA session).
 - w. 0068: a self tail call in CPR (the effects session).
 - x. 0069: `Nat` as machine words.
-- y. 0070: `release_graph`'s walk.
+- y. 0070: `release_graph`'s walk; held, since real programs gain under 0.2%
+  (held/0070-batched-release-walk.md).
 - z. 0073: an import form opening no bare names; dropped, since `import X as x` already is one
   (workspace imports, held/0073-evidence-whole-module-imports.md).
 
@@ -664,6 +665,7 @@ face, with the table of all three.
 | `tests/N/` | Each item's test cases, laid out as upstream's tree |
 | `held/`, `superseded/`, `parked-seed/` | Items held back, replaced, or parked with the seed work |
 | `friction.md` | The friction log: what using Cinch taught us, item by item, numbered |
+| `bisect.md`, `bisect.py` | When two silent wrong answers (frictions 118 and 120) entered upstream's main: every tag, the points between, and each run |
 | `friction-rust-seed.md` | The friction log's parked seed items |
 | `cinch-upstream.md` | What Cinch's repository has done since our pin |
 | `pr.py` | An item made into a pull-request branch and checked on a build machine, through the private runner |
