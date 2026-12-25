@@ -22,9 +22,15 @@ scrutinee that binds a name the alternatives also use for the parameter. Neither
 tests/friction/110 run. `infer-raw` now makes its result type before it looks at the scrutinee's,
 which should change no result.
 
-**Read by a second reader** before any build: no build error found, and the captured name above found
-and repaired. Left open by reading: whether both compilers prove `r <= 100` in the first case's last
-function.
+**Read twice before any build**, by readers who had not written it. The first found no build error, and
+the captured name above, now repaired. The second read the repair for a program it would make compute
+a wrong value, or accept wrongly, and found none. Left open by reading: whether both compilers prove
+`r <= 100` in the first case's last function, and whether a value the `let` owns is released later than
+before.
+
+**Still refused**, not accepted wrongly: alternatives whose inferred result type names the `let`'s
+variable (`Some r -> Some r` where no type is expected), and a `case` whose scrutinee is itself such a
+`case`. The two tests do not cover nested `let`s, literal alternatives or writes in the scrutinee.
 
 **Not here.** Two other refusals met with it, each with another cause: a function called on its own
 result (friction 116), and a proof applied to a computed argument (friction 117).
