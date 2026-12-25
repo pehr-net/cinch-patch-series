@@ -37,8 +37,8 @@
    "too_long": {},
    "title": "Prove every FixedArray index is below the array's length",
    "shared": "0052 near one export list; 0081, 0009, 0013 in `core/reduce.cinch`; 0086 and 0084 in `infer/expr.cinch`, other functions",
-   "meaning": "The maintainer added a commit, `038b6a057`, that moves grind's ground search to `cinch/core/grind/solve`, the split 0081 makes. The line limit is met (4151 of 4180). 0081 and `pr/0057-on-0081` now conflict with it. 0009 fits on it; 0013 is 8 lines over",
-   "ours": "Drop 0081 when #383 lands; 0013 needs 8 lines moved out",
+   "meaning": "The maintainer added a commit, `038b6a057`, that moves grind's ground search to `cinch/core/grind/solve`, the split 0081 makes. The line limit is met (4151 of 4180). 0081 and `pr/0057-on-0081` now conflict with it. 0009 fits on it; 0013 is 10 lines over",
+   "ours": "Drop 0081 when #383 lands; 0013 needs 10 lines moved out",
    "test": "None new"
   },
   {
@@ -241,7 +241,7 @@
    "patch": "0009, 0013",
    "applies": "Clean (the stage3/ forms)",
    "needless": "No",
-   "form": "0009 fits under #383's line limit; 0013 is 8 lines over",
+   "form": "0009 fits under #383's line limit; 0013 is 10 lines over",
    "owner": "prover friction"
   }
  ]
